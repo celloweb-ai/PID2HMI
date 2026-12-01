@@ -2,7 +2,8 @@
 
 pub mod review;
 
-pub use review::{Decision, ReviewApp, ReviewPanel};
+pub use review::{ReviewApp, ReviewPanel};
+pub use pid_model::Decision;
 
 use hmi_core::Exporter;
 use pid_isa::IsaTag;

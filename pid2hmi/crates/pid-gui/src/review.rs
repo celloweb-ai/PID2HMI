@@ -110,8 +110,8 @@ impl<'a> ReviewPanel<'a> {
         ui.separator();
         if ui.button("Exportar modelo para JointJS").clicked() {
             let mut modelo = PidModel::new();
-            for inst in &self.app.instrumentos {
-                let decisao = self.app.decisoes.get(&i).copied().unwrap_or(ModelDecision::Pendente);
+            for (idx, inst) in self.app.instrumentos.iter().enumerate() {
+                let decisao = self.app.decisoes.get(&idx).copied().unwrap_or(ModelDecision::Pendente);
                 if decisao == ModelDecision::Rejeitado {
                     continue;
                 }
