@@ -20,8 +20,6 @@ members = [
 ]
 
 [workspace.dependencies]
-dxf-tools-rs = { version = "0.4" }
-acadrust = { version = "0.2" }
 nalgebra = "0.33"
 glam = "0.23"
 rstar = "1.0"
