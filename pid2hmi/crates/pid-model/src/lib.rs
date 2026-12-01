@@ -15,3 +15,15 @@ pub enum ModelError {
 }
 
 pub type Result<T> = std::result::Result<T, ModelError>;
+
+/// Decisao de revisao humana.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Decision {
+    #[default]
+    Pendente,
+    Aceito,
+    Corrigido,
+    Rejeitado,
+}
+
+use serde::{Deserialize, Serialize};

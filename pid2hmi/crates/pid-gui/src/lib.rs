@@ -4,13 +4,15 @@ pub mod review;
 
 pub use review::{Decision, ReviewApp, ReviewPanel};
 
-use pid_model::Instrument;
+use hmi_core::Exporter;
+use pid_isa::IsaTag;
+use pid_model::{Decision as ModelDecision, Instrument, PidModel};
 
 /// Estado compartilhado entre painel lateral e painel central.
 pub struct ReviewApp {
     pub instrumentos: Vec<Instrument>,
     pub selecionado: Option<usize>,
-    pub decisoes: std::collections::HashMap<usize, Decision>,
+    pub decisoes: std::collections::HashMap<usize, ModelDecision>,
 }
 
 impl ReviewApp {
@@ -28,11 +30,11 @@ impl ReviewApp {
         self.selecionado = if instrumentos.is_empty() { None } else { Some(0) };
     }
 
-    pub fn decisao(&self, indice: usize) -> Decision {
-        *self.decisoes.get(&indice).unwrap_or(&Decision::Pendente)
+    pub fn decisao(&self, indice: usize) -> ModelDecision {
+        *self.decisoes.get(&indice).unwrap_or(&ModelDecision::Pendente)
     }
 
-    pub fn set_decisao(&mut self, indice: usize, decisao: Decision) {
+    pub fn set_decisao(&mut self, indice: usize, decisao: ModelDecision) {
         self.decisoes.insert(indice, decisao);
     }
 
@@ -42,6 +44,11 @@ impl ReviewApp {
             return false;
         };
         pid_isa::parse_tag(&inst.tag.raw).is_ok()
+    }
+
+    /// Retorna true se pelo menos um instrumento tem decisao Aceito.
+    pub fn tem_aceito(&self) -> bool {
+        self.decisoes.values().any(|d| *d == ModelDecision::Aceito)
     }
 }
 
@@ -62,6 +69,7 @@ impl eframe::App for ReviewApp {
                     for (i, inst) in self.instrumentos.iter().enumerate() {
                         let selecionado = self.selecionado == Some(i);
                         let valida = self.validar_tag(i);
+                        let decisao = self.decisao(i);
                         let label = if valida {
                             inst.tag.raw.clone()
                         } else {
@@ -71,6 +79,7 @@ impl eframe::App for ReviewApp {
                             self.selecionado = Some(i);
                         }
                         ui.label(&inst.layer);
+                        ui.label(format!("{:?}", decisao));
                         ui.end_row();
                     }
                 });
@@ -87,6 +96,10 @@ impl eframe::App for ReviewApp {
                             x: 100.0,
                             y: 200.0,
                             layer: "INSTRUMENTS".into(),
+                            symbol: "circle".into(),
+                            confidence: 1.0,
+                            origin: "exemplo".into(),
+                            decision: None,
                         },
                         Instrument {
                             tag: pid_isa::IsaTag {
@@ -98,6 +111,10 @@ impl eframe::App for ReviewApp {
                             x: 300.0,
                             y: 200.0,
                             layer: "INSTRUMENTS".into(),
+                            symbol: "circle".into(),
+                            confidence: 1.0,
+                            origin: "exemplo".into(),
+                            decision: None,
                         },
                     ]);
                 }
@@ -110,10 +127,7 @@ impl eframe::App for ReviewApp {
 }
 
 /// Exportacao do modelo para um alvo HMI.
-pub fn exportar_para<E: Exporter>(exporter: &E, modelo: &pid_model::PidModel) -> anyhow::Result<String> {
+#[allow(dead_code)]
+pub fn exportar_para<E: Exporter>(exporter: &E, modelo: &PidModel) -> anyhow::Result<String> {
     exporter.export(modelo)
 }
-
-use hmi_core::Exporter;
-use pid_isa::IsaTag;
-use pid_model::PidModel;
