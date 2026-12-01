@@ -95,7 +95,7 @@ pie showData title Maturidade dos crates
 
 | Crate | Função | Estado |
 |---|---|---|
-| `pid-dxf` | Leitura de DXF ASCII (LINE, CIRCLE, INSERT, ATTRIB, TEXT) | 🟡 Parser básico, 4 testes ainda não executados |
+| `pid-dxf` | Leitura de DXF ASCII (LINE, CIRCLE, INSERT, ATTRIB, TEXT) | 🟡 Parser básico, 7 testes ainda não executados |
 | `pid-isa` | Parser e validação de tags ISA-5.1 | 🟠 Esqueleto |
 | `pid-geom` | Geometria 2D e índice espacial | 🟠 Esqueleto, sem R-tree real |
 | `pid-symbols` | Dicionário e reconhecimento de símbolos | 🟠 Esqueleto |
@@ -191,7 +191,7 @@ API usada: `parse_dxf(&str) -> Result<Drawing>`, `Drawing::entities`, `entities_
 cargo test -p pid-dxf -- --nocapture
 ```
 
-Os 4 testes usam um DXF mínimo embutido no código e conferem: número de entidades por tipo, coordenadas de uma `LINE` na camada `PROCESS`, centro e raio de um `CIRCLE` em `INSTRUMENTS` e o nome do bloco de um `INSERT` (`FT-101`).
+São 7 testes. Quatro usam um DXF mínimo embutido no código e conferem: número de entidades por tipo, coordenadas de uma `LINE` na camada `PROCESS`, centro e raio de um `CIRCLE` em `INSTRUMENTS` e o nome do bloco de um `INSERT` (`FT-101`). Os outros três são de regressão: DXF truncado sem `EOF`, entidades consecutivas sem pares entre elas e conteúdo vazio.
 
 ## 📂 Estrutura do repositório
 
