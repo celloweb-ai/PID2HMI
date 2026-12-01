@@ -35,6 +35,35 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
+  windows-build-test:
+    name: Windows MSVC (${{ matrix.workspace }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [pid2hmi, pid2hmi/apps/pid-iced]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ matrix.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.workspace }}
+      - name: Rust compiler information
+        run: rustc -vV
+      - name: Build on Windows MSVC
+        run: cargo build --workspace --all-targets --target x86_64-pc-windows-msvc
+      # No GUI launch or engineering PDF is required. Ignored tests remain ignored.
+      # Poppler is not installed here; this does not validate PDF subprocess execution.
+      - name: Test on Windows MSVC
+        run: cargo test --workspace --all-targets --target x86_64-pc-windows-msvc
+
   fmt:
     runs-on: ubuntu-latest
     strategy:
