@@ -1,4 +1,5 @@
 mod domain;
+mod pdf;
 use domain::{Catalog, Mapping, Project};
 use iced::{Element, Length, Task, Theme};
 use iced::widget::{button, checkbox, column, container, row, scrollable, text, text_input, Column};
@@ -7,7 +8,7 @@ use iced::widget::{button, checkbox, column, container, row, scrollable, text, t
 enum Page { Overview, Projects, Import, Review, Registry, Units, Symbols, Mapping, Preview, Export, Quality, Activity, Settings }
 const PAGES: [(Page, &str, &str); 13] = [
  (Page::Overview,"Overview","Visão geral"),(Page::Projects,"Projects","Projetos"),
- (Page::Import,"Import DXF","Importar DXF"),(Page::Review,"Review","Revisão"),
+ (Page::Import,"Import DXF / PDF","Importar DXF / PDF"),(Page::Review,"Review","Revisão"),
  (Page::Registry,"HMI registry","Registro HMI"),(Page::Units,"Unit catalog","Catálogo de unidades"),
  (Page::Symbols,"Symbols","Símbolos"),(Page::Mapping,"Mapping","Mapeamento"),
  (Page::Preview,"Preview","Prévia"),(Page::Export,"Export","Exportar"),
@@ -17,7 +18,8 @@ const PAGES: [(Page, &str, &str); 13] = [
 #[derive(Debug, Clone, Copy)] enum Kind { Dxf, Registry, Units }
 #[derive(Debug, Clone)] enum Msg {
  Nav(Page), Language, Theme, Search(String), Name(String), Select(usize), Decision(&'static str),
- Open(Kind), Loaded(Kind, Result<Option<(String, String)>, String>), Confirm, Cancel,
+ Open(Kind), Loaded(Kind, Result<Option<(String, String)>, String>),
+ OpenPdf, PdfLoaded(Result<Option<Project>, String>), Confirm, Cancel,
  Expand(bool), Map, Save, Accepted(bool), Saved(Result<bool, String>)
 }
 struct App {
@@ -49,6 +51,21 @@ impl App {
      self.log(format!("{}: {d}", self.t("Review decision", "Decisão de revisão")));
     }
    },
+   Msg::OpenPdf => {
+    if self.busy || self.staged.is_some() { return Task::none(); }
+    self.busy = true;
+    return Task::perform(pdf::choose(), Msg::PdfLoaded);
+   },
+   Msg::PdfLoaded(result) => {
+    self.busy = false;
+    match result {
+     Ok(Some(p)) => {
+      self.staged = Some(p);
+      self.log(self.t("PDF preview ready. Confirm replacement; spatial matches and compounds require review.", "Prévia PDF pronta. Confirme a substituição; associações espaciais e tags compostas exigem revisão.").into());
+     },
+     Ok(None) => {}, Err(e) => self.log(e),
+    }
+   },
    Msg::Open(kind) => {
     if self.busy || self.staged.is_some() { return Task::none(); }
     self.busy = true;
@@ -72,6 +89,7 @@ impl App {
     }
    },
    Msg::Confirm => {
+    if self.busy { return Task::none(); }
     if let Some(p) = self.staged.take() {
      self.project = p; self.selected = None; self.page = Page::Review;
      self.log(self.t("Project replacement confirmed", "Substituição do projeto confirmada").into());
@@ -120,7 +138,7 @@ impl App {
   let mut body = column![row![text(title).size(28).width(Length::Fill),button(self.t("PT-BR","EN-US")).on_press(Msg::Language),button(self.t("Light / Dark","Claro / Escuro")).on_press(Msg::Theme)].spacing(12),text(&self.status)].spacing(20).padding(24).width(Length::Fill);
   if self.busy { body = body.push(text(self.t("File operation in progress…", "Operação de arquivo em andamento…"))); }
   if let Some(p) = &self.staged {
-   body = body.push(container(column![text(format!("{}: {}",self.t("Pending replacement — records", "Substituição pendente — registros"),p.instruments.len())),row![button(self.t("Confirm replacement","Confirmar substituição")).on_press(Msg::Confirm),button(self.t("Cancel","Cancelar")).on_press(Msg::Cancel)].spacing(12)].spacing(10)).padding(16).style(container::rounded_box));
+   body = body.push(container(column![text(format!("{}: {} · {}",self.t("Pending replacement — records", "Substituição pendente — registros"),p.instruments.len(),p.name)),text(p.instruments.iter().take(12).map(|i|i.tag.as_str()).collect::<Vec<_>>().join(", ")),text(self.t("Imported tags remain pending. No automatic HMI function or unit assignment.","Tags importadas ficam pendentes. Sem atribuição automática de função HMI ou unidade.")),row![button(self.t("Confirm replacement","Confirmar substituição")).on_press(Msg::Confirm),button(self.t("Cancel","Cancelar")).on_press(Msg::Cancel)].spacing(12)].spacing(10)).padding(16).style(container::rounded_box));
   }
   let content: Element<'_, Msg> = match self.page {
    Page::Overview | Page::Quality => {
@@ -128,12 +146,15 @@ impl App {
     column![text(format!("{}: {}",self.t("Project","Projeto"),self.project.name)),text(format!("{}: {}",self.t("Instruments","Instrumentos"),self.project.instruments.len())).size(24),text(format!("{}: {accepted}",self.t("Accepted","Aceitos"))),text(self.t("Source → parser → review → registry → explicit HMI mapping → JSON", "Origem → parser → revisão → registro → vínculo HMI explícito → JSON")),text(self.t("Semantic ISA validation and commissioning are not evaluated.", "Validação semântica ISA e comissionamento não avaliados."))].spacing(20).into()
    },
    Page::Projects => column![text_input(self.t("Project name","Nome do projeto"),&self.project.name).on_input(Msg::Name),text(self.t("One in-memory project. Save JSON before replacing it.","Um projeto em memória. Salve JSON antes de substituí-lo."))].spacing(12).into(),
-   Page::Import => column![text(self.t("Local UTF-8 ASCII DXF, up to 2 MB; no BLOCKS section.","DXF ASCII UTF-8 local, até 2 MB; sem seção BLOCKS.")),button(self.t("Choose DXF file","Selecionar arquivo DXF")).on_press_maybe(ready.then_some(Msg::Open(Kind::Dxf))),text(self.t("Tags remain candidates. Function and unit are not inferred.","Tags permanecem candidatas. Função e unidade não são inferidas."))].spacing(18).into(),
+   Page::Import => column![text(self.t("Local UTF-8 ASCII DXF, up to 2 MB; no BLOCKS section.","DXF ASCII UTF-8 local, até 2 MB; sem seção BLOCKS.")),button(self.t("Choose DXF file","Selecionar arquivo DXF")).on_press_maybe(ready.then_some(Msg::Open(Kind::Dxf))),button(self.t("Choose PDF file","Selecionar arquivo PDF")).on_press_maybe(ready.then_some(Msg::OpenPdf)),text(self.t("PDF: local Poppler pdftotext required; max 2 MB / 20 pages. Text candidates only; no OCR, symbols or topology. Spatial matches may be incomplete or wrong.","PDF: requer Poppler pdftotext local; máximo 2 MB / 20 páginas. Somente candidatas textuais; sem OCR, símbolos ou topologia. Associações espaciais podem estar incompletas ou incorretas.")),text(self.t("Tags remain candidates. Function and unit are not inferred.","Tags permanecem candidatas. Função e unidade não são inferidas."))].spacing(18).into(),
    Page::Review => {
     let mut c = column![text_input(self.t("Search tags","Buscar tags"),&self.query).on_input(Msg::Search),self.table()].spacing(14);
     if let Some(i) = self.selected.and_then(|n|self.project.instruments.get(n)) {
      c = c.push(text(format!("{} · {} · handle {} · X={:?} Y={:?}",i.tag,i.layer,i.handle,i.x,i.y)))
       .push(row![button(self.t("Accept","Aceitar")).on_press_maybe(ready.then_some(Msg::Decision("accepted"))),button(self.t("Reject","Rejeitar")).on_press_maybe(ready.then_some(Msg::Decision("rejected"))),button(self.t("Pending","Pendente")).on_press_maybe(ready.then_some(Msg::Decision("pending")))].spacing(10));
+     for s in &i.pdf_sources {
+      c = c.push(text(format!("PDF · p.{} · {} · bbox {:?} · {} · {}",s.page,s.method,s.bbox,s.coordinates,s.raw_text.replace('\n'," / "))));
+     }
     } c.into()
    },
    Page::Registry => {

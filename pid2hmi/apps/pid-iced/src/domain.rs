@@ -11,6 +11,8 @@ pub struct Instrument {
     pub handle: String,
     pub x: Option<f64>,
     pub y: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_sources: Vec<crate::pdf::PdfSource>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Project { pub name: String, pub instruments: Vec<Instrument> }
@@ -127,7 +129,7 @@ pub fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
                     out.instruments.push(Instrument {
                         tag, function: String::new(), unit: String::new(), decision: "pending".into(),
                         layer: entity.layer.clone(), handle: entity.handle.clone(),
-                        x: entity.start_x, y: entity.start_y,
+                        x: entity.start_x, y: entity.start_y, pdf_sources: Vec::new(),
                     });
                 }
             }
