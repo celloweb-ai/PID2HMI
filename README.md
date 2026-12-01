@@ -46,6 +46,34 @@ Fora do escopo da v1: DWG, PDF raster/OCR, lógica de controle, alarmes e SIF.
 
 > Valores como 128,4 m³/h e as confianças 0,52 e 0,31 são fictícios. Hoje só FT-101 e FIC-201 existem, no DXF sintético.
 
+## 🧭 Telas do app (proposta de UX)
+
+> Proposta de interface, **não implementada**: o `pid-gui` ainda é um placeholder. Os mockups usam dados fictícios e são gerados por script, porque os arquivos SVG ainda não estão versionados neste repositório.
+
+| Tela | Função | Destaques |
+|---|---|---|
+| 1. Importar | Receber DXF e PDF e classificar cada página | Tipo detectado (DXF, PDF vetorial, PDF raster); páginas raster vão para revisão obrigatória |
+| 2. Revisar | Conferir extrações com a fonte ao lado | Lista ordenada por confiança; motivo da sugestão; aceitar, corrigir ou rejeitar por atalho |
+| 3. Mapear símbolos | Definir o que cada símbolo significa | Legenda do projeto prevalece; itens "a verificar" ficam fora da exportação |
+| 4. Exportar | Escolher destinos e validar antes de gerar | Lista de verificação com bloqueios e avisos; pré-visualização cinza com cor só para anormal |
+| 5. Relatório | Cobertura e rastreabilidade | Tag, símbolo, origem (página e posição), decisão e revisor |
+
+Princípios adotados:
+
+- Cinza para o estado normal e cor apenas para atenção, inspirado no ISA-101 (não validado contra o texto da norma).
+- Cor nunca sozinha: cada estado combina cor, ícone e texto.
+- Revisão guiada por confiança, com o motivo de cada sugestão visível.
+- Rastreabilidade em toda decisão: página, posição e revisor.
+- Os contrastes de cor foram calculados por nós, sem auditoria de acessibilidade.
+
+Para gerar os SVGs na pasta `docs/img`:
+
+```bash
+python docs/img/gerar_telas.py                    # só gera os 5 SVGs
+python docs/img/publicar_telas.py --dry-run       # gera e valida, sem tocar no Git
+python docs/img/publicar_telas.py                 # gera, valida e faz commit só dos SVGs
+```
+
 ## 🔄 Pipeline previsto
 
 ```mermaid
@@ -246,6 +274,8 @@ São 7 testes. Quatro usam um DXF mínimo embutido no código e conferem: númer
 - [Documentação dos módulos](pid2hmi/MODULES.md)
 - [Símbolos de HMI × ISA-5.1 (referência não validada)](docs/simbolos-hmi-isa-5-1.md)
 - [Dicionário de símbolos em YAML (candidato, a verificar)](docs/simbolos_hmi_isa51.yaml)
+- [Gerador dos mockups das telas](docs/img/gerar_telas.py)
+- [Script que gera e commita os SVGs das telas](docs/img/publicar_telas.py)
 
 ## 📄 Licença
 
