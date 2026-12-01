@@ -6,3 +6,12 @@ edition = "2021"
 [dependencies]
 clap = { workspace = true }
 anyhow = { workspace = true }
+pid-dxf = { path = "../pid-dxf" }
+pid-isa = { path = "../pid-isa" }
+pid-model = { path = "../pid-model" }
+pid-report = { path = "../pid-report" }
+hmi-export-jointjs = { path = "../hmi-export-jointjs" }
+hmi-export-svg = { path = "../hmi-export-svg" }
+hmi-export-rapidscada = { path = "../hmi-export-rapidscada" }
+hmi-export-pivision = { path = "../hmi-export-pivision" }
+serde_json = { workspace = true }
