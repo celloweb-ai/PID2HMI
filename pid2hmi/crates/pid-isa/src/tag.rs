@@ -4,11 +4,12 @@
 //! (`PCV-3326-04`, `PBE-3371A-01`, `LS-1150A1-01`). Antes de interpretar, o texto e
 //! normalizado: espacos, quebras de linha, hifens duplicados e travessoes Unicode
 //! (comuns em texto extraido de PDF) viram um unico `-`.
+//! Quando o texto e recusado, o erro traz o motivo (`TagErrorKind`).
 //! Nao foi compilado nem testado.
 
 use std::sync::OnceLock;
 
-use crate::IsaError;
+use crate::{IsaError, TagErrorKind};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -29,16 +30,38 @@ pub struct IsaTag {
 
 /// Partes do sufixo de uma tag.
 ///
-/// Em `PCV-3326-04`: area `3326`, sequencia `04`.
+/// `area` guarda o primeiro numero do sufixo. Com dois numeros (`PCV-3326-04`) ele e a
+/// area; com um so (`FIC-201`) ele e o numero de malha. Use `area_code()` e
+/// `loop_number()` para separar os dois casos.
+///
 /// Em `PBE-3371A-01`: area `3371`, unidade `A`, sequencia `01`.
 /// Em `LS-1150A1-01`: area `1150`, unidade `A1`, sequencia `01`.
-/// Em `FIC-201` (sem segundo numero): area `201`, sem sequencia.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagParts {
     pub area: String,
     pub unit: Option<String>,
     pub sequence: Option<String>,
     pub sequence_suffix: Option<String>,
+}
+
+impl TagParts {
+    /// Numero de malha, quando a tag tem um unico numero (`FIC-201` -> `201`).
+    pub fn loop_number(&self) -> Option<&str> {
+        if self.sequence.is_none() {
+            Some(&self.area)
+        } else {
+            None
+        }
+    }
+
+    /// Area, quando a tag tem area e sequencia (`PCV-3326-04` -> `3326`).
+    pub fn area_code(&self) -> Option<&str> {
+        if self.sequence.is_some() {
+            Some(&self.area)
+        } else {
+            None
+        }
+    }
 }
 
 impl IsaTag {
@@ -102,22 +125,65 @@ pub fn normalize_tag_text(input: &str) -> String {
     separator_regex().replace_all(&s, "-").into_owned()
 }
 
+/// Explica por que um texto ja normalizado nao e uma tag. Usado por `parse_tag`.
+pub fn diagnose_tag(normalized: &str) -> TagErrorKind {
+    let first = match normalized.chars().next() {
+        None => return TagErrorKind::Empty,
+        Some(c) => c,
+    };
+    if first.is_ascii_lowercase() {
+        return TagErrorKind::Lowercase;
+    }
+    if !first.is_ascii_uppercase() {
+        return TagErrorKind::StartsWithNonLetter;
+    }
+    for c in normalized.chars() {
+        if c.is_ascii_lowercase() {
+            return TagErrorKind::Lowercase;
+        }
+        if !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-') {
+            return TagErrorKind::InvalidCharacter(c);
+        }
+    }
+    if !normalized.chars().any(|c| c.is_ascii_digit()) {
+        return TagErrorKind::MissingNumber;
+    }
+    if normalized.ends_with('-') {
+        return TagErrorKind::TrailingSeparator;
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.windows(2).any(|w| w[0] == b'-' && w[1].is_ascii_uppercase()) {
+        return TagErrorKind::MultipleWords;
+    }
+    TagErrorKind::Malformed
+}
+
 pub fn parse_tag(input: &str) -> Result<IsaTag, IsaError> {
     let normalized = normalize_tag_text(input);
-    let caps = tag_regex()
-        .captures(&normalized)
-        .ok_or_else(|| IsaError::InvalidTag(input.to_string()))?;
-    Ok(IsaTag {
-        measured_variable: caps[1].to_string(),
-        modifier: caps[2].to_string(),
-        suffix: caps[3].to_string(),
-        raw: input.trim().to_string(),
-    })
+    match tag_regex().captures(&normalized) {
+        Some(caps) => Ok(IsaTag {
+            measured_variable: caps[1].to_string(),
+            modifier: caps[2].to_string(),
+            suffix: caps[3].to_string(),
+            raw: input.trim().to_string(),
+        }),
+        None => Err(IsaError::Parse {
+            input: input.to_string(),
+            kind: diagnose_tag(&normalized),
+        }),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn motivo(texto: &str) -> TagErrorKind {
+        match parse_tag(texto) {
+            Err(IsaError::Parse { kind, .. }) => kind,
+            outro => panic!("esperava erro de parse para {:?}, veio {:?}", texto, outro),
+        }
+    }
 
     #[test]
     fn separa_variavel_medida_e_funcoes() {
@@ -253,6 +319,17 @@ mod tests {
     }
 
     #[test]
+    fn malha_ou_area_conforme_o_numero_de_campos() {
+        let simples = parse_tag("FIC-201").expect("tag valida").parts().expect("partes");
+        assert_eq!(simples.loop_number(), Some("201"));
+        assert_eq!(simples.area_code(), None);
+
+        let composta = parse_tag("PCV-3326-04").expect("tag valida").parts().expect("partes");
+        assert_eq!(composta.loop_number(), None);
+        assert_eq!(composta.area_code(), Some("3326"));
+    }
+
+    #[test]
     fn rejeita_codigos_de_linha_e_sufixos_soltos() {
         assert!(parse_tag("3326-002 VC1").is_err());
         assert!(parse_tag("02-ASC-2RBS").is_err());
@@ -260,5 +337,26 @@ mod tests {
         assert!(parse_tag("ICSS MCC XY 3371A-99").is_err());
         assert!(parse_tag("-").is_err());
         assert!(parse_tag("").is_err());
+    }
+
+    #[test]
+    fn erro_informa_o_motivo() {
+        assert_eq!(motivo(""), TagErrorKind::Empty);
+        assert_eq!(motivo("ft-101"), TagErrorKind::Lowercase);
+        assert_eq!(motivo("123"), TagErrorKind::StartsWithNonLetter);
+        assert_eq!(motivo("3326-002 VC1"), TagErrorKind::StartsWithNonLetter);
+        assert_eq!(motivo("-"), TagErrorKind::StartsWithNonLetter);
+        assert_eq!(motivo("FIC-"), TagErrorKind::MissingNumber);
+        assert_eq!(motivo("FIC-201-"), TagErrorKind::TrailingSeparator);
+        assert_eq!(motivo("ICSS MCC XY 3371A-99"), TagErrorKind::MultipleWords);
+        assert_eq!(motivo("LG/LIT 3326-17"), TagErrorKind::InvalidCharacter('/'));
+    }
+
+    #[test]
+    fn erro_guarda_o_texto_original() {
+        match parse_tag("LG/LIT 3326-17") {
+            Err(IsaError::Parse { input, .. }) => assert_eq!(input, "LG/LIT 3326-17"),
+            outro => panic!("resultado inesperado: {:?}", outro),
+        }
     }
 }
