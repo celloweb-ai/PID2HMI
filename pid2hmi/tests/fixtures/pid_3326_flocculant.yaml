@@ -1,4 +1,4 @@
-# Fixture de referencia: P&ID 4103-BOM20-90DP-3326-001 (rev AB) -> tela HMI normalizada.
+# Fixture de referencia: P&ID DOC-PID-3326 (rev AB) -> tela HMI normalizada.
 # Origem: comparacao manual do PDF (texto extraido) com a imagem da HMI.
 # Itens marcados com verified: false nao constam no PDF 3326 (vem do desenho 3346) ou sao inferencia.
 # Rotulos MOS/MSUO/ASUO sao estados dinamicos de shapes SIS do DDS HMI, nao vem do P&ID.
@@ -7,7 +7,7 @@
 fixture:
   id: pid_3326_flocculant
   source_pid:
-    document: 4103-BOM20-90DP-3326-001
+    document: DOC-PID-3326
     revision: AB
     system: "33"
     area: 7S
@@ -122,7 +122,7 @@ side_b_items_not_in_pdf:
 # Estados dinamicos de override dos shapes SIS (DDS HMI, secoes 10.3.1, 10.3.2, 10.5.4 a 10.5.6).
 # Ficam ocultos quando inativos. Nao derivam do P&ID.
 hmi_override_indicators:
-  source: "DDS HMI 4103-50-6200-G18-0007-001 rev AB1"
+  source: "DDS HMI, DOC-DDS-HMI rev AB1"
   abbreviations:
     MOS: Maintenance Override Switch
     MSUO: Manual StartUp Override

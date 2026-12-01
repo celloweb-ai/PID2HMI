@@ -1,6 +1,6 @@
 //! Dicionario de simbolos: 43 familias S01-S43 da relacao HMI x ISA-5.1.
 //!
-//! Fonte: relacao de simbolos HMI x ISA-5.1 (docx do projeto, doc. 4103-50-6200-G18-0007-001).
+//! Fonte: relacao de simbolos HMI x ISA-5.1 (docx do projeto, DOC-DDS-HMI).
 //! Textos sem acentos, como no restante do repositorio.
 
 use std::collections::HashMap;

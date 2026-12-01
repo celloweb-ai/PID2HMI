@@ -1,11 +1,11 @@
 # Catalogo de shapes HMI e tokens visuais.
-# Fonte: DDS HMI 4103-50-6200-G18-0007-001 rev AB1, Secoes 6.1.1 e 10.
+# Fonte: DDS HMI (DOC-DDS-HMI rev AB1), Secoes 6.1.1 e 10.
 # families = ids S01-S43 do dicionario ISA (vazio = sem familia correspondente).
 # inferred_families = vinculos que a relacao de simbolos NAO cita (inferidos por variante).
 # also_systems = sistemas adicionais que usam o mesmo shape ("Common for SIS & FGS").
 # shape_files = arquivos .sha citados no DDS (preenchido so para 10.5 e 10.6).
 # page = pagina de inicio da secao no DDS.
-source_note: "DDS HMI 4103-50-6200-G18-0007-001 rev AB1"
+source_note: "DDS HMI, DOC-DDS-HMI rev AB1"
 shapes:
   - {section: "10.1.1", page: 127, name: "Display Tab", system: COMMON, families: []}
   - {section: "10.1.2", page: 128, name: "Display Title", system: COMMON, families: []}

@@ -1,6 +1,6 @@
 //! Catalogo de shapes HMI (DDS Honeywell, Secao 10) e tokens visuais (Secao 6.1.1).
 //!
-//! Fonte: DDS HMI 4103-50-6200-G18-0007-001 rev AB1.
+//! Fonte: DDS HMI (DOC-DDS-HMI rev AB1).
 //! Dados em data/hmi_catalog.yaml. Nao foi compilado nem testado.
 
 use std::io::{Error, ErrorKind};
