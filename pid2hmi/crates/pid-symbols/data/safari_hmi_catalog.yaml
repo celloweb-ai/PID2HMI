@@ -1,0 +1,120 @@
+# Catalogo de shapes HMI e tokens visuais.
+# Fonte: Safari.pdf (DDS HMI 4103-50-6200-G18-0007-001 rev AB1), Secoes 6.1.1 e 10.
+# families = ids S01-S43 do dicionario ISA (vazio = sem familia correspondente).
+# page = pagina de inicio da secao no PDF.
+source_note: "Safari.pdf, DDS HMI 4103-50-6200-G18-0007-001 rev AB1"
+shapes:
+  - {section: "10.1.1", page: 127, name: "Display Tab", system: COMMON, families: []}
+  - {section: "10.1.2", page: 128, name: "Display Title", system: COMMON, families: []}
+  - {section: "10.1.3", page: 130, name: "Navigational Arrows", system: COMMON, families: []}
+  - {section: "10.1.4", page: 131, name: "Navigational Arrows Static", system: COMMON, families: []}
+  - {section: "10.2.1", page: 132, name: "PCS Analog Indicator", system: PCS, families: [S26]}
+  - {section: "10.2.2", page: 135, name: "PCS Level Indicator PV", system: PCS, families: [S27]}
+  - {section: "10.2.3", page: 137, name: "PCS Controller", system: PCS, families: [S28]}
+  - {section: "10.2.4", page: 142, name: "PCS Level Indicator PVSP", system: PCS, families: [S27]}
+  - {section: "10.2.5", page: 144, name: "PCS Control Valve", system: PCS, families: [S01]}
+  - {section: "10.2.6", page: 148, name: "PCS Totalizer", system: PCS, families: [S29]}
+  - {section: "10.2.7", page: 151, name: "PCS Digital State", system: PCS, families: [S30]}
+  - {section: "10.2.8", page: 153, name: "PCS Digital State LED", system: PCS, families: [S30]}
+  - {section: "10.2.9", page: 154, name: "PCS Flag DO", system: PCS, families: []}
+  - {section: "10.2.10", page: 155, name: "PCS On-Off Valve", system: PCS, families: [S03]}
+  - {section: "10.2.11", page: 158, name: "PCS Pump", system: PCS, families: [S20]}
+  - {section: "10.2.12", page: 163, name: "PCS Motor", system: PCS, families: [S21]}
+  - {section: "10.2.13", page: 165, name: "PCS Heater", system: PCS, families: [S22]}
+  - {section: "10.2.14", page: 167, name: "PCS Fan", system: PCS, families: [S23]}
+  - {section: "10.2.15", page: 168, name: "PCS Selector Switch", system: PCS, families: [S31]}
+  - {section: "10.2.16", page: 170, name: "PCS Override Selector Switch", system: PCS, families: [S31]}
+  - {section: "10.2.17", page: 172, name: "PCS Duty/Standby Selector Switch", system: PCS, families: [S31]}
+  - {section: "10.2.18", page: 174, name: "PCS Discrepancy alarm", system: PCS, families: [S32]}
+  - {section: "10.2.19", page: 175, name: "PCS Duty and Standby Text", system: PCS, families: []}
+  - {section: "10.2.20", page: 176, name: "PCS VRCS Modulating Valve", system: PCS, families: [S02]}
+  - {section: "10.2.21", page: 179, name: "PCS VRCS On/Off Valve", system: PCS, families: [S04]}
+  - {section: "10.2.22", page: 182, name: "PCS Local Manual Operated Valve XV with remote indication", system: PCS, families: [S05]}
+  - {section: "10.3.1", page: 184, name: "SIS PSD/ESD Analog Indicator", system: SIS, families: [S26]}
+  - {section: "10.3.2", page: 187, name: "SIS Analog Indicator with SUO (MSUO/ASUO)", system: SIS, families: [S26, S33, S34]}
+  - {section: "10.3.3", page: 189, name: "SIS Level Indicator PV", system: SIS, families: [S27]}
+  - {section: "10.3.4", page: 190, name: "SIS Digital State", system: SIS, families: [S30]}
+  - {section: "10.3.5", page: 192, name: "SIS Digital State with MOS", system: SIS, families: [S30, S34]}
+  - {section: "10.3.6", page: 194, name: "SIS Blowdown Valve (BDV) 1 solenoid", system: SIS, families: [S06]}
+  - {section: "10.3.7", page: 197, name: "SIS Shutdown Valve (SDV) 1 solenoid", system: SIS, families: [S07]}
+  - {section: "10.3.8", page: 201, name: "SIS SDV with PST", system: SIS, families: [S07]}
+  - {section: "10.3.9", page: 204, name: "SIS ESDV 2 solenoids", system: SIS, families: [S08]}
+  - {section: "10.3.10", page: 207, name: "SIS ESDV 3 solenoids", system: SIS, families: [S08]}
+  - {section: "10.3.11", page: 210, name: "SIS Manual Valve", system: SIS, families: [S09]}
+  - {section: "10.3.12/10.3.13", page: 212, name: "SIS Soft CAP Command / IL Indication", system: SIS, families: [S34]}
+  - {section: "10.4.1", page: 214, name: "FGS Point Gas/O2/H2/H2S Detector", system: FGS, families: [S35]}
+  - {section: "10.4.2", page: 216, name: "FGS Flame Detector", system: FGS, families: [S36]}
+  - {section: "10.4.3", page: 219, name: "FGS Manual Call Point GA/ESD", system: FGS, families: [S40]}
+  - {section: "10.4.4", page: 221, name: "FGS Open Path Gas Detector", system: FGS, families: [S37]}
+  - {section: "10.4.5", page: 224, name: "FGS Ultrasonic Gas Detector", system: FGS, families: [S38]}
+  - {section: "10.4.6", page: 226, name: "FGS Manual Call Point PB", system: FGS, families: [S40]}
+  - {section: "10.4.7", page: 228, name: "FGS CO2 Detector", system: FGS, families: [S39]}
+  - {section: "10.4.8", page: 230, name: "FGS Sounder", system: FGS, families: [S41]}
+  - {section: "10.4.9", page: 232, name: "Deluge Valve", system: FGS, families: [S10]}
+  - {section: "10.4.10", page: 234, name: "FGS Solenoid Valve", system: FGS, families: [S11]}
+  - {section: "10.4.11", page: 236, name: "FGS MOV Valve", system: FGS, families: [S12]}
+  - {section: "10.4.12", page: 238, name: "FWP Pump Selector", system: FGS, families: []}
+  - {section: "10.4.13", page: 240, name: "FGS LEF/HEF Pump", system: FGS, families: [S20]}
+  - {section: "10.5", page: 243, name: "SIS Cause Effect (intro)", system: SIS-CE, families: []}
+  - {section: "10.5.1", page: 246, name: "CE Grid", system: SIS-CE, families: []}
+  - {section: "10.5.2", page: 247, name: "Cause Indication custom text", system: SIS-CE, families: []}
+  - {section: "10.5.3", page: 248, name: "Effect Indication custom text", system: SIS-CE, families: []}
+  - {section: "10.5.4", page: 250, name: "Maintenance Override Switch (MOS)", system: SIS-CE, families: [S34]}
+  - {section: "10.5.5", page: 251, name: "Manual Startup Override (MSUO)", system: SIS-CE, families: [S34]}
+  - {section: "10.5.6", page: 252, name: "Auto Startup Override (ASUO)", system: SIS-CE, families: [S34]}
+  - {section: "10.5.7", page: 253, name: "First Out (FO)", system: SIS-CE, families: [S34]}
+  - {section: "10.5.8", page: 254, name: "Reset Cause Indication", system: SIS-CE, families: []}
+  - {section: "10.5.9", page: 255, name: "Trip Indication", system: SIS-CE, families: [S34]}
+  - {section: "10.5.10", page: 256, name: "SUO Timer", system: SIS-CE, families: [S33]}
+  - {section: "10.5.11", page: 257, name: "Voting Indication", system: SIS-CE, families: [S34]}
+  - {section: "10.5.12", page: 258, name: "SIS Deviation alarm", system: SIS-CE, families: [S32]}
+  - {section: "10.6.1", page: 259, name: "FGS CE Grid", system: FGS-CE, families: []}
+  - {section: "10.6.2", page: 260, name: "FGS Cause Indication custom text", system: FGS-CE, families: []}
+  - {section: "10.6.3", page: 261, name: "FGS Reset Cause Indication", system: FGS-CE, families: []}
+  - {section: "10.6.4", page: 262, name: "FGS Voting Indication", system: FGS-CE, families: [S34]}
+  - {section: "10.7", page: 263, name: "Remote Con shapes (IOC/FPSO)", system: REMCON, families: []}
+  - {section: "10.8.1", page: 265, name: "SCADA Analog Indicator", system: SCADA, families: [S26]}
+  - {section: "10.8.2", page: 268, name: "SCADA Analog with MOS", system: SCADA, families: [S26, S34]}
+  - {section: "10.8.3", page: 271, name: "SCADA Digital State", system: SCADA, families: [S30]}
+  - {section: "10.8.4", page: 273, name: "SCADA Digital State LED", system: SCADA, families: [S30]}
+  - {section: "10.8.5", page: 274, name: "SCADA On-Off Valve PV", system: SCADA, families: [S03]}
+  - {section: "10.8.6", page: 276, name: "SCADA Motor with AVL PV/OP", system: SCADA, families: [S21]}
+  - {section: "10.8.7", page: 279, name: "SCADA Fan with AVL PV/OP", system: SCADA, families: [S23]}
+  - {section: "10.8.8", page: 281, name: "SCADA Heater with AVL PV", system: SCADA, families: [S22]}
+  - {section: "10.8.9/10.8.10", page: 283, name: "Manual Ball Valve / Manual Butterfly Valve", system: SCADA, families: [S13, S14]}
+  - {section: "10.8.11", page: 284, name: "Timer shape", system: SCADA, families: [S33]}
+design_tokens:
+  lines:
+    main_process: {width_px: 3, rgb: [95, 95, 95]}
+    utility_non_main: {width_px: 2, rgb: [95, 95, 95]}
+    instrument_signal: {width_px: 1, rgb: [95, 95, 95], style: short-dashed}
+  colors_rgb:
+    display_background: [192, 192, 192]
+    object_frame_background: [221, 221, 221]
+    equipment: [220, 220, 220]
+    tagname: [128, 128, 128]
+    text_values: [0, 0, 0]
+    status_open_running_active: [128, 128, 128]
+    status_closed_stopped: [192, 192, 192]
+    alarm_urgent: [238, 49, 36]
+    alarm_high: [255, 198, 39]
+    alarm_low: [0, 191, 191]
+    error: [255, 0, 255]
+  fonts:
+    title: "Arial Bold 16 centralizado, fundo 221,221,221"
+    tagname: "Arial Bold 10 cinza escuro"
+    static_text: "Arial Regular 10 preto"
+    dynamic_data: "Arial Regular 12 preto, fundo cinza claro"
+  layout_rules:
+    - "fluxo da esquerda para a direita"
+    - "entradas a esquerda, saidas a direita"
+    - "setas pequenas indicam o sentido do fluxo"
+    - "evitar cruzamento; linha utility quebra antes da principal; em peso igual a vertical quebra"
+    - "conectores para outro display sao botoes em caixas; sem continuacao sao setas"
+  omit_unless_needed:
+    - "linhas de start-up sem instrumentacao"
+    - "bypass com valvulas manuais"
+    - "valvulas de bloqueio, manuais, retencao e alivio"
+    - "interiores de colunas e vasos"
+  status_fill: "transportando = cor da linha; nao transportando = cor do fundo"
+  abbreviations: {MOS: "Maintenance Override Switch", MSUO: "Manual StartUp Override", ASUO: "Auto StartUp Override", SUO: "Startup Override"}
