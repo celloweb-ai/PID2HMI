@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/pid-dxf",
+  "crates/pid-pdf",
   "crates/pid-geom",
   "crates/pid-isa",
   "crates/pid-symbols",
