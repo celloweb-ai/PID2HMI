@@ -1,0 +1,141 @@
+# Fixture de referencia: P&ID 4103-BOM20-90DP-3326-001 (rev AB) -> tela HMI normalizada.
+# Origem: comparacao manual do PDF (texto extraido) com a imagem da HMI.
+# Itens marcados com verified: false nao constam no PDF 3326 (vem do desenho 3346) ou sao inferencia.
+# Nenhum teste automatizado consome este arquivo ainda.
+
+fixture:
+  id: pid_3326_flocculant
+  source_pid:
+    document: 4103-BOM20-90DP-3326-001
+    revision: AB
+    system: "33"
+    area: 7S
+    title: WATER CLARIFIER (FLOCCULANT) STORAGE TANK AND PUMPS
+  expected_hmi:
+    title: WATER CLARIFIER (FLOCCULANT) STORAGE TANK AND PUMPS
+    module: MODULE 7S
+    fixed_template_elements:
+      - ctrl_selector: [FPSO, IOC]
+
+tank:
+  tag: ABJ-3373
+  description: WATER CLARIFIER (FLOCCULANT) STORAGE TANK
+  working_capacity_m3_pid: "45.70"
+  working_capacity_hmi: 45.7m3
+  level_table_mm:
+    LAH: 1900
+    NLL: 1450
+    LAL: 450
+    LALL: 300
+    bottom_of_tank: 0
+  level_instrument:
+    pid_tags: [LG/LIT 3326-17, LI 3326-17]
+    hmi_tag: LI-3326-17
+    hmi_widget: bar_graph
+    unit: "%"
+    flags: [MOS, MOS]
+
+valves:
+  - pid_tag: PCV 3326-01
+    hmi_tag: PCV-3326-01
+    set_point_barg: 0.05
+    hmi_text: SET @ 0.05 barg
+  - pid_tag: PCV 3326-04
+    hmi_tag: PCV-3326-04
+    set_point_barg: 0.07
+    hmi_text: SET @ 0.07 barg
+  - pid_tag: PVSV 3326-05
+    hmi_tag: PVSV-3326-05
+    set_point_barg: [-0.02, 0.25]
+    hmi_text: SET @ -0.02/0.25barg
+  - pid_tag: SDV 3326-08
+    hmi_tag: SDV-3326-08
+    fail_position: FC
+    position_switch: ZSC
+    flags: [MOS]
+
+off_sheet_connectors:
+  - pid_ref: "3341 FROM NITROGEN SUPPLY"
+    hmi_label: N2 SPLY
+  - pid_ref: "3349 FROM FRESH WATER SUPPLY FOR DILUTION WATER"
+    hmi_label: FW SPLY FOR DLUTN
+  - pid_ref: "HIGH VENT (TO SAFE LOCATION)"
+    hmi_label: HIGH VENT (TO SAFE LOCATION)
+    symbol: flame_arrestor
+
+pumps:
+  - tag: PBE-3371A
+    description: WATER CLARIFIER (FLOCCULANT) INJECTION PUMP A
+    status_field_hmi: XY-3371A-99
+    pid_ref: ICSS MCC XY 3371A-99
+  - tag: PBE-3371B
+    description: WATER CLARIFIER (FLOCCULANT) INJECTION PUMP B
+    status_field_hmi: XY-3371B-99
+    verified: false
+
+# Letra da caixa na HMI = letra do elemento no P&ID em maiuscula.
+pump_head_elements:
+  mapping:
+    "01": D
+    "02": F
+    "03": B
+    "04": C
+    "05": E
+    "06": A
+  hmi_order_top_to_bottom: ["06", "04", "03", "05", "02", "01"]
+  applies_to: [PBE-3371A, PBE-3371B]
+  grouped_in_pid: ["01", "02", "05"]
+
+pressure_indicators:
+  rule: PIT individual para cabeca acima de 113.55 LPH (nota 11 do P&ID)
+  heads_with_pi: ["03", "04", "06"]
+  items:
+    - pid_tag: PIT 3326-41
+      hmi_tag: PI-3326-41
+      head: PBE-3371A-03
+      unit: Barg
+    - pid_tag: PIT 3326-42
+      hmi_tag: PI-3326-42
+      head: PBE-3371A-04
+      unit: Barg
+    - pid_tag: PIT 3326-43
+      hmi_tag: PI-3326-43
+      head: PBE-3371A-06
+      unit: Barg
+      note: pareamento head/capacidade no texto do PDF e ambiguo
+
+side_b_items_not_in_pdf:
+  verified: false
+  source_hint: desenho 3346
+  pi: [PI-3346-41, PI-3346-42, PI-3346-43]
+  fi: [FI-3346-54, FI-3346-55, FI-3346-56]
+  outlets: [HDRCLNE OUT, FLOCC INJ (CFU 1ST, WC/SKM VSL OUT]
+
+omitted_from_hmi:
+  - local_gauges: [PG 3326-02, PG 3326-03, PG 3326-06]
+  - sight_glasses: [SPG 332611, SPG 332612]
+  - strainers: [SPS 332610, SPS 332613, SPS 332621]
+  - hoses: SPH
+  - static_mixers: SPX
+  - dampers: SPD
+  - relief_valves: [PSV 3326-34, PSV 3326-35, PSV 3326-36]
+  - manual_valves_lines_notes: true
+
+known_discrepancies:
+  - id: label_truncated
+    detail: HMI mostra "FLOCC INJ (CFU 1ST" sem fechamento
+  - id: missing_unit
+    detail: FI-3346-54 sem unidade lph (FI-3346-55 e -56 tem)
+  - id: asuo_unverified
+    detail: rotulo ASUO nos PI do lado B nao consta no P&ID 3326
+
+tag_parser_cases:
+  must_parse:
+    - {input: "PCV-3326-04", function: PCV, area: "3326", seq: "04"}
+    - {input: "PI-3326-43", function: PI, area: "3326", seq: "43"}
+    - {input: "PBE-3371A-01", function: PBE, area: "3371", unit_letter: A, seq: "01"}
+    - {input: "XY-3371A-99", function: XY, area: "3371", unit_letter: A, seq: "99"}
+    - {input: "LI 3326-17", function: LI, area: "3326", seq: "17"}
+  must_not_parse_as_instrument:
+    - "3326-002 VC1"
+    - "02-ASC-2RBS"
