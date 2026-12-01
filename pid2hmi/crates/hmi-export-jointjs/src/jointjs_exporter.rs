@@ -1,12 +1,13 @@
 //! Exportacao JSON JointJS.
 
-use crate::hmi_core::Exporter;
+use hmi_core::Exporter;
 use anyhow::Result;
+use pid_model::PidModel;
 
 pub struct JointJsExporter;
 
 impl Exporter for JointJsExporter {
-    fn export(&self, _model: &crate::pid_model::PidModel) -> Result<String> {
+    fn export(&self, _model: &PidModel) -> Result<String> {
         Ok("{}".to_string())
     }
 
