@@ -1,14 +1,14 @@
 //! Catalogo de shapes HMI (DDS Honeywell, Secao 10) e tokens visuais (Secao 6.1.1).
 //!
-//! Fonte: Safari.pdf (doc. 4103-50-6200-G18-0007-001 rev AB1).
-//! Dados em data/safari_hmi_catalog.yaml. Nao foi compilado nem testado.
+//! Fonte: DDS HMI 4103-50-6200-G18-0007-001 rev AB1.
+//! Dados em data/hmi_catalog.yaml. Nao foi compilado nem testado.
 
 use std::io::{Error, ErrorKind};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-const EMBEDDED: &str = include_str!("../data/safari_hmi_catalog.yaml");
+const EMBEDDED: &str = include_str!("../data/hmi_catalog.yaml");
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HmiShapeDef {
@@ -25,7 +25,7 @@ pub struct HmiShapeDef {
     /// Subconjunto de `families` que a relacao de simbolos nao cita (vinculo inferido).
     #[serde(default)]
     pub inferred_families: Vec<String>,
-    /// Arquivos .sha citados no PDF (preenchido so para 10.5 e 10.6).
+    /// Arquivos .sha citados no DDS (preenchido so para 10.5 e 10.6).
     #[serde(default)]
     pub shape_files: Vec<String>,
 }
@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(c.find_by_section("10.5.4").expect("10.5.4").shape_files.len(), 3);
         assert_eq!(
             c.find_by_section("10.6.4").expect("10.6.4").shape_files,
-            vec!["UARU_FGS_VotingTxt_lib_h_pi_02.sha".to_string()]
+            vec!["FGS_VotingTxt_lib_h_pi_02.sha".to_string()]
         );
     }
 
