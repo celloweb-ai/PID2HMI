@@ -1,14 +1,7 @@
 //! Relatorio de conferencia e rastreabilidade de tags.
 
-pub struct ConferenceReport {
-    pub total_tags: usize,
-    pub mapped_tags: usize,
-}
+pub mod report;
+pub mod traceability;
 
-pub struct TraceabilityMatrix;
-
-impl TraceabilityMatrix {
-    pub fn new() -> Self {
-        TraceabilityMatrix
-    }
-}
+pub use report::ConferenceReport;
+pub use traceability::TraceabilityMatrix;

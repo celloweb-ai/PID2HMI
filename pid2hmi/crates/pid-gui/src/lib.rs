@@ -1,13 +1,5 @@
 //! Interface grafica de revisao humana (egui/eframe).
 
-pub struct ReviewPanel;
+pub mod review;
 
-impl ReviewPanel {
-    pub fn new() -> Self {
-        ReviewPanel
-    }
-
-    pub fn run(&self) {
-        println!("Review panel (placeholder)");
-    }
-}
+pub use review::ReviewPanel;
