@@ -16,9 +16,18 @@ pub struct HmiShapeDef {
     pub page: u32,
     pub name: String,
     pub system: String,
+    /// Sistemas adicionais que usam o mesmo shape ("Common for SIS & FGS").
+    #[serde(default)]
+    pub also_systems: Vec<String>,
     /// Ids das familias S01-S43 do dicionario ISA relacionadas a este shape.
     #[serde(default)]
     pub families: Vec<String>,
+    /// Subconjunto de `families` que a relacao de simbolos nao cita (vinculo inferido).
+    #[serde(default)]
+    pub inferred_families: Vec<String>,
+    /// Arquivos .sha citados no PDF (preenchido so para 10.5 e 10.6).
+    #[serde(default)]
+    pub shape_files: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,10 +89,14 @@ impl HmiCatalog {
             .find(|s| s.section.split('/').any(|p| p == section))
     }
 
+    /// Shapes de um sistema, inclusive os compartilhados (`also_systems`).
     pub fn by_system(&self, system: &str) -> Vec<&HmiShapeDef> {
         self.shapes
             .iter()
-            .filter(|s| s.system.eq_ignore_ascii_case(system))
+            .filter(|s| {
+                s.system.eq_ignore_ascii_case(system)
+                    || s.also_systems.iter().any(|a| a.eq_ignore_ascii_case(system))
+            })
             .collect()
     }
 
@@ -132,8 +145,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalogo_embutido_tem_79_shapes() {
-        assert_eq!(HmiCatalog::embedded().len(), 79);
+    fn catalogo_embutido_tem_80_shapes() {
+        assert_eq!(HmiCatalog::embedded().len(), 80);
     }
 
     #[test]
@@ -154,6 +167,56 @@ mod tests {
         let sdv = c.by_family("S07");
         assert_eq!(sdv.len(), 2);
         assert!(c.by_family("S13").iter().any(|s| s.section == "10.8.9/10.8.10"));
+    }
+
+    #[test]
+    fn soft_cap_sem_familia_e_il_com_s34() {
+        let c = HmiCatalog::embedded();
+        assert!(c.find_by_section("10.3.12").expect("10.3.12").families.is_empty());
+        assert_eq!(
+            c.find_by_section("10.3.13").expect("10.3.13").families,
+            vec!["S34".to_string()]
+        );
+    }
+
+    #[test]
+    fn causa_e_efeito_na_s34_e_grades_sem_familia() {
+        let c = HmiCatalog::embedded();
+        for sec in ["10.5.2", "10.5.3", "10.5.8", "10.6.2", "10.6.3"] {
+            let s = c.find_by_section(sec).expect(sec);
+            assert!(s.families.iter().any(|f| f == "S34"), "{}", sec);
+        }
+        for sec in ["10.5.1", "10.6.1"] {
+            assert!(c.find_by_section(sec).expect(sec).families.is_empty(), "{}", sec);
+        }
+    }
+
+    #[test]
+    fn shapes_comuns_sis_fgs_e_arquivos() {
+        let c = HmiCatalog::embedded();
+        let fgs_ce: Vec<&str> = c
+            .by_system("FGS-CE")
+            .iter()
+            .map(|s| s.section.as_str())
+            .collect();
+        for sec in ["10.5.3", "10.5.4", "10.5.7", "10.5.9", "10.6.1"] {
+            assert!(fgs_ce.contains(&sec), "{}", sec);
+        }
+        assert_eq!(c.find_by_section("10.5.4").expect("10.5.4").shape_files.len(), 3);
+        assert_eq!(
+            c.find_by_section("10.6.4").expect("10.6.4").shape_files,
+            vec!["UARU_FGS_VotingTxt_lib_h_pi_02.sha".to_string()]
+        );
+    }
+
+    #[test]
+    fn vinculos_inferidos_marcados() {
+        let c = HmiCatalog::embedded();
+        assert_eq!(
+            c.find_by_section("10.8.2").expect("10.8.2").inferred_families,
+            vec!["S26".to_string(), "S34".to_string()]
+        );
+        assert!(c.find_by_section("10.2.5").expect("10.2.5").inferred_families.is_empty());
     }
 
     #[test]

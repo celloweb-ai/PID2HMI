@@ -1,6 +1,9 @@
 # Catalogo de shapes HMI e tokens visuais.
 # Fonte: Safari.pdf (DDS HMI 4103-50-6200-G18-0007-001 rev AB1), Secoes 6.1.1 e 10.
 # families = ids S01-S43 do dicionario ISA (vazio = sem familia correspondente).
+# inferred_families = vinculos que a relacao de simbolos NAO cita (inferidos por variante).
+# also_systems = sistemas adicionais que usam o mesmo shape ("Common for SIS & FGS").
+# shape_files = arquivos .sha citados no PDF (preenchido so para 10.5 e 10.6).
 # page = pagina de inicio da secao no PDF.
 source_note: "Safari.pdf, DDS HMI 4103-50-6200-G18-0007-001 rev AB1"
 shapes:
@@ -31,17 +34,18 @@ shapes:
   - {section: "10.2.21", page: 179, name: "PCS VRCS On/Off Valve", system: PCS, families: [S04]}
   - {section: "10.2.22", page: 182, name: "PCS Local Manual Operated Valve XV with remote indication", system: PCS, families: [S05]}
   - {section: "10.3.1", page: 184, name: "SIS PSD/ESD Analog Indicator", system: SIS, families: [S26]}
-  - {section: "10.3.2", page: 187, name: "SIS Analog Indicator with SUO (MSUO/ASUO)", system: SIS, families: [S26, S33, S34]}
+  - {section: "10.3.2", page: 187, name: "SIS Analog Indicator with SUO (MSUO/ASUO)", system: SIS, families: [S26, S33, S34], inferred_families: [S26, S33, S34]}
   - {section: "10.3.3", page: 189, name: "SIS Level Indicator PV", system: SIS, families: [S27]}
   - {section: "10.3.4", page: 190, name: "SIS Digital State", system: SIS, families: [S30]}
-  - {section: "10.3.5", page: 192, name: "SIS Digital State with MOS", system: SIS, families: [S30, S34]}
+  - {section: "10.3.5", page: 192, name: "SIS Digital State with MOS", system: SIS, families: [S30, S34], inferred_families: [S34]}
   - {section: "10.3.6", page: 194, name: "SIS Blowdown Valve (BDV) 1 solenoid", system: SIS, families: [S06]}
   - {section: "10.3.7", page: 197, name: "SIS Shutdown Valve (SDV) 1 solenoid", system: SIS, families: [S07]}
   - {section: "10.3.8", page: 201, name: "SIS SDV with PST", system: SIS, families: [S07]}
   - {section: "10.3.9", page: 204, name: "SIS ESDV 2 solenoids", system: SIS, families: [S08]}
   - {section: "10.3.10", page: 207, name: "SIS ESDV 3 solenoids", system: SIS, families: [S08]}
   - {section: "10.3.11", page: 210, name: "SIS Manual Valve", system: SIS, families: [S09]}
-  - {section: "10.3.12/10.3.13", page: 212, name: "SIS Soft CAP Command / IL Indication", system: SIS, families: [S34]}
+  - {section: "10.3.12", page: 212, name: "SIS Soft CAP Command", system: SIS, families: []}
+  - {section: "10.3.13", page: 212, name: "SIS IL Indication", system: SIS, families: [S34]}
   - {section: "10.4.1", page: 214, name: "FGS Point Gas/O2/H2/H2S Detector", system: FGS, families: [S35]}
   - {section: "10.4.2", page: 216, name: "FGS Flame Detector", system: FGS, families: [S36]}
   - {section: "10.4.3", page: 219, name: "FGS Manual Call Point GA/ESD", system: FGS, families: [S40]}
@@ -56,25 +60,25 @@ shapes:
   - {section: "10.4.12", page: 238, name: "FWP Pump Selector", system: FGS, families: []}
   - {section: "10.4.13", page: 240, name: "FGS LEF/HEF Pump", system: FGS, families: [S20]}
   - {section: "10.5", page: 243, name: "SIS Cause Effect (intro)", system: SIS-CE, families: []}
-  - {section: "10.5.1", page: 246, name: "CE Grid", system: SIS-CE, families: []}
-  - {section: "10.5.2", page: 247, name: "Cause Indication custom text", system: SIS-CE, families: []}
-  - {section: "10.5.3", page: 248, name: "Effect Indication custom text", system: SIS-CE, families: []}
-  - {section: "10.5.4", page: 250, name: "Maintenance Override Switch (MOS)", system: SIS-CE, families: [S34]}
-  - {section: "10.5.5", page: 251, name: "Manual Startup Override (MSUO)", system: SIS-CE, families: [S34]}
-  - {section: "10.5.6", page: 252, name: "Auto Startup Override (ASUO)", system: SIS-CE, families: [S34]}
-  - {section: "10.5.7", page: 253, name: "First Out (FO)", system: SIS-CE, families: [S34]}
-  - {section: "10.5.8", page: 254, name: "Reset Cause Indication", system: SIS-CE, families: []}
-  - {section: "10.5.9", page: 255, name: "Trip Indication", system: SIS-CE, families: [S34]}
-  - {section: "10.5.10", page: 256, name: "SUO Timer", system: SIS-CE, families: [S33]}
-  - {section: "10.5.11", page: 257, name: "Voting Indication", system: SIS-CE, families: [S34]}
-  - {section: "10.5.12", page: 258, name: "SIS Deviation alarm", system: SIS-CE, families: [S32]}
-  - {section: "10.6.1", page: 259, name: "FGS CE Grid", system: FGS-CE, families: []}
-  - {section: "10.6.2", page: 260, name: "FGS Cause Indication custom text", system: FGS-CE, families: []}
-  - {section: "10.6.3", page: 261, name: "FGS Reset Cause Indication", system: FGS-CE, families: []}
-  - {section: "10.6.4", page: 262, name: "FGS Voting Indication", system: FGS-CE, families: [S34]}
+  - {section: "10.5.1", page: 246, name: "CE Grid", system: SIS-CE, families: [], shape_files: ["UARU_SIS_matrix_lib_h_i_03.sha"]}
+  - {section: "10.5.2", page: 247, name: "Cause Indication custom text", system: SIS-CE, families: [S34], shape_files: ["UARU_SIS_CECause_lib_h_paimmos_01.sha"]}
+  - {section: "10.5.3", page: 248, name: "Effect Indication custom text", system: SIS-CE, also_systems: [FGS-CE], families: [S34], shape_files: ["UARU_SIS_CEEffect_lib_h_pai_01.sha"]}
+  - {section: "10.5.4", page: 250, name: "Maintenance Override Switch (MOS)", system: SIS-CE, also_systems: [FGS-CE], families: [S34], shape_files: ["UARU_SIS_CEMOvr_lib_h_pai_01.sha", "UARU_SIS_CEMOvr_lib_h_pai_02.sha", "UARU_SIS_CEMOvr_lib_h_pai_03.sha"]}
+  - {section: "10.5.5", page: 251, name: "Manual Startup Override (MSUO)", system: SIS-CE, families: [S34], shape_files: ["UARU_SIS_CEMSUOvr_lib_h_pai_01.sha", "UARU_SIS_CEMSUOvr_lib_h_pai_03.sha"]}
+  - {section: "10.5.6", page: 252, name: "Auto Startup Override (ASUO)", system: SIS-CE, families: [S34], shape_files: ["UARU_SIS_CEASUOvr_lib_h_pai_01.sha"]}
+  - {section: "10.5.7", page: 253, name: "First Out (FO)", system: SIS-CE, also_systems: [FGS-CE], families: [S34], shape_files: ["UARU_SIS_CEFF_lib_h_pai_01.sha", "UARU_SIS_CEFF_lib_h_pai_03.sha", "UARU_SIS_CEFF_lib_h_pai_04.sha"]}
+  - {section: "10.5.8", page: 254, name: "Reset Cause Indication", system: SIS-CE, families: [S34], shape_files: ["UARU_SIS_PbCmd_lib_h_cfgmsg_01.sha"]}
+  - {section: "10.5.9", page: 255, name: "Trip Indication", system: SIS-CE, also_systems: [FGS-CE], families: [S34], shape_files: ["UARU_SIS_CETP_lib_h_pai_01.sha"]}
+  - {section: "10.5.10", page: 256, name: "SUO Timer", system: SIS-CE, families: [S33], shape_files: ["UARU_SIS_Timer_lib_h_HHMMSS_01.sha", "UARU_SIS_Timer_lib_h_HHMMSS_03.sha"]}
+  - {section: "10.5.11", page: 257, name: "Voting Indication", system: SIS-CE, families: [S34], shape_files: ["UARU_ESD_VotingTxt_2oo3_lib_h_pi_02.sha", "UARU_ESD_VotingTxt_2oo2_lib_h_pi_02.sha", "UARU_ESD_VotingTxt_2oo2DI_lib_h_pi_02.sha", "UARU_ESD_VotingTxt_1oo2_lib_h_pi_02.sha"]}
+  - {section: "10.5.12", page: 258, name: "SIS Deviation alarm", system: SIS-CE, families: [S32], shape_files: ["UARU_SIS_Disc_lib_h_pi_01.sha"]}
+  - {section: "10.6.1", page: 259, name: "FGS CE Grid", system: FGS-CE, families: [], shape_files: ["UARU_FGS_matrix_lib_h_i_10.sha"]}
+  - {section: "10.6.2", page: 260, name: "FGS Cause Indication custom text", system: FGS-CE, families: [S34], shape_files: ["UARU_FGS_CECause_lib_h_paimmos_01.sha"]}
+  - {section: "10.6.3", page: 261, name: "FGS Reset Cause Indication", system: FGS-CE, families: [S34], shape_files: ["UARU_SIS_PbCmd_lib_h_cfgmsg_lib_02.sha"]}
+  - {section: "10.6.4", page: 262, name: "FGS Voting Indication", system: FGS-CE, families: [S34], shape_files: ["UARU_FGS_VotingTxt_lib_h_pi_02.sha"]}
   - {section: "10.7", page: 263, name: "Remote Con shapes (IOC/FPSO)", system: REMCON, families: []}
   - {section: "10.8.1", page: 265, name: "SCADA Analog Indicator", system: SCADA, families: [S26]}
-  - {section: "10.8.2", page: 268, name: "SCADA Analog with MOS", system: SCADA, families: [S26, S34]}
+  - {section: "10.8.2", page: 268, name: "SCADA Analog with MOS", system: SCADA, families: [S26, S34], inferred_families: [S26, S34]}
   - {section: "10.8.3", page: 271, name: "SCADA Digital State", system: SCADA, families: [S30]}
   - {section: "10.8.4", page: 273, name: "SCADA Digital State LED", system: SCADA, families: [S30]}
   - {section: "10.8.5", page: 274, name: "SCADA On-Off Valve PV", system: SCADA, families: [S03]}

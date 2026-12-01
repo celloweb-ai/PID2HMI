@@ -96,7 +96,7 @@ fn isa51_symbols() -> Vec<SymbolDef> {
         sym("S07", "SIS Shutdown Valve SDV", G1, "Valvula de bloqueio SIS com solenoide, falha-fecha, PST", "5.4.1, 5.4.2, 5.4.4, 4.1", "SDV, XV, ZV"),
         sym("S08", "SIS Emergency Shutdown Valve ESDV", G1, "Valvula ESD com 2 ou 3 solenoides redundantes", "5.4.1, 5.4.2, 5.4.4, 4.1", "ESDV, XV, ZV"),
         sym("S09", "SIS Manual Valve", G1, "Valvula manual generica 2 vias", "5.4.1, 4.1", "HV"),
-        sym("S10", "FGS Deluge Valve", G1, "Valvula de dilluvio de combate a incendio", "5.4.1, 5.4.2, 5.4.4, 4.1", "XV, ZV"),
+        sym("S10", "FGS Deluge Valve", G1, "Valvula de diluvio de combate a incendio", "5.4.1, 5.4.2, 5.4.4, 4.1", "XV, ZV"),
         sym("S11", "FGS Solenoid Valve", G1, "Valvula atuada diretamente por solenoide", "5.4.1, 5.4.2, 4.1", "XY, SV, ZY"),
         sym("S12", "FGS/SCADA Motor Operated Valve MOV", G1, "Valvula com atuador eletrico rotativo (M)", "5.4.1, 5.4.2, 4.1", "MOV, XV, ZV"),
         sym("S13", "Manual Ball Valve", G1, "Valvula esfera manual estatica", "5.4.1, 4.1", "HV"),
