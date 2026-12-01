@@ -1,6 +1,5 @@
 //! Estrutura principal PidModel.
 
-use pid_isa::IsaTag;
 use crate::instrument::Instrument;
 use serde::{Deserialize, Serialize};
 
