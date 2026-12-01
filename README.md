@@ -1,10 +1,33 @@
-# PID2HMI Desktop — Iced (regenerado)
+# PID2HMI
 
-Pacote regenerado em 2026-12-01 a partir do histórico da conversa. Não é uma reprodução byte a byte do ZIP anterior. Código-fonte não compilado, não executado, testes Rust não executados. Sem binário ou Cargo.lock validado.
+Prototipo Rust para converter P&IDs em modelos HMI/SCADA, com revisao humana.
 
-## Instalar
+## Estado da entrega
 
-Extraia na raiz do repositório celloweb-ai/pid2hmi, mantendo os crates existentes. O app fica em pid2hmi/apps/pid-iced e depende dos crates locais pid-dxf/pid-isa. Este pacote não inclui o repositório completo.
+O app desktop adotado nesta entrega utiliza Iced. O codigo ainda nao foi compilado, executado ou validado por testes nesta entrega. Nao ha afirmacao de CI verde, conformidade ISA ou adequacao operacional.
+
+## Organizacao
+
+```text
+.github/workflows/              automacoes
+pid2hmi/
+  Cargo.toml                    workspace nativo preservado
+  crates/                       bibliotecas, CLI e GUI egui legada
+  tests/                        testes e fixtures existentes
+  apps/pid-iced/                app Iced, workspace independente
+docs/
+  examples/iced/                52 mockups, manifesto e gerador
+  archive/root-upload/          arquivo download preservado
+  img/                          ilustracoes historicas existentes
+exemplo_fpso/                   exemplos sinteticos existentes
+integracao/                     integracoes existentes
+```
+
+A raiz nao possui workspace Cargo: o workspace nativo permanece em pid2hmi/. Os manifests dos apps ficam nas respectivas pastas. O pid-gui legado nao foi removido nem migrado.
+
+## Executar o desktop Iced
+
+Da raiz do repositorio:
 
 ```sh
 cd pid2hmi/apps/pid-iced
@@ -13,37 +36,58 @@ cargo test --bin pid-iced
 cargo run --release
 ```
 
-Workspace isolado do workspace nativo; não modifica members nem pid-gui legado. Iced 0.14/rfd 0.15: validar compatibilidade das APIs e requisitos de janela, GPU e diálogos no sistema operacional. Gerar e versionar Cargo.lock após resolver e validar dependências. CI do workspace nativo não inclui automaticamente este app.
+O app depende dos crates locais pid-dxf/pid-isa e dos requisitos nativos do sistema para janela, renderizacao e dialogos. Nao ha Cargo.lock validado nesta entrega. Os comandos acima ainda precisam ser executados em ambiente Rust.
 
-## Fluxos implementados em fonte
+Funcionalidades em fonte: en-US/pt-BR, claro/escuro, importacao DXF local, revisao pendente/aceito/rejeitado, registro HMI CSV, catalogo de unidades JSON, mapeamento explicito com confirmacao e exportacao do DTO desktop em JSON.
 
-13 destinos: Visão geral, Projetos, Importar, Revisão, Registro HMI, Unidades, Símbolos, Mapeamento, Prévia, Exportar, Qualidade, Atividade, Configurações. Idiomas en-US/pt-BR e temas light/dark. Leitura de DXF por pid-dxf + pid-isa, deduplicação por full_code, fonte com layer/handle/posição, revisão aceita/rejeitada/pendente, registro CSV, catálogo JSON, prévia confirmável de mapeamento e salvamento do DTO desktop em JSON.
+[Instrucoes completas, exemplos e limites do desktop](pid2hmi/apps/pid-iced/README.md)
 
-Symbols é informativa; Preview usa tabela, não canvas. Quality tem contadores, não validação semântica. Sem restore JSON, persistência de idioma/tema, undo, editor de símbolos ou exportadores HMI conectados. JSON desktop não é PidModel do CLI nem JSON da entrega Leptos. Sem conversão automática. Registro, catálogo e histórico não entram no JSON; guardar origens separadamente. Histórico em memória preserva idioma em que cada evento foi criado.
+## Exemplos visuais
 
-## Exemplo sintético
+Mockups com dados sinteticos, desenhados por Python/Pillow. Nao sao capturas de execucao Iced. Canvas e biblioteca visual de simbolos sao propostas, nao recursos operacionais implementados.
 
-1. Importar examples/minimal.dxf. Confirme a substituição do projeto.
-2. Carregar examples/registry.csv no Registro HMI.
-3. Ver Mapeamento: FIT tem vínculo único, PIT tem dois pares distintos e LIT tem linha futura excluída.
-4. Por padrão PIT continua sem vínculo. Marcar expansão produz dois registros PIT.
-5. Preparar e confirmar a prévia. Vínculos preenchidos voltam para pendente.
-6. Revisar registros e exportar JSON. Por padrão somente aceitos são salvos.
+![Revisao pt-BR, tema claro](docs/examples/iced/png/pt-BR/light/review.png)
 
-## Contratos de dados e salvaguardas
+![Revisao pt-BR, tema escuro](docs/examples/iced/png/pt-BR/dark/review.png)
 
-DXF UTF-8 ASCII até 2 MB, máximo 2000 tags únicas. Rejeita binário, NUL e seção BLOCKS, mesmo vazia. Sem resolução de INSERT/blocos; texto TEXT/MTEXT/ATTRIB vira candidato sintático, sem validação semântica ISA. Fonte registra primeira ocorrência por tag, não todas as ocorrências/spans. Nenhuma função HMI ou unidade é inferida da geometria/tag.
+![Indice dos 13 mockups em ingles, tema claro](docs/examples/iced/contact-sheet.png)
 
-CSV exige: tag_no_norm,function_tag_norm,unit_canonical,description,status. Até 10000 linhas e 2 MB. Tag e função normalizadas por pid-isa::parse_tag/full_code. Active/Ativo aplica; Struck/Tachado / Excluído e Future/Future Scope/Future Scope (Tachado) permanecem visíveis mas não aplicam. Pares função/unidade idênticos colapsam na consulta. Sem fallback heurístico. Múltiplos pares só expandem explicitamente. Vínculos existentes são preservados. Esta implementação desktop usa DTO próprio; ainda não usa diretamente TagRegistry nativo.
+Sao 52 PNGs lossless: 13 telas, dois idiomas e dois temas. A reorganizacao identifica cada arquivo pelo SHA-256 do manifesto, sem deduzir idioma ou tema pelos sufixos dos uploads.
 
-Catálogo JSON: objeto units com canonical/aliases. Entre 1 e 1000 unidades; rótulos/aliases não vazios e globalmente únicos. Matching sensível a caixa, com trim de entrada, sem conversão numérica. bar e barg distintos; vazio significa não especificado. Catálogo starter ilustrativo (11 unidades), não referência normativa. Substituir catálogo limpa o registro carregado e não revalida vínculos existentes.
+[Documentacao dos exemplos](docs/examples/iced/README.md)
 
-Leitura e salvamento via diálogos assíncronos. Parsing/enriquecimento no update, thread de UI; não é worker, sem benchmark ou tabela virtualizada. File read assíncrono ainda lê o arquivo inteiro; limite de metadados e verificação posterior não são garantia de limite rígido de alocação. Falha de importação preserva projeto. Prévia exige confirmar/cancelar; novas cargas ficam bloqueadas enquanto há prévia. Sem auditoria persistente/autenticação/telemetria/controle ao vivo. Não usar em planta sem validação independente.
+```sh
+# Da raiz do repositorio; requer Pillow e matplotlib
+python docs/examples/iced/generate_mockups.py
+```
 
-## Remover Leptos local
+O codigo da galeria nativa pid-iced-gallery nao estava entre os arquivos de codigo identificados nesta reorganizacao; nao e incluido nem anunciado como disponivel.
 
-Pare trunk, salve suas exportações e remova somente pid2hmi/apps/pid-web e os instaladores dos antigos add-ons, se presentes. Não remova crates ou Cargo.toml raiz. Este ZIP não apaga arquivos automaticamente nem publica no GitHub.
+## Workspace nativo
 
-## Verificação desta entrega
+```sh
+# Da raiz do repositorio
+cd pid2hmi
+cargo test -p pid-dxf -p pid-isa
+```
 
-ZIP/CRC, JSON de exemplo e presença dos arquivos conferidos. Quatro testes Rust fornecidos, não executados. Compilação, renderização, integração de destino, desempenho e acessibilidade pendentes.
+A reorganizacao nao modifica crates, testes, dependencias ou membros do workspace nativo. O app Iced e isolado e nao participa automaticamente do CI desse workspace.
+
+## Limitacoes
+
+- Sem compilacao, testes Rust, screenshots reais ou auditoria de acessibilidade nesta entrega.
+- DXF desktop: UTF-8 ASCII, ate 2 MB, ate 2000 tags unicas; binario e secao BLOCKS rejeitados.
+- Tags sao candidatas sintaticas, nao uma certificacao semantica ISA.
+- Somente registros HMI ativos sao aplicados. Multiplos pares funcao/unidade exigem expansao explicita. VInculos existentes sao preservados.
+- Aliases normalizam rotulos, nao valores. bar e barg sao distintos.
+- Canvas, zoom, editor de simbolos, restore JSON e exportadores de destino nao estao conectados ao app.
+- JSON desktop usa DTO proprio, nao PidModel do CLI nem JSON Leptos anterior. Registro e catalogo devem ser guardados separadamente.
+- Parsing e enriquecimento no thread de UI; sem benchmark ou tabelas virtualizadas.
+- Sem controle ao vivo ou trilha de auditoria persistente. Nao usar em planta sem validacao independente.
+
+## Documentacao
+
+- [Modulos: documento historico](pid2hmi/MODULES.md)
+- [Especificacao v0.1](Especificacao_PID2HMI_v0.1.pdf)
+- [Relatorio ilustrativo](Relatorio_Conferencia_Tags_PID.pdf)
+- [Licenca MIT](LICENSE)
