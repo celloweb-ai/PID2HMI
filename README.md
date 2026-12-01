@@ -130,7 +130,7 @@ Ainda não validado: é provável que a primeira compilação exponha erros de d
 │   └── crates/
 ├── integracao/                  Ponte com o projeto pi-vision-display-extractor
 ├── exemplo_fpso/                DXF sintético e configurações de exemplo
-├── docs/img/                    Imagens do README
+├── docs/                        Referências técnicas e imagens do README
 ├── .github/workflows/           ci.yml, generate-pdfs.yml
 ├── LICENSE
 ├── Especificacao_PID2HMI_v0.1.pdf
@@ -172,6 +172,8 @@ Ainda não validado: é provável que a primeira compilação exponha erros de d
 - [Especificação v0.1](Especificacao_PID2HMI_v0.1.pdf)
 - [Relatório de conferência (exemplo ilustrativo)](Relatorio_Conferencia_Tags_PID.pdf)
 - [Documentação dos módulos](pid2hmi/MODULES.md)
+- [Símbolos de HMI × ISA-5.1 (referência não validada)](docs/simbolos-hmi-isa-5-1.md)
+- [Dicionário de símbolos em YAML (candidato, a verificar)](docs/simbolos_hmi_isa51.yaml)
 
 ## 📄 Licença
 
