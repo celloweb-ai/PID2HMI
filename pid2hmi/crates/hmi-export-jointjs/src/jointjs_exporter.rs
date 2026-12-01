@@ -14,8 +14,8 @@
 use std::collections::HashSet;
 
 use anyhow::{bail, Result};
-use hmi_core::Exporter;
-use pid_model::PidModel;
+use hmi_core::{ExportOptions, Exporter};
+use pid_model::{Decision, PidModel};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +45,11 @@ impl JointJsExporter {
 
     /// Monta o objeto JSON do grafo, sem serializar para texto.
     pub fn to_value(&self, model: &PidModel) -> Result<Value> {
+        self.to_value_with_options(model, &ExportOptions::default())
+    }
+
+    /// Monta o objeto JSON com opcoes de exportacao.
+    pub fn to_value_with_options(&self, model: &PidModel, options: &ExportOptions) -> Result<Value> {
         if !(self.scale.is_finite() && self.scale > 0.0) {
             bail!("escala invalida: {}", self.scale);
         }
@@ -55,28 +60,28 @@ impl JointJsExporter {
             bail!("margem invalida: {}", self.margin);
         }
 
-        for inst in &model.instruments {
+        let instruments = self.filtered_instruments(model, options);
+
+        for inst in &instruments {
             if !(inst.x.is_finite() && inst.y.is_finite()) {
                 bail!("coordenadas invalidas na tag {}", inst.tag.full_code());
             }
         }
 
-        let min_x = model
-            .instruments
+        let min_x = instruments
             .iter()
             .map(|i| i.x)
             .fold(f64::INFINITY, f64::min);
-        let max_y = model
-            .instruments
+        let max_y = instruments
             .iter()
             .map(|i| i.y)
             .fold(f64::NEG_INFINITY, f64::max);
         let half = self.symbol_size / 2.0;
 
         let mut seen: HashSet<String> = HashSet::new();
-        let mut cells: Vec<Value> = Vec::with_capacity(model.instruments.len());
+        let mut cells: Vec<Value> = Vec::with_capacity(instruments.len());
 
-        for inst in &model.instruments {
+        for inst in &instruments {
             let code = inst.tag.full_code();
             if !seen.insert(code.clone()) {
                 bail!("tag duplicada: {}", code);
@@ -84,6 +89,21 @@ impl JointJsExporter {
 
             let cx = (inst.x - min_x) * self.scale + self.margin + half;
             let cy = (max_y - inst.y) * self.scale + self.margin + half;
+
+            let mut data = json!({
+                "measured_variable": inst.tag.measured_variable.clone(),
+                "modifier": inst.tag.modifier.clone(),
+                "suffix": inst.tag.suffix.clone(),
+                "raw": inst.tag.raw.clone(),
+                "layer": inst.layer.clone()
+            });
+
+            if options.include_metadata {
+                data["symbol"] = json!(inst.symbol);
+                data["confidence"] = json!(inst.confidence);
+                data["origin"] = json!(inst.origin);
+                data["decision"] = json!(format!("{:?}", inst.decision.unwrap_or(Decision::Pendente)));
+            }
 
             cells.push(json!({
                 "id": code.clone(),
@@ -94,13 +114,7 @@ impl JointJsExporter {
                     "body": { "fill": "#EDEFF0", "stroke": "#5E6A74", "strokeWidth": 2 },
                     "label": { "text": code, "fill": "#2B3640", "fontSize": 12, "fontWeight": "bold" }
                 },
-                "data": {
-                    "measured_variable": inst.tag.measured_variable.clone(),
-                    "modifier": inst.tag.modifier.clone(),
-                    "suffix": inst.tag.suffix.clone(),
-                    "raw": inst.tag.raw.clone(),
-                    "layer": inst.layer.clone()
-                }
+                "data": data
             }));
         }
 
@@ -114,6 +128,11 @@ impl JointJsExporter {
 impl Exporter for JointJsExporter {
     fn export(&self, model: &PidModel) -> Result<String> {
         let value = self.to_value(model)?;
+        Ok(serde_json::to_string_pretty(&value)?)
+    }
+
+    fn export_with_options(&self, model: &PidModel, options: &ExportOptions) -> Result<String> {
+        let value = self.to_value_with_options(model, options)?;
         Ok(serde_json::to_string_pretty(&value)?)
     }
 
@@ -134,13 +153,17 @@ mod tests {
             x,
             y,
             layer: "INSTRUMENTS".to_string(),
+            symbol: String::new(),
+            confidence: 0.0,
+            origin: String::new(),
+            decision: None,
         }
     }
 
     fn modelo(instrumentos: Vec<Instrument>) -> PidModel {
         let mut m = PidModel::new();
         for i in instrumentos {
-            m.add_instrument(i);
+            let _ = m.add_instrument(i);
         }
         m
     }
