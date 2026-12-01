@@ -49,7 +49,7 @@ DXF -> geometria -> reconhecimento ISA-5.1 -> associação tag/símbolo
 │   └── crates/
 ├── integracao/                  Ponte com o projeto pi-vision-display-extractor
 ├── exemplo_fpso/                DXF sintético e configurações de exemplo
-├── .github/workflows/           generate-pdfs.yml
+├── .github/workflows/           ci.yml, generate-pdfs.yml
 ├── Especificacao_PID2HMI_v0.1.pdf
 └── Relatorio_Conferencia_Tags_PID.pdf
 ```
@@ -80,7 +80,7 @@ Ainda não validado: é provável que a primeira compilação exponha erros de d
 
 ## Limitações conhecidas
 
-- O CI (`ci.yml`) está em `pid2hmi/.github/workflows/` e por isso **não é executado** pelo GitHub. Precisa ser movido para `.github/workflows/` na raiz, com `working-directory: pid2hmi`.
+- O CI roda a partir de `.github/workflows/ci.yml` na raiz (com `working-directory: pid2hmi`), mas o resultado da primeira execução ainda não foi verificado e deve falhar até o workspace compilar.
 - O `Cargo.toml` do workspace lista dependências (`dxf-tools-rs`, `acadrust` etc.) cujas versões e APIs não foram verificadas.
 - Sem DXF binário, sem DWG, sem resolução real de blocos aninhados.
 - Não há exportação real para nenhuma plataforma alvo.
@@ -88,7 +88,7 @@ Ainda não validado: é provável que a primeira compilação exponha erros de d
 ## Próximos passos sugeridos
 
 1. Compilar o workspace e corrigir erros.
-2. Mover o CI para a raiz e executá-lo.
+2. Conferir o resultado do CI na aba Actions e corrigir as falhas de build.
 3. Conectar `pid-dxf` -> `pid-isa` -> `pid-model` no `pid-cli parse`.
 4. Implementar associação tag-símbolo por proximidade.
 5. Implementar o primeiro exportador real (SVG).
