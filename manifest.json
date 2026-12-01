@@ -1,0 +1,220 @@
+{
+  "kind": "regenerated-design-reference-not-runtime-screenshot",
+  "screens": 13,
+  "format": "PNG",
+  "compression": "lossless",
+  "dimensions": [
+    1440,
+    960
+  ],
+  "files": [
+    {
+      "path": "png/en-US/light/overview.png",
+      "sha256": "81dd030847ade58439fb9510495c7cc79ae2edee1f14888b3fc707d4714f6f01"
+    },
+    {
+      "path": "png/en-US/light/projects.png",
+      "sha256": "a854960ec32563fd8a932747b65d0c5860d8feb549d5e4ff04efd2088b736873"
+    },
+    {
+      "path": "png/en-US/light/import.png",
+      "sha256": "bcd1398f4cb2ef580805fe6f172653a8f72810a9ee968913944b7d6b5acb569e"
+    },
+    {
+      "path": "png/en-US/light/review.png",
+      "sha256": "745d3a773370fdc41b5a5c808a3f695c18faea596e5485dcfd184d20b4a8794e"
+    },
+    {
+      "path": "png/en-US/light/registry.png",
+      "sha256": "a25eed8b06c4fb27670b32c039388cf2987683f34d2089bde3745299c6f9dd46"
+    },
+    {
+      "path": "png/en-US/light/units.png",
+      "sha256": "9f2f7e84969f82b953dbeeae3816b8d12474a59f89d8efcde47a5fdd804318a2"
+    },
+    {
+      "path": "png/en-US/light/symbols.png",
+      "sha256": "6a972348784ec0f022115368bad6e765b83682aad89630dbfb0c2ca808c95b42"
+    },
+    {
+      "path": "png/en-US/light/mapping.png",
+      "sha256": "ff27e4779d57f6a538916d353aed39eb077510bed5e70a7ff9b615a511984512"
+    },
+    {
+      "path": "png/en-US/light/preview.png",
+      "sha256": "e941b3682e52e7c040dbfaa57cc9eb68a39c0bdaa78f0e94f4630f50d259a9ab"
+    },
+    {
+      "path": "png/en-US/light/export.png",
+      "sha256": "439704b3cacfe6c433da4cd31cb9746b9bd831e6470a81b1773d2ba07cd897a3"
+    },
+    {
+      "path": "png/en-US/light/quality.png",
+      "sha256": "abe71f1a3f16696558deaa07d932deca4c99444f7071ba650c0a5b50f00b7a34"
+    },
+    {
+      "path": "png/en-US/light/activity.png",
+      "sha256": "0730bed2bd9ec956c070d9acf99b0c4d7ad6c7b315fa2f5432d645e493ed9f26"
+    },
+    {
+      "path": "png/en-US/light/settings.png",
+      "sha256": "6940c1ada528ad187445e55a3380231c56ede108a8b7dbc0a2fe02f0190d147b"
+    },
+    {
+      "path": "png/en-US/dark/overview.png",
+      "sha256": "99ef129b9ebb6b1e46a8dfbd162ce252eb7ba7b44b7f29d684a26d42d2556378"
+    },
+    {
+      "path": "png/en-US/dark/projects.png",
+      "sha256": "5404bbcc1824aa742a2890899a5e326f07cfd7d0c162b1354cb29f6e9c444cce"
+    },
+    {
+      "path": "png/en-US/dark/import.png",
+      "sha256": "a643446a700c56594492b12ca69867a9c659f0d328d622cfb74b160f567db940"
+    },
+    {
+      "path": "png/en-US/dark/review.png",
+      "sha256": "7df825fbf6c1c6bd3f16e9631d7e8c3b0cab07c97736def2d7ed9cfe86f9402e"
+    },
+    {
+      "path": "png/en-US/dark/registry.png",
+      "sha256": "bec753de01feb7df156adef7b7e6790599c64bc3ce0fbd2610c325a135c04148"
+    },
+    {
+      "path": "png/en-US/dark/units.png",
+      "sha256": "2f38191eec3043502a4ff4eb244885b8531c19f52bc893fabecfdd8b7eb8aead"
+    },
+    {
+      "path": "png/en-US/dark/symbols.png",
+      "sha256": "f1ded7a5b7396bda8cdc6716ea03081aa5270e89a8157ba326dbfd19138e4e04"
+    },
+    {
+      "path": "png/en-US/dark/mapping.png",
+      "sha256": "8feb32625aedf6ddceda47d41dc1cfca6248ba0166d20660d4c4f4c873d898f1"
+    },
+    {
+      "path": "png/en-US/dark/preview.png",
+      "sha256": "65e4f089ceb177ccb687ccb90f64429ddb38d68b9606f8ca8842243dea6be892"
+    },
+    {
+      "path": "png/en-US/dark/export.png",
+      "sha256": "4398ec782930406c0e88ea288a85f095ffc565947b43b246091d5a99f75ce7ff"
+    },
+    {
+      "path": "png/en-US/dark/quality.png",
+      "sha256": "dd70360dfc6587e6fd7a6769c47c85900b5c5c02c57b7e625956c8b3f0ff3d3e"
+    },
+    {
+      "path": "png/en-US/dark/activity.png",
+      "sha256": "fc0221b4e684919234a08668b492c474bb95715ce1bf26dae232088bf0a4c58a"
+    },
+    {
+      "path": "png/en-US/dark/settings.png",
+      "sha256": "5fb31650e182899a2eafefcf21bdca36fed4d236cf5981feaac397de44e015a4"
+    },
+    {
+      "path": "png/pt-BR/light/overview.png",
+      "sha256": "45d92ac4ab935b9b87053534fe1aa396e75cc8a2e3a86433258fa4c69c08566c"
+    },
+    {
+      "path": "png/pt-BR/light/projects.png",
+      "sha256": "52d7735087afbba572daa3919dd53f94cc30ec4c7aa52aaac1ce88daf72219f1"
+    },
+    {
+      "path": "png/pt-BR/light/import.png",
+      "sha256": "fc7441e2c6d9672b28f96f8cf0bbcba092a6838e316e9fc79b71af6129083d05"
+    },
+    {
+      "path": "png/pt-BR/light/review.png",
+      "sha256": "9022acc888e14da9b694acfb922bccd5c7fb6c794c88b76ea31a86d8646c0c79"
+    },
+    {
+      "path": "png/pt-BR/light/registry.png",
+      "sha256": "6209ac48aed5dd34dae20730d5d7137a50dba2568a44dc5619ac3e4300f16894"
+    },
+    {
+      "path": "png/pt-BR/light/units.png",
+      "sha256": "6858a39de5c2f8be32256875794e4622f361fd3ee33c87a2bb69e8b9ca59cbb1"
+    },
+    {
+      "path": "png/pt-BR/light/symbols.png",
+      "sha256": "0ff7cb709b648aa35aa0fe044d9d98d9cb47cca8dbf483c74a80374a4f4463c4"
+    },
+    {
+      "path": "png/pt-BR/light/mapping.png",
+      "sha256": "223bdab433e9a54071113c48b828fb8b18a965134d2195aafebd6c3974a6d1fe"
+    },
+    {
+      "path": "png/pt-BR/light/preview.png",
+      "sha256": "49062df6b1db158cc4c947a2a91dfacb7b83160fa30ac3c37404f920b9df6589"
+    },
+    {
+      "path": "png/pt-BR/light/export.png",
+      "sha256": "81ef25681722eb11e249d7dab59e87a565675bcd376d65450632a8533b4afa73"
+    },
+    {
+      "path": "png/pt-BR/light/quality.png",
+      "sha256": "297bf00f746c532f8f150904d04106774d619c49fae4968b89ac91757cbee97b"
+    },
+    {
+      "path": "png/pt-BR/light/activity.png",
+      "sha256": "90eda248f8c39b0e5f433d979ba871ca637746c4b68fea22dfd181ef0995d6d9"
+    },
+    {
+      "path": "png/pt-BR/light/settings.png",
+      "sha256": "d1fd76cdde75c67e7bd4a50b577ddb11cf3a199eb71715d4c046bb4e8ce0b063"
+    },
+    {
+      "path": "png/pt-BR/dark/overview.png",
+      "sha256": "95dccbfa01514c9f7eedf0c3a6a9c0da44c3338ae0c1a0622fcb0092275a9a43"
+    },
+    {
+      "path": "png/pt-BR/dark/projects.png",
+      "sha256": "5f051af28b14a715b0c63870087366fa4ac64379f69c47fcfbdd73937ad8b1b2"
+    },
+    {
+      "path": "png/pt-BR/dark/import.png",
+      "sha256": "ee9f43f9b7d7042c8eed9252a95db1d588e5e9d04ee96eaabd4869d44f9eac49"
+    },
+    {
+      "path": "png/pt-BR/dark/review.png",
+      "sha256": "5a68eb2bb29d6cf71f9e951cd239669a1d05875b4e94375b4635eaa153769fd7"
+    },
+    {
+      "path": "png/pt-BR/dark/registry.png",
+      "sha256": "662bcb998d12b50c702b46881c2acf6e48e82e497f701825502c96919c044ab6"
+    },
+    {
+      "path": "png/pt-BR/dark/units.png",
+      "sha256": "a0da6f1247afdd581feae13dd2d8197ab66cc53aee08b13f7110487bb9870e76"
+    },
+    {
+      "path": "png/pt-BR/dark/symbols.png",
+      "sha256": "753f007601dc70c0fe2e08445fbd04dcff6682a6c919015fac71609a55b60253"
+    },
+    {
+      "path": "png/pt-BR/dark/mapping.png",
+      "sha256": "0068e69eb198b7e9431ac6a08adc859c36d1510a092646fb63bed6d70c91c662"
+    },
+    {
+      "path": "png/pt-BR/dark/preview.png",
+      "sha256": "87b0ca1bf2589becab3e273ce06840a6acd20a3406640599c91107d19fc9ff4c"
+    },
+    {
+      "path": "png/pt-BR/dark/export.png",
+      "sha256": "77b66c28cb620c9d136bcbac958f2bb6e41029f396c4c8da310a52b66f9c3478"
+    },
+    {
+      "path": "png/pt-BR/dark/quality.png",
+      "sha256": "468b8516c3933b0823691d1a4368822be2cb2d2fe8b45ded80848a87fb7e1332"
+    },
+    {
+      "path": "png/pt-BR/dark/activity.png",
+      "sha256": "c70254dad776b610d340c21a7368a5d70f6e63ca35952490fe1a6bca8572c347"
+    },
+    {
+      "path": "png/pt-BR/dark/settings.png",
+      "sha256": "5042d3aa43747ccd5be4606d62d716fa295dfb7e2a613b2ed4efd04c1438a5e8"
+    }
+  ]
+}

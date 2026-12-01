@@ -1,0 +1,5 @@
+tag_no_norm,function_tag_norm,unit_canonical,description,status
+PIT-9001-41,PI-9001-41,bar g,Synthetic pressure,Ativo
+PIT-9001-41,PK-9001-41,bar/min,Synthetic rate,Ativo
+FIT-9001-04,FIC-9001-04,m3/h,Synthetic flow,Ativo
+LIT-9001-17,LI-9001-17,mm,Synthetic level,Future Scope

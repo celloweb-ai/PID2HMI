@@ -1,0 +1,57 @@
+{
+  "units": [
+    {
+      "canonical": "barg",
+      "aliases": [
+        "bar g"
+      ]
+    },
+    {
+      "canonical": "bar",
+      "aliases": []
+    },
+    {
+      "canonical": "bar/min",
+      "aliases": []
+    },
+    {
+      "canonical": "m3/h",
+      "aliases": [
+        "m3/hr",
+        "m³/h"
+      ]
+    },
+    {
+      "canonical": "l/h",
+      "aliases": [
+        "L/h"
+      ]
+    },
+    {
+      "canonical": "degC",
+      "aliases": [
+        "°C"
+      ]
+    },
+    {
+      "canonical": "mm",
+      "aliases": []
+    },
+    {
+      "canonical": "m",
+      "aliases": []
+    },
+    {
+      "canonical": "%",
+      "aliases": []
+    },
+    {
+      "canonical": "mm/s",
+      "aliases": []
+    },
+    {
+      "canonical": "ppm",
+      "aliases": []
+    }
+  ]
+}
