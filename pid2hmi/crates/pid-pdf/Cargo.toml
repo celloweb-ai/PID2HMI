@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
-default = []
+default = ["pdfium"]
 # Backend PDFium. Exige a biblioteca compartilhada do PDFium em tempo de execucao.
 pdfium = ["dep:pdfium-render"]
 
 [dependencies]
 thiserror = { workspace = true }
-pdfium-render = { version = "0.9", optional = true, default-features = false, features = ["pdfium_latest"] }
+pdfium-render = { version = "0.9", optional = true, default-features = false }
