@@ -35,7 +35,13 @@ tank:
     hmi_widget: bar_graph
     unit: "%"
     flags: [MOS, MOS]
-    flags_note: "o exemplo do DDS 10.3.3 (nivel SIS) nao mostra MOS; origem dos dois MOS do LI nao verificada"
+    mos_source:
+      inferred: true
+      explanation: "shape avulso MOS do DDS 10.5.4 (UARU_SIS_CEMOvr_lib_h_pai_01/02/03); o shape de barra SIS 10.3.3 (UARU_ESD_Bar_lib_v_pai_02) nao tem funcionalidade mos"
+      trip_link_in_pid: "LI 3326-17 aparece com PSD, LALL, LAL e LAH"
+      open_questions:
+        - "qual variante 01, 02 ou 03 a tela usa"
+        - "dois MOS = dois transmissores (1oo2/2oo2) ou limites HH e LL"
 
 valves:
   - pid_tag: PCV 3326-01
@@ -126,7 +132,18 @@ hmi_override_indicators:
     - {abbr: MSUO, dds_section: "10.5.5", page: 251, files: ["UARU_SIS_CEMSUOvr_lib_h_pai_01.sha", "UARU_SIS_CEMSUOvr_lib_h_pai_03.sha"]}
     - {abbr: ASUO, dds_section: "10.5.6", page: 252, files: ["UARU_SIS_CEASUOvr_lib_h_pai_01.sha"]}
   operator_confirmation_required: [MOS, MSUO]
+  candidate_rule:
+    inferred: true
+    when: "instrumento do P&ID ligado a PSD ou ESD"
+    then: "shape SIS mais indicador(es) MOS"
+    evidence:
+      - "LI 3326-17 e PIT 3326-41 a -43 aparecem com PSD no P&ID"
+      - "DDS 10.5.4 e nota da p. 186: o MOS atua sobre o iniciador de trip (DI/AI) conforme a matriz C&E"
   mapping_in_this_screen:
+    - items: [LI-3326-17]
+      shows: "MOS acima e abaixo do campo"
+      consistent_with: "shape MOS avulso DDS 10.5.4 junto da barra de nivel"
+      inferred: true
     - items: [PI-3326-41, PI-3326-42, PI-3326-43]
       shows: "MOS acima e abaixo do campo"
       consistent_with: "DDS 10.3.1 (indicador SIS com MOS HH e MOS LL)"
@@ -154,6 +171,9 @@ known_discrepancies:
   - id: asuo_label
     status: resolved
     detail: ASUO (Auto StartUp Override) e estado dinamico do shape SIS 10.5.6 do DDS; nao consta no P&ID 3326 por nao ser dado de engenharia de processo
+  - id: li_mos_origin
+    status: inferred
+    detail: MOS do LI-3326-17 provavelmente vem do shape avulso 10.5.4; variante e significado dos dois MOS por confirmar
 
 tag_parser_cases:
   must_parse:
