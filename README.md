@@ -14,11 +14,11 @@
 
 </div>
 
-> ⚠️ **Protótipo em fase inicial.** Só o leitor de DXF (`pid-dxf`) tem lógica real, e nada foi compilado ou testado em Rust até agora. As telas abaixo são **mockups ilustrativos** do resultado pretendido, não saídas reais do programa. Não use em projetos operacionais.
+> ⚠️ **Protótipo em fase inicial.** Só o leitor de DXF (`pid-dxf`) e o núcleo de geometria do `pid-pdf` têm lógica real, e nada foi compilado ou testado em Rust até agora. As telas abaixo são **mockups ilustrativos** do resultado pretendido, não saídas reais do programa. Não use em projetos operacionais.
 
 ## 🎯 Objetivo
 
-Converter P&IDs vetoriais (DXF com simbologia ISA-5.1) em um modelo intermediário rastreável (tag, símbolo, confiança, handle no DXF) e gerar a partir dele:
+Converter P&IDs em DXF (simbologia ISA-5.1) e em PDF (vetorial e, no futuro, escaneado) em um modelo intermediário rastreável (tag, símbolo, confiança, origem no arquivo) e gerar a partir dele:
 
 | | Destino | Formato |
 |---|---|---|
@@ -28,7 +28,7 @@ Converter P&IDs vetoriais (DXF com simbologia ISA-5.1) em um modelo intermediár
 | 🖼️ | SVG genérico | SVG |
 | 📋 | Relatório de conferência | CSV / XLSX / PDF |
 
-Fora do escopo da v1: DWG, PDF raster/OCR, lógica de controle, alarmes e SIF.
+Fora do escopo da v1: DWG, lógica de controle, alarmes e SIF. Entrada por PDF vetorial está em desenvolvimento (`pid-pdf`, ainda não compilado). PDF escaneado (OCR e detecção de símbolos) está planejado e ainda não tem código.
 
 ## 🖼️ Como deve ficar
 
@@ -79,6 +79,7 @@ python docs/img/publicar_telas.py                 # gera, valida e faz commit s�
 ```mermaid
 flowchart LR
   A[📄 DXF] --> B[📐 Geometria]
+  A2[📑 PDF] --> B
   B --> C[🔎 Reconhecimento ISA-5.1]
   C --> D[🔗 Associação tag e símbolo]
   D --> E[🧠 Modelo intermediário]
@@ -104,6 +105,7 @@ flowchart TD
   model --> exp[hmi-export-*]
   core --> exp
   dxf[pid-dxf]
+  pdf[pid-pdf]
   geom[pid-geom]
   sym[pid-symbols]
   grf[pid-graph]
@@ -112,11 +114,11 @@ flowchart TD
   gui[pid-gui]
 ```
 
-Maturidade dos 15 crates:
+Maturidade dos 16 crates:
 
 ```mermaid
 pie showData title Maturidade dos crates
-  "Parser básico" : 1
+  "Parser básico" : 2
   "Esqueleto" : 8
   "Placeholder" : 6
 ```
@@ -124,6 +126,7 @@ pie showData title Maturidade dos crates
 | Crate | Função | Estado |
 |---|---|---|
 | `pid-dxf` | Leitura de DXF ASCII (LINE, CIRCLE, INSERT, ATTRIB, TEXT) | 🟡 Parser básico, 7 testes ainda não executados |
+| `pid-pdf` | Entrada de PDF: classificador de páginas e geometria de caminhos; extração via PDFium atrás da feature `pdfium` | 🟡 Núcleo com 15 testes ainda não executados; backend PDFium não compilado; sem OCR |
 | `pid-isa` | Parser e validação de tags ISA-5.1 | 🟠 Esqueleto |
 | `pid-geom` | Geometria 2D e índice espacial | 🟠 Esqueleto, sem R-tree real |
 | `pid-symbols` | Dicionário e reconhecimento de símbolos | 🟠 Esqueleto |
@@ -225,7 +228,7 @@ São 7 testes. Quatro usam um DXF mínimo embutido no código e conferem: númer
 
 ```
 .
-├── pid2hmi/                     Workspace Cargo (15 crates)
+├── pid2hmi/                     Workspace Cargo (16 crates)
 │   ├── Cargo.toml
 │   └── crates/
 ├── integracao/                  Ponte com o projeto pi-vision-display-extractor
@@ -251,18 +254,22 @@ São 7 testes. Quatro usam um DXF mínimo embutido no código e conferem: númer
 ## ⚠️ Limitações conhecidas
 
 - O CI roda de `.github/workflows/ci.yml` (com `working-directory: pid2hmi`), mas a primeira execução ainda não foi verificada e deve falhar até o workspace compilar.
-- O `Cargo.toml` raiz lista dependências (`dxf-tools-rs`, `acadrust` etc.) cujas versões e APIs não foram verificadas.
+- `dxf-tools-rs` e `acadrust` foram removidas do workspace: o `pid-dxf` usa parser próprio. A dependência opcional `pdfium-render` 0.9 (feature `pdfium`) não teve versão nem API verificadas, e o backend PDFium não foi compilado.
+- PDF: objetos de formulário (blocos achatados) não são percorridos, curvas que não são círculos são descartadas, e não há OCR nem detecção de símbolos para PDF escaneado.
 - Sem DXF binário, sem DWG e sem resolução real de blocos aninhados.
 - Nenhuma exportação real para as plataformas alvo.
 
 ## 🗺️ Roadmap
 
-- [x] Estrutura do workspace com 15 crates
+- [x] Estrutura do workspace com 16 crates
 - [x] Leitor de DXF ASCII básico
+- [x] Esqueleto do `pid-pdf` (classificador de páginas e geometria de caminhos)
 - [ ] Compilar o workspace e corrigir erros
 - [ ] CI verde na aba Actions
+- [ ] Compilar e testar o backend PDFium (feature `pdfium`)
 - [ ] `pid-cli parse`: DXF → `pid-isa` → `pid-model`
 - [ ] Associação tag e símbolo por proximidade
+- [ ] PDF escaneado: OCR e detecção de símbolos
 - [ ] Primeiro exportador real (SVG)
 - [ ] Painel de revisão humana
 - [ ] Exportadores PI Vision, Rapid SCADA e JointJS
