@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use pid_isa::IsaTag;
+use pid_isa::{normalize_tag_text, parse_tag, IsaTag};
 use pid_model::Decision;
 use pid_symbols::SymbolDictionary;
 
@@ -33,8 +33,16 @@ impl TagSymbolLink {
     }
 }
 
+/// Chave de busca a partir de um texto digitado: usa o codigo normalizado da tag e, se o
+/// texto nao for uma tag valida, so a normalizacao de espacos e hifens.
+fn key_of(code: &str) -> String {
+    parse_tag(code)
+        .map(|t| t.full_code())
+        .unwrap_or_else(|_| normalize_tag_text(code))
+}
+
 pub struct TagSymbolAssociator {
-    links: HashMap<String, TagSymbolLink>, // chave = tag.raw
+    links: HashMap<String, TagSymbolLink>, // chave = tag.full_code()
     dictionary: SymbolDictionary,
 }
 
@@ -54,22 +62,23 @@ impl TagSymbolAssociator {
     }
 
     /// Associa uma tag a um simbolo do dicionario.
-    /// Retorna erro se a tag ja estiver associada.
+    /// Retorna erro se a tag ja estiver associada, em qualquer grafia (`FT 101` = `FT-101`).
     pub fn associate(&mut self, tag: IsaTag, symbol_id: &str, confidence: f64, trace: &str) -> LinkResult<TagSymbolLink> {
-        if self.links.contains_key(&tag.raw) {
-            return Err(LinkError::DuplicateTag(tag.raw.clone()));
+        let key = tag.full_code();
+        if self.links.contains_key(&key) {
+            return Err(LinkError::DuplicateTag(key));
         }
         if self.dictionary.find_by_id(symbol_id).is_none() {
             return Err(LinkError::UnknownSymbol(symbol_id.to_string()));
         }
         let link = TagSymbolLink::new(tag, symbol_id, confidence, trace);
-        self.links.insert(tag.raw.clone(), link.clone());
+        self.links.insert(key, link.clone());
         Ok(link)
     }
 
-    /// Busca o link pelo codigo da tag (ex: "FT-101").
+    /// Busca o link pelo codigo da tag (ex: "FT-101" ou "FT 101").
     pub fn find_by_tag(&self, tag_code: &str) -> Option<&TagSymbolLink> {
-        self.links.get(tag_code)
+        self.links.get(&key_of(tag_code))
     }
 
     /// Busca o link por id do simbolo.
@@ -84,7 +93,10 @@ impl TagSymbolAssociator {
 
     /// Atualiza a decisao de revisao de um link.
     pub fn set_decision(&mut self, tag_code: &str, decision: Decision) -> LinkResult<()> {
-        let link = self.links.get_mut(tag_code).ok_or_else(|| LinkError::NotFound(tag_code.to_string()))?;
+        let link = self
+            .links
+            .get_mut(&key_of(tag_code))
+            .ok_or_else(|| LinkError::NotFound(tag_code.to_string()))?;
         link.decision = decision;
         Ok(())
     }
@@ -121,7 +133,6 @@ impl Default for TagSymbolAssociator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pid_isa::parse_tag;
 
     #[test]
     fn associa_e_busca() {
@@ -139,6 +150,26 @@ mod tests {
         a.associate(tag, "S26", 0.9, "x").unwrap();
         let tag2 = parse_tag("FT-101").unwrap();
         assert!(a.associate(tag2, "S27", 0.8, "y").is_err());
+    }
+
+    #[test]
+    fn mesma_tag_em_grafias_diferentes_e_duplicada() {
+        let mut a = TagSymbolAssociator::new();
+        a.associate(parse_tag("FT-101").unwrap(), "S26", 0.9, "x").unwrap();
+        let r = a.associate(parse_tag("FT 101").unwrap(), "S27", 0.8, "y");
+        assert!(matches!(r, Err(LinkError::DuplicateTag(c)) if c == "FT-101"));
+        assert_eq!(a.len(), 1);
+    }
+
+    #[test]
+    fn busca_e_decisao_aceitam_outras_grafias() {
+        let mut a = TagSymbolAssociator::new();
+        a.associate(parse_tag("FT-101").unwrap(), "S26", 0.9, "x").unwrap();
+        assert!(a.find_by_tag("FT 101").is_some());
+        assert!(a.find_by_tag("FT-102").is_none());
+        a.set_decision("FT 101", Decision::Aceito).unwrap();
+        assert_eq!(a.accepted().len(), 1);
+        assert!(a.set_decision("FT-999", Decision::Aceito).is_err());
     }
 
     #[test]

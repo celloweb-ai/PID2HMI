@@ -3,7 +3,7 @@
 pub mod associator;
 pub mod yaml;
 
-pub use associator::{TagSymbolAssociator, TagSymbolLink, LinkError};
+pub use associator::{TagSymbolAssociator, TagSymbolLink};
 pub use yaml::{load_links_yaml, save_links_yaml};
 
 #[derive(Debug, thiserror::Error)]

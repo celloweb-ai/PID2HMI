@@ -1,8 +1,32 @@
 //! Instrumentos e tags.
 
-use crate::Decision;
+use std::str::FromStr;
+
 use pid_isa::IsaTag;
 use serde::{Deserialize, Serialize};
+
+/// Decisao de revisao humana sobre um item reconhecido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Decision {
+    #[default]
+    Pendente,
+    Aceito,
+    Rejeitado,
+}
+
+impl FromStr for Decision {
+    type Err = String;
+
+    /// Aceita o nome da variante em qualquer caixa (`Aceito`, `aceito`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_lowercase().as_str() {
+            "pendente" => Ok(Decision::Pendente),
+            "aceito" => Ok(Decision::Aceito),
+            "rejeitado" => Ok(Decision::Rejeitado),
+            outro => Err(format!("decisao desconhecida: {}", outro)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Instrument {
@@ -36,8 +60,33 @@ impl Default for Instrument {
 }
 
 impl Instrument {
-    /// Codigo completo da tag (ex: "FT-101").
+    /// Codigo normalizado da tag (ex: "FT-101"), igual para `FT 101` e `FT-101`.
     pub fn full_code(&self) -> String {
-        self.tag.raw.clone()
+        self.tag.full_code()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pid_isa::parse_tag;
+
+    #[test]
+    fn decisao_ida_e_volta_pelo_nome() {
+        for d in [Decision::Pendente, Decision::Aceito, Decision::Rejeitado] {
+            assert_eq!(format!("{:?}", d).parse::<Decision>(), Ok(d));
+        }
+        assert_eq!(" ACEITO ".parse::<Decision>(), Ok(Decision::Aceito));
+        assert!("talvez".parse::<Decision>().is_err());
+        assert_eq!(Decision::default(), Decision::Pendente);
+    }
+
+    #[test]
+    fn codigo_do_instrumento_e_normalizado() {
+        let i = Instrument {
+            tag: parse_tag("LI 3326-17").unwrap(),
+            ..Instrument::default()
+        };
+        assert_eq!(i.full_code(), "LI-3326-17");
     }
 }
