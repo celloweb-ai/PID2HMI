@@ -121,6 +121,78 @@ cargo test -p pid-dxf
 
 Ainda não validado: é provável que a primeira compilação exponha erros de dependências e de tipos entre crates.
 
+## 💡 Exemplos de uso
+
+> Os exemplos abaixo foram escritos a partir do código-fonte atual e **ainda não foram executados**. Os comandos partem de `pid2hmi/pid2hmi` (a pasta do workspace).
+
+### 1. Linha de comando (`pid-cli`)
+
+A CLI já reconhece três subcomandos, mas hoje apenas imprime os argumentos recebidos. Ela ainda não lê o DXF nem grava arquivos.
+
+```bash
+# DXF -> modelo intermediário
+cargo run -p pid-cli -- parse --input ../exemplo_fpso/PID_FPSO_Topsides.dxf --output ../out/model.json
+
+# DXF -> tela (alvo padrão: pivision)
+cargo run -p pid-cli -- convert -i ../exemplo_fpso/PID_FPSO_Topsides.dxf -o ../out/tela.svg
+
+# modelo -> relatório de conferência
+cargo run -p pid-cli -- report --model ../out/model.json --output ../out/relatorio.csv
+```
+
+Saída esperada do primeiro comando, conforme o código atual:
+
+```
+Parse: ../exemplo_fpso/PID_FPSO_Topsides.dxf -> ../out/model.json
+```
+
+| Subcomando | Opções | Estado |
+|---|---|---|
+| `parse` | `-i/--input`, `-o/--output` | 🔴 Apenas imprime os argumentos |
+| `convert` | `-i/--input`, `-o/--output`, `-t/--target` (padrão `pivision`) | 🔴 Apenas imprime; os valores aceitos em `--target` ainda não foram definidos |
+| `report` | `-m/--model`, `-o/--output` | 🔴 Apenas imprime os argumentos |
+
+### 2. Biblioteca `pid-dxf` em Rust
+
+A leitura do DXF ASCII já existe como biblioteca. No `Cargo.toml` do seu crate, aponte para o caminho local (ajuste conforme a sua pasta):
+
+```toml
+[dependencies]
+pid-dxf = { path = "pid2hmi/crates/pid-dxf" }
+```
+
+Exemplo que lê o DXF sintético, lista os blocos inseridos e as entidades da camada de processo:
+
+```rust
+use pid_dxf::parse_dxf;
+
+fn main() {
+    let conteudo = std::fs::read_to_string("exemplo_fpso/PID_FPSO_Topsides.dxf")
+        .expect("não foi possível ler o DXF");
+    let desenho = parse_dxf(&conteudo).expect("DXF inválido");
+
+    println!("{} entidades lidas", desenho.entities.len());
+
+    for ins in desenho.insert_entities() {
+        println!("bloco {:?} na camada {} (handle {})", ins.block_name, ins.layer, ins.handle);
+    }
+
+    for linha in desenho.entities_by_layer("PROCESS") {
+        println!("{} na camada PROCESS", linha.r#type);
+    }
+}
+```
+
+API usada: `parse_dxf(&str) -> Result<Drawing>`, `Drawing::entities`, `entities_by_type`, `entities_by_layer` e `insert_entities`. O parser cobre `LINE`, `CIRCLE`, `INSERT`, `ATTRIB`, `TEXT` e `MTEXT`; as demais entidades são ignoradas.
+
+### 3. Testes do parser
+
+```bash
+cargo test -p pid-dxf -- --nocapture
+```
+
+Os 4 testes usam um DXF mínimo embutido no código e conferem: número de entidades por tipo, coordenadas de uma `LINE` na camada `PROCESS`, centro e raio de um `CIRCLE` em `INSTRUMENTS` e o nome do bloco de um `INSERT` (`FT-101`).
+
 ## 📂 Estrutura do repositório
 
 ```
