@@ -1,12 +1,15 @@
 <div align="center">
 
-# 🏭 PID2HMI
+<img src="docs/img/fpso-logo.svg" alt="FPSO" width="420">
+
+# PID2HMI
 
 **Do P&ID em DXF às telas de SDCD/SCADA, com rastreabilidade de ponta a ponta.**
 
 ![Rust](https://img.shields.io/badge/Rust-edition%202021-orange?logo=rust&logoColor=white)
 ![Status](https://img.shields.io/badge/status-prot%C3%B3tipo%20v0.1-yellow)
 ![Norma](https://img.shields.io/badge/norma-ISA--5.1-blue)
+[![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 [![CI](https://github.com/celloweb-ai/pid2hmi/actions/workflows/ci.yml/badge.svg)](https://github.com/celloweb-ai/pid2hmi/actions/workflows/ci.yml)
 
 </div>
@@ -129,6 +132,7 @@ Ainda não validado: é provável que a primeira compilação exponha erros de d
 ├── exemplo_fpso/                DXF sintético e configurações de exemplo
 ├── docs/img/                    Imagens do README
 ├── .github/workflows/           ci.yml, generate-pdfs.yml
+├── LICENSE
 ├── Especificacao_PID2HMI_v0.1.pdf
 └── Relatorio_Conferencia_Tags_PID.pdf
 ```
@@ -150,7 +154,6 @@ Ainda não validado: é provável que a primeira compilação exponha erros de d
 - O `Cargo.toml` raiz lista dependências (`dxf-tools-rs`, `acadrust` etc.) cujas versões e APIs não foram verificadas.
 - Sem DXF binário, sem DWG e sem resolução real de blocos aninhados.
 - Nenhuma exportação real para as plataformas alvo.
-- Não há arquivo `LICENSE`: a licença ainda não foi definida.
 
 ## 🗺️ Roadmap
 
@@ -169,3 +172,7 @@ Ainda não validado: é provável que a primeira compilação exponha erros de d
 - [Especificação v0.1](Especificacao_PID2HMI_v0.1.pdf)
 - [Relatório de conferência (exemplo ilustrativo)](Relatorio_Conferencia_Tags_PID.pdf)
 - [Documentação dos módulos](pid2hmi/MODULES.md)
+
+## 📄 Licença
+
+Distribuído sob a licença [MIT](LICENSE).
