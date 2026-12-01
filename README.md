@@ -78,7 +78,7 @@ flowchart TD
   dxf[pid-dxf]
   geom[pid-geom]
   sym[pid-symbols]
-  graph[pid-graph]
+  grf[pid-graph]
   rep[pid-report]
   cli[pid-cli]
   gui[pid-gui]
