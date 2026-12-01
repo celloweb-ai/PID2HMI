@@ -5,14 +5,7 @@ pub struct DxfEntity {
     pub r#type: String,
     pub layer: String,
     pub handle: String,
-    pub attributes: Vec<(String, String)>,
-    pub start_x: Option<f64>,
-    pub start_y: Option<f64>,
-    pub end_x: Option<f64>,
-    pub end_y: Option<f64>,
-    pub center_x: Option<f64>,
-    pub center_y: Option<f64>,
-    pub radius: Option<f64>,
+    pub attributes: Vec<(String, String)>
 }
 
 impl DxfEntity {
@@ -22,13 +15,6 @@ impl DxfEntity {
             layer: layer.to_string(),
             handle: handle.to_string(),
             attributes: Vec::new(),
-            start_x: None,
-            start_y: None,
-            end_x: None,
-            end_y: None,
-            center_x: None,
-            center_y: None,
-            radius: None,
         }
     }
 }

@@ -2,9 +2,9 @@
 
 use crate::tag::IsaTag;
 
-pub fn validate_tag(tag: &IsaTag) -> Result<(), String> {
+pub fn validate_tag(tag: &IsaTag) -> Result<(), IsaError> {
     if tag.measured_variable.is_empty() {
-        return Err(format!("tag invalida: variavel medida vazia em {}", tag.raw));
+        return Err(IsaError::InvalidTag(tag.raw.clone()));
     }
     Ok(())
 }
