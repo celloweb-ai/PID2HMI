@@ -4,3 +4,11 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+eframe = { workspace = true }
+egui = { workspace = true }
+hmi-core = { path = "../hmi-core" }
+pid-model = { path = "../pid-model" }
+
+[[bin]]
+name = "pid-gui"
+path = "src/main.rs"
