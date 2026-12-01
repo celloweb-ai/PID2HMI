@@ -1,6 +1,12 @@
-//! Algoritmo de associacao tag-simbolo.
+//! Gerenciador de associacoes tag -> simbolo.
+
+use std::collections::HashMap;
 
 use pid_isa::IsaTag;
+use pid_model::Decision;
+use pid_symbols::SymbolDictionary;
+
+use crate::{LinkError, LinkResult};
 
 #[derive(Debug, Clone)]
 pub struct TagSymbolLink {
@@ -8,15 +14,107 @@ pub struct TagSymbolLink {
     pub symbol_id: String,
     pub confidence: f64,
     pub trace: String,
+    pub decision: Decision,
 }
 
-pub fn associate(tag: IsaTag, symbol_id: &str, confidence: f64) -> TagSymbolLink {
-    let trace = format!("associated {} with {}", tag.full_code(), symbol_id);
-    TagSymbolLink {
-        tag,
-        symbol_id: symbol_id.to_string(),
-        confidence,
-        trace,
+impl TagSymbolLink {
+    pub fn new(tag: IsaTag, symbol_id: &str, confidence: f64, trace: &str) -> Self {
+        TagSymbolLink {
+            tag,
+            symbol_id: symbol_id.to_string(),
+            confidence: confidence.clamp(0.0, 1.0),
+            trace: trace.to_string(),
+            decision: Decision::Pendente,
+        }
+    }
+
+    pub fn full_code(&self) -> String {
+        self.tag.full_code()
+    }
+}
+
+pub struct TagSymbolAssociator {
+    links: HashMap<String, TagSymbolLink>, // chave = tag.raw
+    dictionary: SymbolDictionary,
+}
+
+impl TagSymbolAssociator {
+    pub fn new() -> Self {
+        TagSymbolAssociator {
+            links: HashMap::new(),
+            dictionary: SymbolDictionary::with_isa51(),
+        }
+    }
+
+    pub fn with_dictionary(dictionary: SymbolDictionary) -> Self {
+        TagSymbolAssociator {
+            links: HashMap::new(),
+            dictionary,
+        }
+    }
+
+    /// Associa uma tag a um simbolo do dicionario.
+    /// Retorna erro se a tag ja estiver associada.
+    pub fn associate(&mut self, tag: IsaTag, symbol_id: &str, confidence: f64, trace: &str) -> LinkResult<TagSymbolLink> {
+        if self.links.contains_key(&tag.raw) {
+            return Err(LinkError::DuplicateTag(tag.raw.clone()));
+        }
+        if self.dictionary.find_by_id(symbol_id).is_none() {
+            return Err(LinkError::UnknownSymbol(symbol_id.to_string()));
+        }
+        let link = TagSymbolLink::new(tag, symbol_id, confidence, trace);
+        self.links.insert(tag.raw.clone(), link.clone());
+        Ok(link)
+    }
+
+    /// Busca o link pelo codigo da tag (ex: "FT-101").
+    pub fn find_by_tag(&self, tag_code: &str) -> Option<&TagSymbolLink> {
+        self.links.get(tag_code)
+    }
+
+    /// Busca o link por id do simbolo.
+    pub fn find_by_symbol(&self, symbol_id: &str) -> Option<&TagSymbolLink> {
+        self.links.values().find(|l| l.symbol_id == symbol_id)
+    }
+
+    /// Lista todos os links.
+    pub fn iter(&self) -> impl Iterator<Item = &TagSymbolLink> {
+        self.links.values()
+    }
+
+    /// Atualiza a decisao de revisao de um link.
+    pub fn set_decision(&mut self, tag_code: &str, decision: Decision) -> LinkResult<()> {
+        let link = self.links.get_mut(tag_code).ok_or_else(|| LinkError::NotFound(tag_code.to_string()))?;
+        link.decision = decision;
+        Ok(())
+    }
+
+    /// Retorna apenas links com decisao Aceito.
+    pub fn accepted(&self) -> Vec<&TagSymbolLink> {
+        self.links.values().filter(|l| l.decision == Decision::Aceito).collect()
+    }
+
+    /// Retorna apenas links com decisao Rejeitado.
+    pub fn rejected(&self) -> Vec<&TagSymbolLink> {
+        self.links.values().filter(|l| l.decision == Decision::Rejeitado).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.links.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.links.is_empty()
+    }
+
+    pub fn dictionary(&self) -> &SymbolDictionary {
+        &self.dictionary
+    }
+}
+
+impl Default for TagSymbolAssociator {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -26,12 +124,40 @@ mod tests {
     use pid_isa::parse_tag;
 
     #[test]
-    fn associa_tag_e_gera_trace() {
-        let tag = parse_tag("FT-101").expect("tag valida");
-        let link = associate(tag, "ft_circle", 0.8);
-        assert_eq!(link.symbol_id, "ft_circle");
-        assert_eq!(link.tag.full_code(), "FT-101");
-        assert_eq!(link.trace, "associated FT-101 with ft_circle");
-        assert!((link.confidence - 0.8).abs() < f64::EPSILON);
+    fn associa_e_busca() {
+        let mut a = TagSymbolAssociator::new();
+        let tag = parse_tag("FT-101").unwrap();
+        let link = a.associate(tag, "S26", 0.9, "extraido do DXF").unwrap();
+        assert_eq!(link.symbol_id, "S26");
+        assert!(a.find_by_tag("FT-101").is_some());
+    }
+
+    #[test]
+    fn rejeita_tag_duplicada() {
+        let mut a = TagSymbolAssociator::new();
+        let tag = parse_tag("FT-101").unwrap();
+        a.associate(tag, "S26", 0.9, "x").unwrap();
+        let tag2 = parse_tag("FT-101").unwrap();
+        assert!(a.associate(tag2, "S27", 0.8, "y").is_err());
+    }
+
+    #[test]
+    fn rejeita_simbolo_desconhecido() {
+        let mut a = TagSymbolAssociator::new();
+        let tag = parse_tag("FT-101").unwrap();
+        assert!(a.associate(tag, "S99", 0.5, "x").is_err());
+    }
+
+    #[test]
+    fn filtra_por_decisao() {
+        let mut a = TagSymbolAssociator::new();
+        let t1 = parse_tag("FT-101").unwrap();
+        let t2 = parse_tag("PT-102").unwrap();
+        a.associate(t1, "S26", 0.9, "x").unwrap();
+        a.associate(t2, "S27", 0.8, "y").unwrap();
+        a.set_decision("FT-101", Decision::Aceito).unwrap();
+        a.set_decision("PT-102", Decision::Rejeitado).unwrap();
+        assert_eq!(a.accepted().len(), 1);
+        assert_eq!(a.rejected().len(), 1);
     }
 }
