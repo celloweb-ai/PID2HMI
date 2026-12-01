@@ -1,0 +1,8 @@
+[package]
+name = "pid-isa"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+    regex = { version = "1", features = ["std"] }
+    thiserror = "2"
