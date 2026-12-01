@@ -221,7 +221,10 @@ mod tests {
 
     #[test]
     fn tag_duplicada_gera_erro() {
-        let m = modelo(vec![inst("FT-101", 0.0, 0.0), inst("FT101", 10.0, 10.0)]);
+        // O PidModel ja rejeita duplicatas em add_instrument; aqui o modelo e montado direto
+        // para exercitar a defesa do exportador.
+        let mut m = PidModel::new();
+        m.instruments = vec![inst("FT-101", 0.0, 0.0), inst("FT101", 10.0, 10.0)];
         let erro = JointJsExporter::default().export(&m).expect_err("deve falhar");
         assert!(erro.to_string().contains("FT-101"));
     }

@@ -13,16 +13,17 @@ impl Exporter for SvgExporter {
 
     fn export_with_options(&self, model: &PidModel, options: &ExportOptions) -> Result<String> {
         let instruments = self.filtered_instruments(model, options);
-        let mut svg = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\"\>");
+        let mut svg = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\">");
         for inst in &instruments {
+            let code = inst.tag.full_code();
             svg.push_str(&format!(
                 "<circle cx=\"{}\" cy=\"{}\" r=\"20\" fill=\"#EDEFF0\" stroke=\"#5E6A74\" stroke-width=\"2\" /> <text x=\"{}\" y=\"{}\" font-size=\"12\" fill=\"#2B3640\" font-weight=\"bold\">{}</text>",
-                inst.x, inst.y, inst.x, inst.y, inst.tag.raw
+                inst.x, inst.y, inst.x, inst.y, code
             ));
             if options.include_metadata && !inst.symbol.is_empty() {
                 svg.push_str(&format!(
                     " <title>Tag: {} | Simbolo: {} | Confianca: {:.2} | Origem: {}</title>",
-                    inst.tag.raw, inst.symbol, inst.confidence, inst.origin
+                    code, inst.symbol, inst.confidence, inst.origin
                 ));
             }
         }
@@ -72,6 +73,12 @@ mod tests {
     }
 
     #[test]
+    fn cabecalho_svg_e_bem_formado() {
+        let svg = SvgExporter.export(&modelo(vec![])).expect("deve exportar");
+        assert_eq!(svg, "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
+    }
+
+    #[test]
     fn instrumento_gera_circle_e_texto() {
         let exporter = SvgExporter;
         let svg = exporter.export(&modelo(vec![inst("FT-101", 100.0, 200.0)])).expect("deve exportar");
@@ -80,6 +87,13 @@ mod tests {
         assert!(svg.contains("FT-101"));
         assert!(svg.contains("<circle"));
         assert!(svg.contains("<text"));
+    }
+
+    #[test]
+    fn rotulo_usa_o_codigo_normalizado() {
+        let svg = SvgExporter.export(&modelo(vec![inst("LI 3326-17", 0.0, 0.0)])).expect("deve exportar");
+        assert!(svg.contains(">LI-3326-17</text>"));
+        assert!(!svg.contains("LI 3326-17"));
     }
 
     #[test]

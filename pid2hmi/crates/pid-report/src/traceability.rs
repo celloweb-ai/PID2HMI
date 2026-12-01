@@ -28,11 +28,11 @@ impl TraceabilityMatrix {
         });
     }
 
-    /// Gera a matriz a partir de um modelo PidModel.
+    /// Gera a matriz a partir de um modelo PidModel, com o codigo normalizado da tag.
     pub fn from_model(model: &PidModel) -> Self {
         let mut matrix = TraceabilityMatrix::new();
         for inst in &model.instruments {
-            matrix.add(&inst.tag.raw, &inst.symbol, "pivision");
+            matrix.add(&inst.full_code(), &inst.symbol, "pivision");
         }
         matrix
     }

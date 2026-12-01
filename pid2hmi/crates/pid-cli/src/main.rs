@@ -5,6 +5,7 @@ use anyhow::Result;
 use pid_dxf::parse_dxf;
 use pid_model::{Decision, Instrument, PidModel};
 use pid_isa::parse_tag;
+use hmi_core::Exporter;
 use hmi_export_jointjs::JointJsExporter;
 use std::path::Path;
 
