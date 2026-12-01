@@ -1,6 +1,7 @@
 # Fixture de referencia: P&ID 4103-BOM20-90DP-3326-001 (rev AB) -> tela HMI normalizada.
 # Origem: comparacao manual do PDF (texto extraido) com a imagem da HMI.
 # Itens marcados com verified: false nao constam no PDF 3326 (vem do desenho 3346) ou sao inferencia.
+# Rotulos MOS/MSUO/ASUO sao estados dinamicos de shapes SIS do DDS HMI (Safari.pdf), nao vem do P&ID.
 # Nenhum teste automatizado consome este arquivo ainda.
 
 fixture:
@@ -34,6 +35,7 @@ tank:
     hmi_widget: bar_graph
     unit: "%"
     flags: [MOS, MOS]
+    flags_note: "o exemplo do DDS 10.3.3 (nivel SIS) nao mostra MOS; origem dos dois MOS do LI nao verificada"
 
 valves:
   - pid_tag: PCV 3326-01
@@ -111,6 +113,29 @@ side_b_items_not_in_pdf:
   fi: [FI-3346-54, FI-3346-55, FI-3346-56]
   outlets: [HDRCLNE OUT, FLOCC INJ (CFU 1ST, WC/SKM VSL OUT]
 
+# Estados dinamicos de override dos shapes SIS (DDS HMI, secoes 10.3.1, 10.3.2, 10.5.4 a 10.5.6).
+# Ficam ocultos quando inativos. Nao derivam do P&ID.
+hmi_override_indicators:
+  source: "Safari.pdf (DDS HMI 4103-50-6200-G18-0007-001 rev AB1)"
+  abbreviations:
+    MOS: Maintenance Override Switch
+    MSUO: Manual StartUp Override
+    ASUO: Auto StartUp Override
+  shapes:
+    - {abbr: MOS, dds_section: "10.5.4", page: 250, common_with: FGS, files: ["UARU_SIS_CEMOvr_lib_h_pai_01.sha", "UARU_SIS_CEMOvr_lib_h_pai_02.sha", "UARU_SIS_CEMOvr_lib_h_pai_03.sha"]}
+    - {abbr: MSUO, dds_section: "10.5.5", page: 251, files: ["UARU_SIS_CEMSUOvr_lib_h_pai_01.sha", "UARU_SIS_CEMSUOvr_lib_h_pai_03.sha"]}
+    - {abbr: ASUO, dds_section: "10.5.6", page: 252, files: ["UARU_SIS_CEASUOvr_lib_h_pai_01.sha"]}
+  operator_confirmation_required: [MOS, MSUO]
+  mapping_in_this_screen:
+    - items: [PI-3326-41, PI-3326-42, PI-3326-43]
+      shows: "MOS acima e abaixo do campo"
+      consistent_with: "DDS 10.3.1 (indicador SIS com MOS HH e MOS LL)"
+      inferred: true
+    - items: [PI-3346-41, PI-3346-42, PI-3346-43]
+      shows: "MOS acima e abaixo do campo e ASUO"
+      consistent_with: "DDS 10.3.2 (indicador SIS com MOS e SUO: MSUO/ASUO)"
+      inferred: true
+
 omitted_from_hmi:
   - local_gauges: [PG 3326-02, PG 3326-03, PG 3326-06]
   - sight_glasses: [SPG 332611, SPG 332612]
@@ -126,8 +151,9 @@ known_discrepancies:
     detail: HMI mostra "FLOCC INJ (CFU 1ST" sem fechamento
   - id: missing_unit
     detail: FI-3346-54 sem unidade lph (FI-3346-55 e -56 tem)
-  - id: asuo_unverified
-    detail: rotulo ASUO nos PI do lado B nao consta no P&ID 3326
+  - id: asuo_label
+    status: resolved
+    detail: ASUO (Auto StartUp Override) e estado dinamico do shape SIS 10.5.6 do DDS; nao consta no P&ID 3326 por nao ser dado de engenharia de processo
 
 tag_parser_cases:
   must_parse:
