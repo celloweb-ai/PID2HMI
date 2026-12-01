@@ -1,1 +1,5 @@
-L3RhcmdldAoqLnN2ZgoqLmNzdgoqLmpzb24KKi5taW0K
+/target
+*.svg
+*.csv
+*.json
+*.mim

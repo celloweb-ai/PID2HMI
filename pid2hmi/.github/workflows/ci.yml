@@ -1,1 +1,24 @@
-bmFtZTogQ0lQRElITU0KCm9uOgogIHB1c2g6CiAgICBicmFuY2hlczogWyBtYWluLCBkZXZlbG9wIF0KCmppbG9uczoKICB0ZXN0OgogICAgcnVucy1vbjogdWJ1bnR1dGUtbGF0ZXN0CiAgICBzdGVwczogCiAgICAgIC0gdXNlczogYWN0aW9ucy9jaGVja291dDY0NAogICAgICAtIHVzZXM6IGR0bG5heS9ydXN0LXRvb2xjaGFpQHN0YWJsZQogICAgICAtIHJ1bjogY2FyZ28gdGVzdCAtLWFsbC10YXJnZXRzCg==
+name: CI PID2HMI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+  test:
+    runs-on: ubuntu-latest
+    needs: [fmt]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --all-targets

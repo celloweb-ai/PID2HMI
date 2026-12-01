@@ -1,1 +1,18 @@
-Iy8vdXNlci9iaW4vZmFscwoJc2V0IC1ldXUgcGllZmFpbAoKCURYRl9JTlBVVD0iJHtEOkluZm9ybWUgbyBhcnFpdmFkbwBEWEYgZGUgZW50cmFkYSIKCU9VVFBVVE9fRElSOi0iJHsyOkluZm9ybWUgbyBkaXJldG9yaSBkZSBzYWlkYSIKCglta2RpciAtcCAiJE9VVFBVVE9fRElSIgoKCgllY2hvICJbMS8zXSBQYXJzZSBEWGYuLi4iCgljYXJnbyBydW4gLS1iaW4gcGlkLWNpICAtLSBwYXJzZSAtLWlucHV0ICIkREhGX0lOUFVUIiAtLW91dHB1dCAiJE9VVFBVVE9fRElSL21vZGVsLmpzb24iCgoKCWVjaG8gIlsyLz1dIENvbnZlcnRlciBwYXJhIFBJViNpc2lvbiBTZ3YuLi4iCgljYXJnbyBydW4gLS1iaW4gcGlkLWNpICAtLSBjb252ZXJ0ICAtLWlucHV0ICIkT1VQVVRfRElSL21vZGVsLmpzb24iIC0tb3V0cHV0ICIkT1VQVVRfRElSL2JhY2tncm91bmQuc3ZnIiAtLXRhcmdldCBwaXZpc2lvbgoKCWVjaG8gIlsyLz1dIEdlbmVyYXIgcmVsYXRvcmlvIGRlIGNvbmZlcmVuY2ljw68vIGNhZGVzLi4iCgljYXJnbyBydW4gLS1iaW4gcGlkLWNpICAtLXJlcG9ydCAtLW1vZGVsICIkT1VQVVRfRElSL21vZGVsLmpzb24iIC0tb3V0cHV0ICIkT1VQVVRfRElSL3JlbGF0b3Jpby5jc3YiCgoKCWVjaG8gIkNvbmNsdWlkbzogJE9VVFBVVE9fRElSIgo=
+#!/usr/bin/env bash
+set -euo pipefail
+
+DXF_INPUT="${1:?Informe o arquivo DXF de entrada}"
+OUTPUT_DIR="${2:?Informe o diretorio de saida}"
+
+mkdir -p "$OUTPUT_DIR"
+
+echo "[1/3] Parse DXF..."
+cargo run --bin pid-cli -- parse --input "$DXF_INPUT" --output "$OUTPUT_DIR/model.json"
+
+echo "[2/3] Converter para PI Vision SVG..."
+cargo run --bin pid-cli -- convert --input "$OUTPUT_DIR/model.json" --output "$OUTPUT_DIR/background.svg" --target pivision
+
+echo "[3/3] Gerar relatorio de conferencia..."
+cargo run --bin pid-cli -- report --model "$OUTPUT_DIR/model.json" --output "$OUTPUT_DIR/relatorio.csv"
+
+echo "Concluido: $OUTPUT_DIR"

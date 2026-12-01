@@ -1,1 +1,61 @@
-I1BJRDJITU0KCi5Db252ZXJzYW8gZGUgUCZJRCBEWEYgKElTQS01LjEpIGBwdW1lZGllcyBkZSBURUxhcyBkZSBTRENDL1NDQUREQSwgZW0gUnVzdC4KCiPZIG9icmVzc2lvbgogCiMgVmlzbyBHZXJhbwoKPyBQSURITUkgY29udmVydGEgdW4gUCZJRCBWZXRvcmlhbCAoRFhGKSByaXNpZ2EuIElTQS01LjEgZW0gYSBtb2RlbG8gaW50ZXJtZWRpYXJpIGRlIGVuZ2VuZ2FyaGEgcnRyYWNlcmFiaWxhIG5lIHRlbGFzIGBTRURDQy9TQ0FEQSAgZmVyIEZhcGxhdG9zIGFsIHR1YWxvIGFsYWx0bygKQ1ZBYVZFAgMFIE1JRAgINR0LVVBTIFMgKC5uaW0pIEFuZCBaYW9udGogSnNPXwowCiMgV29ya3NwYWNlIENhcmdvIChNNSBjcmF0ZXMKCglcY3JhdGUgfCByZXNwb25zYWJpbGlkYWRlCgl8LlxcY3JhdGUgXHwgTGVpdHVyYSBkZSBYREYsIHJlc29sdVJhY2FvIGRlIGJsb2NrcywgZW50aWRhZGVzIGUgY2FtZGFkZXMKfHxcY2lkZVwgXHwgR2VvbWV0cmlhIDIKKCByZGUgZXNwYWNpYWwgUi10cmVlCgl8XHBpZC1pc2FcIHwgUGFyc2VyIGUgdmFsaWRhY28gZGUgdGFncyBJU0EtNS4xCgl8XHBpZC1zeW1ib2xzXHwgRGljw6luaWFyaW8gZGUgc3ltYm9scyBZQU1MLCByZWNvZ25laWRvciwgY29uZmlhbmNlCgl8XHBpZC1hc2NvY1x8IEFzc29jaWFjbwB0YWctc3ltYm9sYwoJfFxwaWQtZ3JhcGhcIHwgRnJhZ28gZGUgY29ubmVjdXZpZGFkYWQgKHBldGdyYXBoKQoJfFxwaWQtb2RlbFxcIHwgTW9kZWxvIGludGVybWVkaWFybyBkZSBlbmdlZ2FyaGEKCWxcbG1pLWNvcmVcIHwgVHJhaXQgRXhwb3J0ZXIsIG1hcG1hcG1lbnRvIGFs dHZvLCBidGluZGluZwoJfFxobWktZXhwb3J0LXN2Z1xcIHwgRXhwb3J0YWNibwBTVkcKCCxcbG1pLWV4cG9ydC1yYXBpZHNjYWRhXHwgRXhwb3J0YWNibwAuYWdpIGJhcGFsaCBzY2FkYQoJfFxobWktZXhwb3J0LWpvaW50anNcIHwgRXhwb3J0YWNibwBKSm9uSkpTIAoJfFxobWktZXhwb3J0LXBpdmlzaW9uXHwgRXhwb3J0YWNibwBTVkpQIGRWaXNpb24KCgl8XHBpZC1yZXBvcnRcIHwgUmVsYXRvcmlvIGDDoSBjb25mZXJlbmNpYSBlIHRyYWNlcmFiaWxpZGFkYWQKCWxcbGlkLWNsaVxcIHwgQ09MSSBwcmluY2lwYWwoKHAgYXJzZSwgY29udmVydCwgcmVwb3J0KQoJfFxwaWQtZ3VpXHwgUmV2aXNhbyBobXRhbm8gKGVndWkvZWZyYW1lKQoKCiMgQ28gdXNlCgoKQGFzaCBidWlsZCA0aGV4bGViYQpjYXJnbyBydW4gLS1wIHBhcnNlIC0taW5wdXQgcGlkLmR4ZiAtLW91dHB1dCBtb2RlbC5qc29uCgpjYXJnbyBydW4gLS1wIGNvbnZlcnQgLS1pbnB1dCBtb2RlbC5qc29uIC0tb3V0cHV0IHRlbGEuc3ZnIC0tdGFyZ2V0IHBpdmlzaW9uCgpjYXJnbyBydW4gLS1wIHJlcG9ydCAtLW1vZGVsIG1vZGVsLmpzb24gLS1vdXRwdXQgcmVsYXRvcmlvLmNzdwoKCiMgRXN0cnV0dXJhIGRlIHJlcG9zaXRvcgoKcGlkMmhtbS8gV29ya3NwYWNlIENhcmdvCglcLmNyYXRlcy8gMTUgY3JhdGVzCglcLmdpdGh1Yi93b3JrZmxvd3MvIENJIChHaXRHdWIgQWN0aW9ucykKCglDYXJnby50b21sCglSRUVUT01FTgoKRXNwZWNpZmljYWNfb1BJRURIUU1pX3YwLjEucGRmIERlc2NyaXBjw68nw68vIGRlIHNvZnR3YXJlCgpgUmVsYXRvcmlvIENvbmZlcmVuY2lvIFRhZ3MgUEhJRCBBRkwucGRmIEFudHV8bxJvIGNvbmZlcmVuY2lvIGRlIHRhZ3MgKEV4ZW1wbG8pCglpbnRlZ3JhY2FvLyBJbnRlZ3JhY28gY29tIHBpLXZpc2lvbi1kaXNwbGF5LWV4dHJhY3RvcgogZXhtZW1wbG9fZnBzbw8gRXhtZW1wbG8gY29tIERYRiBkZSBGUE1PIAoKYM0gIG5vdGEgaW1wb3J0YW50ZXMKCS0gTGFzYSBMTVJjcmF0ZXMgZm9pdmUgYXMgcGxhY2Vob2xkZXJvL2VzxOhscm9nbyEgYSBpbnRlZ3JhY2FjaO8gcmVhbCBkZSBYREYsIFBEZiwgbGluayBKb2ludEpzIGUgcmVsYXRvcmlvIFBERiBjaWUgc2VyIGltcGxlbWVudGFkYS92ZXJpZmljYWRhLgoJLSBIRyBSREYgZG8gRXhtZW1wbG8gUkVNTiBlc3Ugc2ludGV0lG9zLgogLSAlGhkgY29tIERYUiByZWFsaXMsIGxpbG9jaW5lLCBzdWJzdGl0dWEgZSBhcnq8IG0gcGlkM2hpX3N5bWJvbHMueWFtbCBZIGxlZ2VuZGEgZGUgcHJvamV0bwoKCiMgTGljZW5jaWEKCW1pdA==
+# PID2HMI
+
+Conversor de P&ID DXF (ISA-5.1) para telas de SDCD/SCADA, em Rust.
+
+## Visao Geral
+
+O PID2HMI converte um P&ID vetorial (DXF) que siga a simbologia ISA-5.1 em um modelo intermediario de engenharia rastreavel e em telas de SDCD/SCADA para plataformas alvo (AVEVA PI Vision, Rapid SCADA, JointJS).
+
+## Workspace Cargo (15 crates)
+
+| Crate | Responsabilidade |
+|---|---|
+| `pid-dxf` | Leitura de DXF, resolucao de blocos, entidades e camadas |
+| `pid-geom` | Geometria 2D, indice espacal R-tree |
+| `pid-isa` | Parser e validacao de tags ISA-5.1 |
+| `pid-symbols` | Dicionario de simbolos YAML, reconhecedor, confianca |
+| `pid-assoc` | Associacao tag-simbolo |
+| `pid-graph` | Grafo de conectividade (petgraph) |
+| `pid-model` | Modelo intermediario de engenharia |
+| `hmi-core` | Trait `Exporter`, mapeamento alvo, bindings |
+| `hmi-export-svg` | Exportacao SVG generico |
+| `hmi-export-rapidscada` | Exportacao `.mim` Rapid SCADA |
+| `hmi-export-jointjs` | Exportacao JSON JointJS |
+| `hmi-export-pivision` | Exportacao SVG PI Vision |
+| `pid-report` | Relatorio de conferencia, rastreabilidade |
+| `pid-cli` | CLI principal (`parse`, `convert`, `report`) |
+| `pid-gui` | Revisao humana (egui/eframe) |
+
+## Como usar
+
+```bash
+cargo build --release
+cargo run -- parse --input pid.dxf --output model.json
+cargo run -- convert --input model.json --output tela.svg --target pivision
+cargo run -- report --model model.json --output relatorio.csv
+```
+
+## Estrutura do repositorio
+
+```
+pid2hmi/                Workspace Cargo
+├── crates/             15 crates
+├── .github/workflows/  CI (GitHub Actions)
+├── Cargo.toml
+└── README.md
+
+Especificacao_PID2HMI_v0.1.pdf      Especificacao de software
+Relatorio_Conferencia_Tags_PID.pdf  Relatorio de conferencia de tags (exemplo)
+integracao/                         Integracao com pi-vision-display-extractor
+exemplo_fpso/                       Exemplo com DXF de FPSO (sintetico)
+```
+
+## Notas importantes
+
+- Todas as 15 crates foram criadas como placeholders/esqueleto. A integracao real de DXF, PDF, links JointJS e relatorio PDF ainda precisa ser implementada/verificada.
+- O DXF do exemplo FPSO e sintetico, nao um arquivo operacional real.
+- Para DXF reais, substitua o arquivo e ajuste `config/isa51_symbols.yaml` a legenda do projeto.
+
+## Licenca
+
+MIT

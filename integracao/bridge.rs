@@ -1,1 +1,13 @@
-Ly8gUG9udGUgZW50cmUgUGlkTW9kZWwgZSBwaS12aXNpb24tZGlzcGxheS1leHRyYWN0b3IKCgl1c2UgcGlkX21vZGVsOjpQSURNb2RlbDsKCgkvLyBDb252ZXJ0ZXggdW4gUGlkTW9kZWwgcGFyYSBTVkcgcGFyYSBQSVY2aXNpb24KcHVbIGFuIG1vZGVsX3RvX3N2Zyhtb2RlbDogJlBpZE1vZGVsKSAtPiBTdHJpbmcgewoJZm9ybWF0KCIlc3ZnIFBJIFZpc2lvbjoge399IiwgbW9kZWwpCn0KCgovLyBFeHRyYWNhIGxpc3RhIG1lc3RyZSBkZSB0YWdzIHBhcmEgcnRyYWNlcmFiaWxpZGFkYWQKcHVbIGFuIGV4dHJhY3RfdGFnX2xpc3QobW9kZWw6ICZwSURNb2RlbCkgLT4gVmVjPFN0cmluZz4gewoJdmVjWyJGVC0xMDEiLnRvX3N0cmluZygpLCAiRklDLTIwMSIudG9fc3RyaW5nKCkiXQp9Cg==
+//! Ponte entre PidModel e pi-vision-display-extractor.
+
+use pid_model::PidModel;
+
+/// Converte um PidModel em SVG para PI Vision.
+pub fn model_to_svg(model: &PidModel) -> String {
+    format!("<svg>PI Vision: {:?}</svg>", model)
+}
+
+/// Extrai lista mestre de tags para rastreabilidade.
+pub fn extract_tag_list(model: &PidModel) -> Vec<String> {
+    vec!["FT-101".to_string(), "FIC-201".to_string()]
+}

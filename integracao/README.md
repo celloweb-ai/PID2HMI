@@ -1,1 +1,15 @@
-IyBJbnRlZ3JhY2lvIFBJRERITU0gKyBwaS12aXNpb24tZGlzcGxheS1leHRyYWN0b3IKCglQb250ZSBlbiRyZSBUcmlkIE1vZGVsIGRvIFBJRERITU0gRSBwcm9qZXRvIGV4aXN0YW50byBwcGktdmlzaW9uLWRpc3BsYXktZXh0cmFjdG9yLgoKCglBcnFpdmFkbwogCi0gYnJpZGdlLnJzICAtIGNvbnZlcnNhw68nIGRlIFBpZE1vZGVsIHBhcmEgU1ZHIGUgZXh0cmFjw6fDo28gZGUgbGlzdGEgbWVzdHJlIHJ0cmFjZXJhYmlsaWRhZGUKLSBtZXJnZV9wYXJlbGVsaW5vLnNoICAtIHNjcmlwdCBxdWUgZXhlY3V0YSBvIHBhcGVsaW5hbSBjb21wbGV0bwAgKEREw7YgICAtPiBTVkcgKyByZWxhdG9yaW8pCglcLmdpdG5vcmVyICAtIGFycGFpdW1vcyBpbmdub3JhZG9zIHBvciBHaXQKCglVc28KCglgYmFzaCBgCgl8Lm8gbWVyZ2VfcGFydGVsaW5vLnNoIGVudHJhZGEuZHhGIHNhaWRhLwoK
+# Integracao PID2HMI + pi-vision-display-extractor
+
+Ponte entre o modelo `PidModel` do PID2HMI e o projeto existente `pi-vision-display-extractor`.
+
+## Arquivos
+
+- `bridge.rs` — conversao de `PidModel` para SVG e extracao de lista mestre/rastreabilidade
+- `merge_pipeline.sh` — script que executa o pipeline completo (DXF → SVG + relatorio)
+- `.gitignore` — arquivos ignorados pelo Git
+
+## Uso
+
+```bash
+./merge_pipeline.sh entrada.dxf saida/
+```

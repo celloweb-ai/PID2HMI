@@ -1,1 +1,88 @@
-IyBEb2t1bWFjw6lvIGRlIE1vZHVwbGVzIC0gUElEMkhNTQoKLy8gcGlkLWR4RiAtIExlaXR1cmEgZGUgREhGCgovLyBkcmF3aW5nOiByZXByZXNlbnRhY2Fjw68vIGRlIGRlc2VuaG8gRHhGCgkvLyBlbnRpdHk6IGVudGlkYWRlcyBERFlGICgwTElORSwgQ0lSUUNMRSwgSU5TRVJULCBBVERSQlUsIGV0Yy5cbi8vIGJsb2NrX3Jlc29sdmVyOiByZXNvbHVjacOzbyBkZSBibG9ja2VzIGFuaW5oYWRvcwovLyBlcnJvcjogdGlwb3MgZGUgZXJyb28gZGUgcGFyc2VyIERYRgoKLy8gcGlkLWdlbWYgLyBHZW9tZXRyaWEgMkgKCgkvLyBwb2ludDogcG9pbnQgMkQKCgkvLyBzZWdtZW50OiBzZWdtZW50IGRlIHJldGEKCgkvLyBycHRyZTogaW5kZWNlIGVzcGFjaWFsIFItdHJlZSBwb2xjb3MgZXNwYWNpYWwoCgkvLyBwaWQtaXNhIC8gVGFncyBJU0EtNS4xCgovLyB0YWc6IGVzdHJ1dHV0YXRhIGRlIHRhZyAoZXR0cmEgZGUgZnVuY2Npw7PvLCBtb2RpZmljYWRvcmVzLCBudW1lcm8pCgovLyB0YWJsZXM6IHRhYmVsYXMgZGUgJU1TTi01LjEgKGxldHRyYXMgZGUgdmFyaWFsIG1lYWRpZG8sIG1vZGlmaWNhZG9yLCBldGMuCgkvLyB2YWxpZGF0b3I6IHZhbGlkYWNhw6lvIGRlIHRhZ3MgY29uZm9yb21lIHlhIG5vcm1hCgovLyBwaWQtc3ltYm9scyAvIERpY2lvbmFyaW8gZGUgU3ltYm9scwpkvbCBkaWN0aW9uYXJ5OiBsYWNrY2FyZ21lbnRvIGRlIGRpY2lvbmFyaW8gWUFNTQoKCgkvLyByZWNvZ25pcmFkb3I6IHJlY29uaWNhbWVudG8gZGUgc3ltYm9scyBwb3IgZm9ybWEgZSBwb3Npw7NpCgkvLyBjb25maWRlbmNlOiBwb250b2FnZWNpbwBjb25maWFuY2EgZGUgcmVjb25oZWNpbWVudG8KCgovLyBwaWQtYXNzb2MgLyBBc29jaWFjacOzbyB0YWctc3ltYm9sbyAKCgkvLyBhc3NvY2lhdG9yOiBhbGdvcml0bW8gZGUgYXNzb2NpYWNibwBwb3IgcHJveGltYWNpY2llIGUgc29icmVwb3Npw7NpCgkvLyBwaWQtZ3JhcGggLyBHcmFnbyBkZSBjb25uZWN0dXZpZGFkYWQgcGV0Z3JhcGgoCgkvLyBjb25uZWN0aXZpZGFkYWQ6IGNvbnN0cnVjYWNhw6lvIGRlIGdyYXBvIGUgYW5hbGlzZSBkZSBjb25uZWN0aXZpZGFkYWQKCgkvLyBwaWQtb2RlbCAvIE1vZGVsbyBJbnRlcm1lZGlhcm8gZGUgRW5nZW5nYXJpYwoKCgkvLyBpbnN0cnVtZW50OiBpbnN0cnVtZW50cyBlIHRhZ3MKCgkvLyBtb2RlbDogZXN0cnV0dXJhIHByaW5jaXBhbSBgUGlkTW9kZWwgYAoKLy8gaG1pLWNvcmUgLyBOdWNlbG8gSE1JCgkvLyBleHBvcnRvcjogdHJhaXQgRXhwb3J0b3IgY29tIG1ldG9kb2MgZGUgZXhwb3J0YWNibwovLyBtYXBwaW5nOiBtYXBwYW1lbnRvIGRlIGFsdHR2cyAoUElWaXNpb24sIFJhcGlkIFNDQUREIE5lICBKb2ludEpzKQoKLy8gYmluZGluZzogdmluY2nDsWNhbwBlbGVtZW50b3MgYSB0YWdzCgovLyBobWktZXhwb3J0LXN2ZyAvIHJhcGlkc2NhZGEgLyBqaW50YW5qcyAvIHBpdmlzaW9uCgoKLy8gRXhwb3J0YWRvcnMgY29uY3JldGUgcGFyYSBwbGF0YWZvcm0gYWx0dm8KCgkvLyBwaWQtcmVwb3J0IC8gUmVsYXRvcmlvIGRlIENvbmZlcmVuY2ljw6lvCgoKLy8gcmVwb3J0OiByZWxhdG9yaW8gZGUgY29uZmVyZW5jaWEgKENSU1YsIFhMTVgsIFBERikKCi8vIHRyYWNlYmlsaWRhZGQ6IG1hdHJpemEgZGUgcnRyYWNlcmFiaWxpZGFkYWQgdGFnIC0+IHN5bWJvbSAtPiB0ZWxhCgovLyBwaWQtY2xpIC8gSW50ZXJmYWNlIGRlIExp bmUgZGUgQ29tYW5kbwoKCgkvLyBzdWJjb21tYW5kb3MgcGFyc2UsIGNvbnZlcnQsIHJlcG9ydAoKLy8gcGlkLWd1aSAvIEludGVyZmFjZSBncmFmaWNhIGRlIHJldmlzYW8gaHVtYW5vIHVzYW5kbyBlZ3VpL2VmcmFtZQoKLy8gUGFpbmVsIGRlIHJldmlzYW8gaHVtYW5vIHBhcmEgdmFsaWRhciwgYXNzb2NpYWNhc29lcyBhbnRlcyBkYSBleHBvcnRhY2ibCgkvLyBJbnRlZ3JhY28gY29tIHBpLXZpc2lvbi1kaXNwbGF5LWV4dHJhY3RvcgoKCi8vIHBhc3RhIC9pbnRlZ3JhY2FvOiBwb250ZSBlIGFyZSB4dHJhY3RvciBkZSB0ZWxhcyBQSSBWaXNpb24gZXhpc3RhbnRpCgoKLy8gRXhtZW1wbG8gRkFTUwpkvbCBleG1lbXBsbwBmaXBzbw8gRHhGIHNpbnRldGljbyBkZSBUb3BzaWRlcyBkZSBGUE1QIGNvbSBjb25maWdzIGUgcmVzdWx0byBleHNhZG8KCg==
+# Documentacao dos Modulos — PID2HMI
+
+## pid-dxf — Leitura de DXF
+
+Responsavel por ler arquivos DXF (ASCII e binario), resolver blocos, entidades, camadas e atributos.
+
+- `drawing`: representacao do desenho DXF
+- `entity`: entidades DXF (LINE, CIRCLE, INSERT, ATTRIB, etc.)
+- `block_resolver`: resolucao de blocos aninhados
+- `error`: tipos de erro do parser DXF
+
+## pid-geom — Geometria 2D
+
+Fornece primitivas geometricas e indice espacial para consultas de proximidade.
+
+- `point`: ponto 2D
+- `segment`: segmento de reta
+- `rtree`: indice espacial R-tree para consultas espaciais
+
+## pid-isa — Tags ISA-5.1
+
+Parser e validador de tags de instrumentacao conforme ISA-5.1.
+
+- `tag`: estrutura da tag (letra da funcao, modificadores, numero)
+- `tables`: tabelas de letras da ISA-5.1 (variavel medida, modificador, etc.)
+- `validator`: validacao de tags conforme a norma
+
+## pid-symbols — Dicionario de Simbolos
+
+Carrega dicionario de simbolos ISA-5.1 a partir de YAML e reconhece simbolos no desenho.
+
+- `dictionary`: carregamento do dicionario YAML
+- `recognizer`: reconhecimento de simbolos por forma e posicao
+- `confidence`: pontuacao de confianca do reconhecimento
+
+## pid-assoc — Associacao Tag-Simbolo
+
+Associa tags extraidas a simbolos identificados, com confianca e rastreabilidade.
+
+- `associator`: algoritmo de associacao por proximidade e sobreposicao
+
+## pid-graph — Grafo de Conectividade
+
+Constrói grafo de conectividade do P&ID usando petgraph.
+
+- `connectivity`: construcao do grafo e analise de conectividade
+
+## pid-model — Modelo Intermediario
+
+Modelo intermediario de engenharia que representa o P&ID de forma plataforma-agnostica.
+
+- `instrument`: instrumentos e tags
+- `model`: estrutura principal `PidModel`
+
+## hmi-core — Nucleo HMI
+
+Define o trait `Exporter` e mapeamentos para plataformas alvo.
+
+- `exporter`: trait `Exporter` com metodos de exportacao
+- `mapping`: mapeamento de alvos (PI Vision, Rapid SCADA, JointJS)
+- `binding`: vinculacao de elementos a tags
+
+## hmi-export-svg / rapidscada / jointjs / pivision
+
+Exportadores concretos para cada plataforma alvo.
+
+## pid-report — Relatorio de Conferencia
+
+Gera relatorio de conferencia de tags e matriz de rastreabilidade.
+
+- `report`: relatorio de conferencia (CSV, XLSX, PDF)
+- `traceability`: matriz de rastreabilidade tag → simbolo → tela
+
+## pid-cli — Interface de Linha de Comando
+
+CLI com subcomandos `parse`, `convert`, `report`.
+
+## pid-gui — Interface Grafica
+
+Painel de revisao humana usando egui/eframe para validar associacoes antes da exportacao.
+
+## Integracao com pi-vision-display-extractor
+
+Pasta `integracao/`: ponte entre `PidModel` e o extrator de telas PI Vision existente.
+
+## Exemplo FPSO
+
+Pasta `exemplo_fpso/`: DXF sintetico de topsides de FPSO com configs e resultado esperado.
