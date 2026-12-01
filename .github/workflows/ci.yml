@@ -63,6 +63,47 @@ jobs:
       # Poppler is not installed here; this does not validate PDF subprocess execution.
       - name: Test on Windows MSVC
         run: cargo test --workspace --all-targets --target x86_64-pc-windows-msvc
+      - name: Build Iced release executable
+        if: matrix.workspace == 'pid2hmi/apps/pid-iced'
+        run: cargo build --release --bin pid-iced --target x86_64-pc-windows-msvc
+      - name: Package Iced Windows release and SHA256
+        if: matrix.workspace == 'pid2hmi/apps/pid-iced'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "pid2hmi-iced-windows-x64-$($env:GITHUB_SHA.Substring(0, 7))"
+          $dist = Join-Path $env:RUNNER_TEMP 'pid2hmi-release'
+          $stage = Join-Path $dist $name
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/pid-iced.exe' -Destination $stage
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'LICENSE') -Destination $stage
+          Copy-Item -LiteralPath 'PDF_IMPORT.md' -Destination $stage
+          @(
+            "Repository: $env:GITHUB_REPOSITORY"
+            "Commit: $env:GITHUB_SHA"
+            "Run: $env:GITHUB_RUN_ID / attempt $env:GITHUB_RUN_ATTEMPT"
+            'Target: x86_64-pc-windows-msvc'
+            'Profile: release'
+            'Unsigned executable. Not an installer or a GitHub Release.'
+            'Poppler is NOT bundled. Install pdftotext and its DLLs separately and configure PATH.'
+            'See PDF_IMPORT.md for Windows setup and import limitations.'
+            'No engineering PDF, OCR, GUI smoke test or live plant validation is included.'
+            'Artifact creation does not certify that all other CI jobs passed.'
+          ) | Set-Content -LiteralPath (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
+          $zip = Join-Path $dist "$name.zip"
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+      - name: Upload Iced Windows release artifact
+        if: matrix.workspace == 'pid2hmi/apps/pid-iced'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pid2hmi-iced-windows-x64-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/pid2hmi-release/*.zip
+            ${{ runner.temp }}/pid2hmi-release/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
   fmt:
     runs-on: ubuntu-latest
