@@ -1,6 +1,6 @@
 //! Algoritmo de associacao tag-simbolo.
 
-use crate::isa::IsaTag;
+use pid_isa::IsaTag;
 
 #[derive(Debug, Clone)]
 pub struct TagSymbolLink {

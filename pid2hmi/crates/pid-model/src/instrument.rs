@@ -1,6 +1,6 @@
 //! Instrumentos e tags.
 
-use crate::isa::IsaTag;
+use pid_isa::IsaTag;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

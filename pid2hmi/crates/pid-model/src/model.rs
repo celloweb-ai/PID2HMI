@@ -1,5 +1,6 @@
 //! Estrutura principal PidModel.
 
+use pid_isa::IsaTag;
 use crate::instrument::Instrument;
 use serde::{Deserialize, Serialize};
 
@@ -21,13 +22,3 @@ impl PidModel {
         self.instruments.push(instrument);
     }
 }
-
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum ModelError {
-    #[error("tag duplicada: {0}")]
-    DuplicateTag(String),
-}
-
-pub type Result<T> = std::result::Result<T, ModelError>;
