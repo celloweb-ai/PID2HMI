@@ -1,0 +1,6 @@
+/target
+*.svg
+*.csv
+*.json
+*.mim
+target/
