@@ -1,6 +1,5 @@
 //! Painel de revisao humana usando egui/eframe.
 
-use pid_isa::IsaTag;
 use pid_model::{Instrument, PidModel};
 use crate::ReviewApp;
 use crate::Decision;
@@ -58,15 +57,24 @@ impl<'a> ReviewPanel<'a> {
 
         ui.separator();
         ui.label("Decisao do revisor:");
-        let decisao_atual = self.app.decisao(i);
+        let mut decisao_atual = self.app.decisao(i);
         egui::ComboBox::from_label("Decisao")
             .selected_text(format!("{:?}", decisao_atual))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut decisao_mut(i, self.app), Decision::Pendente, "Pendente");
-                ui.selectable_value(&mut decisao_mut(i, self.app), Decision::Aceito, "Aceito");
-                ui.selectable_value(&mut decisao_mut(i, self.app), Decision::Corrigido, "Corrigido");
-                ui.selectable_value(&mut decisao_mut(i, self.app), Decision::Rejeitado, "Rejeitado");
+                if ui.selectable_label(decisao_atual == Decision::Pendente, "Pendente").clicked() {
+                    decisao_atual = Decision::Pendente;
+                }
+                if ui.selectable_label(decisao_atual == Decision::Aceito, "Aceito").clicked() {
+                    decisao_atual = Decision::Aceito;
+                }
+                if ui.selectable_label(decisao_atual == Decision::Corrigido, "Corrigido").clicked() {
+                    decisao_atual = Decision::Corrigido;
+                }
+                if ui.selectable_label(decisao_atual == Decision::Rejeitado, "Rejeitado").clicked() {
+                    decisao_atual = Decision::Rejeitado;
+                }
             });
+        self.app.set_decisao(i, decisao_atual);
 
         ui.separator();
         ui.horizontal(|ui| {
@@ -93,8 +101,4 @@ impl<'a> ReviewPanel<'a> {
             }
         }
     }
-}
-
-fn decisao_mut<'a>(indice: usize, app: &'a mut ReviewApp) -> &'a mut Decision {
-    app.publico_decisoes.entry(indice).or_insert(Decision::Pendente)
 }

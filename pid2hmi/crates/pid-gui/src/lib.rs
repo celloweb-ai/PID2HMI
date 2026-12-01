@@ -4,14 +4,13 @@ pub mod review;
 
 pub use review::{Decision, ReviewApp, ReviewPanel};
 
-use hmi_core::Exporter;
 use pid_model::Instrument;
 
 /// Estado compartilhado entre painel lateral e painel central.
 pub struct ReviewApp {
     pub instrumentos: Vec<Instrument>,
     pub selecionado: Option<usize>,
-    publico_decisoes: std::collections::HashMap<usize, Decision>,
+    pub decisoes: std::collections::HashMap<usize, Decision>,
 }
 
 impl ReviewApp {
@@ -19,22 +18,30 @@ impl ReviewApp {
         ReviewApp {
             instrumentos: Vec::new(),
             selecionado: None,
-            publico_decisoes: std::collections::HashMap::new(),
+            decisoes: std::collections::HashMap::new(),
         }
     }
 
     pub fn carregar(&mut self, instrumentos: Vec<Instrument>) {
         self.instrumentos = instrumentos;
-        self.publico_decisoes.clear();
+        self.decisoes.clear();
         self.selecionado = if instrumentos.is_empty() { None } else { Some(0) };
     }
 
     pub fn decisao(&self, indice: usize) -> Decision {
-        *self.publico_decisoes.get(&indice).unwrap_or(&Decision::Pendente)
+        *self.decisoes.get(&indice).unwrap_or(&Decision::Pendente)
     }
 
     pub fn set_decisao(&mut self, indice: usize, decisao: Decision) {
-        self.publico_decisoes.insert(indice, decisao);
+        self.decisoes.insert(indice, decisao);
+    }
+
+    /// Valida a tag de um instrumento com o parser ISA-5.1.
+    pub fn validar_tag(&self, indice: usize) -> bool {
+        let Some(inst) = self.instrumentos.get(indice) else {
+            return false;
+        };
+        pid_isa::parse_tag(&inst.tag.raw).is_ok()
     }
 }
 
@@ -54,7 +61,13 @@ impl eframe::App for ReviewApp {
                 egui::Grid::new("grid_instrumentos").striped(true).show(ui, |ui| {
                     for (i, inst) in self.instrumentos.iter().enumerate() {
                         let selecionado = self.selecionado == Some(i);
-                        if ui.selectable_label(selecionado, &inst.tag.raw).clicked() {
+                        let valida = self.validar_tag(i);
+                        let label = if valida {
+                            inst.tag.raw.clone()
+                        } else {
+                            format!("{} (tag invalida)", inst.tag.raw)
+                        };
+                        if ui.selectable_label(selecionado, &label).clicked() {
                             self.selecionado = Some(i);
                         }
                         ui.label(&inst.layer);
@@ -100,3 +113,7 @@ impl eframe::App for ReviewApp {
 pub fn exportar_para<E: Exporter>(exporter: &E, modelo: &pid_model::PidModel) -> anyhow::Result<String> {
     exporter.export(modelo)
 }
+
+use hmi_core::Exporter;
+use pid_isa::IsaTag;
+use pid_model::PidModel;
