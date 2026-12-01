@@ -1,8 +1,9 @@
 //! Estrutura da tag ISA-5.1.
 //!
-//! Aceita tags simples (`FIC-201`) e tags com area, letra de unidade e sequencia
-//! (`PCV-3326-04`, `PBE-3371A-01`), inclusive com espaco ou quebra de linha no lugar
-//! do hifen (`LI 3326-17`, `PIT\n3326-43`), como saem da extracao de PDF.
+//! Aceita tags simples (`FIC-201`) e tags com area, unidade e sequencia
+//! (`PCV-3326-04`, `PBE-3371A-01`, `LS-1150A1-01`). Antes de interpretar, o texto e
+//! normalizado: espacos, quebras de linha, hifens duplicados e travessoes Unicode
+//! (comuns em texto extraido de PDF) viram um unico `-`.
 //! Nao foi compilado nem testado.
 
 use std::sync::OnceLock;
@@ -15,7 +16,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// - `measured_variable`: primeira letra, que indica a variavel medida (ex.: `F`).
 /// - `modifier`: letras seguintes, com modificadores e funcoes (ex.: `IC`, `T`, `CV`).
-/// - `suffix`: tudo apos as letras, normalizado com hifen interno (ex.: `201`, `3326-04`, `3371A-01`).
+/// - `suffix`: tudo apos as letras, normalizado com hifen interno (ex.: `201`, `3326-04`,
+///   `3371A-01`, `1150A1-01`).
 /// - `raw`: texto original, sem espacos nas pontas.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct IsaTag {
@@ -25,17 +27,18 @@ pub struct IsaTag {
     pub raw: String,
 }
 
-/// Partes numericas do sufixo de uma tag.
+/// Partes do sufixo de uma tag.
 ///
 /// Em `PCV-3326-04`: area `3326`, sequencia `04`.
-/// Em `PBE-3371A-01`: area `3371`, letra de unidade `A`, sequencia `01`.
+/// Em `PBE-3371A-01`: area `3371`, unidade `A`, sequencia `01`.
+/// Em `LS-1150A1-01`: area `1150`, unidade `A1`, sequencia `01`.
 /// Em `FIC-201` (sem segundo numero): area `201`, sem sequencia.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagParts {
     pub area: String,
-    pub unit_letter: Option<char>,
+    pub unit: Option<String>,
     pub sequence: Option<String>,
-    pub sequence_letter: Option<char>,
+    pub sequence_suffix: Option<String>,
 }
 
 impl IsaTag {
@@ -49,15 +52,15 @@ impl IsaTag {
         format!("{}{}", self.measured_variable, self.modifier)
     }
 
-    /// Divide o sufixo em area, letra de unidade e sequencia. Devolve `None` se o sufixo
+    /// Divide o sufixo em area, unidade e sequencia. Devolve `None` se o sufixo
     /// nao seguir o formato esperado (ex.: tag montada a mao).
     pub fn parts(&self) -> Option<TagParts> {
         let caps = suffix_regex().captures(&self.suffix)?;
         Some(TagParts {
             area: caps[1].to_string(),
-            unit_letter: caps.get(2).and_then(|m| m.as_str().chars().next()),
+            unit: caps.get(2).map(|m| m.as_str().to_string()),
             sequence: caps.get(3).map(|m| m.as_str().to_string()),
-            sequence_letter: caps.get(4).and_then(|m| m.as_str().chars().next()),
+            sequence_suffix: caps.get(4).map(|m| m.as_str().to_string()),
         })
     }
 }
@@ -65,7 +68,7 @@ impl IsaTag {
 fn tag_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^([A-Z])([A-Z]*)\s*-?\s*(\d+[A-Z]?(?:-\d+[A-Z]?)?)$")
+        Regex::new(r"^([A-Z])([A-Z]*)-?(\d+[A-Z]?\d*(?:-\d+[A-Z]?\d*)?)$")
             .expect("regex de tag invalida")
     })
 }
@@ -73,20 +76,42 @@ fn tag_regex() -> &'static Regex {
 fn suffix_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(\d+)([A-Z])?(?:-(\d+)([A-Z])?)?$").expect("regex de sufixo invalida")
+        Regex::new(r"^(\d+)([A-Z]\d*)?(?:-(\d+)([A-Z]\d*)?)?$").expect("regex de sufixo invalida")
     })
 }
 
+fn separator_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\s*-+\s*|\s+").expect("regex de separador invalida"))
+}
+
+/// Normaliza o texto de uma tag: troca travessoes Unicode por `-`, espacos Unicode por
+/// espaco simples e colapsa qualquer sequencia de hifens e espacos em um unico `-`.
+///
+/// `PAHH-1150A1- 01` vira `PAHH-1150A1-01`, `PI-4170--03` vira `PI-4170-03` e
+/// `LI 3326-17` vira `LI-3326-17`.
+pub fn normalize_tag_text(input: &str) -> String {
+    let mut s = String::with_capacity(input.len());
+    for c in input.trim().chars() {
+        match c {
+            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}' => s.push('-'),
+            c if c.is_whitespace() => s.push(' '),
+            c => s.push(c),
+        }
+    }
+    separator_regex().replace_all(&s, "-").into_owned()
+}
+
 pub fn parse_tag(input: &str) -> Result<IsaTag, IsaError> {
-    let text = input.trim();
+    let normalized = normalize_tag_text(input);
     let caps = tag_regex()
-        .captures(text)
+        .captures(&normalized)
         .ok_or_else(|| IsaError::InvalidTag(input.to_string()))?;
     Ok(IsaTag {
         measured_variable: caps[1].to_string(),
         modifier: caps[2].to_string(),
         suffix: caps[3].to_string(),
-        raw: text.to_string(),
+        raw: input.trim().to_string(),
     })
 }
 
@@ -134,7 +159,7 @@ mod tests {
         assert_eq!(tag.full_code(), "PCV-3326-04");
         let p = tag.parts().expect("partes");
         assert_eq!(p.area, "3326");
-        assert_eq!(p.unit_letter, None);
+        assert_eq!(p.unit, None);
         assert_eq!(p.sequence.as_deref(), Some("04"));
 
         let pi = parse_tag("PI-3326-43").expect("tag valida");
@@ -148,12 +173,23 @@ mod tests {
         assert_eq!(tag.function_letters(), "PBE");
         let p = tag.parts().expect("partes");
         assert_eq!(p.area, "3371");
-        assert_eq!(p.unit_letter, Some('A'));
+        assert_eq!(p.unit.as_deref(), Some("A"));
         assert_eq!(p.sequence.as_deref(), Some("01"));
 
         let xy = parse_tag("XY-3371A-99").expect("tag valida");
         assert_eq!(xy.function_letters(), "XY");
         assert_eq!(xy.parts().expect("partes").sequence.as_deref(), Some("99"));
+    }
+
+    #[test]
+    fn unidade_com_digito_depois_da_letra() {
+        let ls = parse_tag("LS-1150A1-01").expect("tag valida");
+        assert_eq!(ls.function_letters(), "LS");
+        assert_eq!(ls.suffix, "1150A1-01");
+        let p = ls.parts().expect("partes");
+        assert_eq!(p.area, "1150");
+        assert_eq!(p.unit.as_deref(), Some("A1"));
+        assert_eq!(p.sequence.as_deref(), Some("01"));
     }
 
     #[test]
@@ -170,6 +206,46 @@ mod tests {
     }
 
     #[test]
+    fn normaliza_espaco_apos_hifen_e_hifen_duplo() {
+        let pahh = parse_tag("PAHH-1150A1- 01").expect("tag valida");
+        assert_eq!(pahh.full_code(), "PAHH-1150A1-01");
+        assert_eq!(pahh.raw, "PAHH-1150A1- 01");
+
+        let pi = parse_tag("PI-4170--03").expect("tag valida");
+        assert_eq!(pi.full_code(), "PI-4170-03");
+        assert_eq!(pi.parts().expect("partes").sequence.as_deref(), Some("03"));
+    }
+
+    #[test]
+    fn normaliza_travessao_e_espaco_unicode() {
+        let en_dash = parse_tag("PI\u{2013}3326\u{2013}41").expect("tag valida");
+        assert_eq!(en_dash.full_code(), "PI-3326-41");
+
+        let nbsp = parse_tag("LI\u{00A0}3326-17").expect("tag valida");
+        assert_eq!(nbsp.full_code(), "LI-3326-17");
+
+        let hifen_nao_separavel = parse_tag("FIT\u{2011}3346\u{2011}54").expect("tag valida");
+        assert_eq!(hifen_nao_separavel.full_code(), "FIT-3346-54");
+    }
+
+    #[test]
+    fn normalize_tag_text_colapsa_separadores() {
+        assert_eq!(normalize_tag_text("  PAHH-1150A1- 01 "), "PAHH-1150A1-01");
+        assert_eq!(normalize_tag_text("LI 3326-17"), "LI-3326-17");
+        assert_eq!(normalize_tag_text("PI-4170--03"), "PI-4170-03");
+        assert_eq!(normalize_tag_text("A  -  B"), "A-B");
+    }
+
+    #[test]
+    fn full_code_e_estavel_ao_reinterpretar() {
+        for texto in ["PCV-3326-04", "LS-1150A1-01", "PI-4170--03", "LI 3326-17", "FQI5"] {
+            let a = parse_tag(texto).expect("tag valida");
+            let b = parse_tag(&a.full_code()).expect("full_code valido");
+            assert_eq!(a.full_code(), b.full_code(), "{}", texto);
+        }
+    }
+
+    #[test]
     fn sufixo_simples_nao_tem_sequencia() {
         let p = parse_tag("FIC-201").expect("tag valida").parts().expect("partes");
         assert_eq!(p.area, "201");
@@ -181,6 +257,8 @@ mod tests {
         assert!(parse_tag("3326-002 VC1").is_err());
         assert!(parse_tag("02-ASC-2RBS").is_err());
         assert!(parse_tag("FIC-201-").is_err());
+        assert!(parse_tag("ICSS MCC XY 3371A-99").is_err());
+        assert!(parse_tag("-").is_err());
         assert!(parse_tag("").is_err());
     }
 }

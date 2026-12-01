@@ -47,8 +47,7 @@ fn casos_do_parser_de_tags() {
             .unwrap_or_else(|| panic!("sufixo sem partes: {}", input));
         assert_eq!(p.area, s(c, "area"), "{}", input);
         assert_eq!(p.sequence.as_deref(), Some(s(c, "seq")), "{}", input);
-        let unit = c["unit_letter"].as_str().and_then(|x| x.chars().next());
-        assert_eq!(p.unit_letter, unit, "{}", input);
+        assert_eq!(p.unit.as_deref(), c["unit_letter"].as_str(), "{}", input);
     }
     for bad in seq(&fx["tag_parser_cases"]["must_not_parse_as_instrument"]) {
         let text = bad.as_str().expect("texto esperado");
@@ -129,7 +128,8 @@ fn tags_das_bombas() {
     for pump in seq(&fx["pumps"]) {
         let t = tag(s(pump, "tag"));
         let p = t.parts().expect("partes da bomba");
-        assert_eq!(p.unit_letter, Some(s(pump, "tag").chars().last().expect("letra")));
+        let ultima = s(pump, "tag").chars().last().expect("letra").to_string();
+        assert_eq!(p.unit.as_deref(), Some(ultima.as_str()));
         let status = tag(s(pump, "status_field_hmi"));
         assert_eq!(status.function_letters(), "XY");
         if let Some(pid_ref) = pump["pid_ref"].as_str() {

@@ -4,7 +4,7 @@ pub mod tag;
 pub mod tables;
 pub mod validator;
 
-pub use tag::{IsaTag, TagParts, parse_tag};
+pub use tag::{normalize_tag_text, parse_tag, IsaTag, TagParts};
 pub use tables::Tables;
 pub use validator::validate_tag;
 
