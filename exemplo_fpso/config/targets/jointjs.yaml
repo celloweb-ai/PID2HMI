@@ -1,1 +1,3 @@
-dGFyZ2V0OiBqaW50YW5qcwpub3V0cHV0X2Zvcm1hdDoganNvbwplbGVtZW50X2lkX3ByZWZpejogaW5zdC0K
+target: jointjs
+output_format: json
+element_id_prefix: inst-

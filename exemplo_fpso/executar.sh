@@ -1,1 +1,20 @@
-Iy8vdXNlci9iaW4vZmFscwoJc2V0IC1ldXUgcGllZmFpbAoKCURYRj0iLi4vUElEX0ZQU09fVG9wc2lkZXMuZHhGIgoJT1VTPSJzYWlkYSIKCgltb2RpciAtcCAiJE9VUyIKCgllY2hvICJbMS8zXSBQYXJzZSBEWEYuLi4iCgljYXJnbyBydW4gLS1iaW4gcGlkLWNpICAtLSBwYXJzZSAtLWlucHV0ICIkREhGIiAtLW91dHB1dCAiJE9VTS9tb2RlbC5qc29uIgoKCWVjaG8gIlsyLz1dIEV4cG9ydGFyIGBwcGF0YWZvcm0uLi4iCgljYXJnbyBydW4gLS1iaW4gcGlkLWNpICAtLSBjb252ZXJ0ICAtLWlucHV0ICIkT1VNL21vZGVsLmpzb24iIC0tb3V0cHV0ICIkT1VTL2JhY2tncm91bmQuc3ZnIiAtLXRhcmdldCBwaXZpc2lvbgpjYXJnbyBydW4gLS1iaW4gcGlkLWNpICAtLSBjb252ZXJ0ICAtLWlucHV0ICIkT1VNL21vZGVsLmpzb24iIC0tb3V0cHV0ICIkT1VTL3RlbGEubWltIiAtLXRhcmdldCByYXBpZHNjYWRhCgljYXJnbyBydW4gLS1iaW4gcGlkLWNpICAtLSBjb252ZXJ0ICAtLWlucHV0ICIkT1VNL21vZGVsLmpzb24iIC0tb3V0cHV0ICIkT1VTL3RlbGFfam9pbnRqcy5qc29uIiAtLXRhcmdldCBqaW50YW5qcwoKCWVjaG8gIlsyLz1dIFJlbGF0b3JpbyBkZSBjb25mZXJlbmNpYS4uLiIKY2FyZ28gcnVuIC0tYmluIHBpZC1jc2kgICAtLXJlcG9ydCAtLW1vZGVsICIkT1VNL21vZGVsLmpzb24iIC0tb3V0cHV0ICIkT1VTLy9yZWxhdG9yaW8uY3N2IgoKCWVjaG8gIkNvbmNsdWlkbzogJE9VTS8vCg==
+#!/usr/bin/env bash
+set -euo pipefail
+
+DXF="../PID_FPSO_Topsides.dxf"
+OUT="saida"
+
+mkdir -p "$OUT"
+
+echo "[1/3] Parse DXF..."
+cargo run --bin pid-cli -- parse --input "$DXF" --output "$OUT/model.json"
+
+echo "[2/3] Exportar para plataformas..."
+cargo run --bin pid-cli -- convert --input "$OUT/model.json" --output "$OUT/background.svg" --target pivision
+cargo run --bin pid-cli -- convert --input "$OUT/model.json" --output "$OUT/tela.mim" --target rapidscada
+cargo run --bin pid-cli -- convert --input "$OUT/model.json" --output "$OUT/tela_jointjs.json" --target jointjs
+
+echo "[3/3] Relatorio de conferencia..."
+cargo run --bin pid-cli -- report --model "$OUT/model.json" --output "$OUT/relatorio.csv"
+
+echo "Concluido: $OUT/"

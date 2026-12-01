@@ -1,1 +1,3 @@
-dGFyZ2V0OiByYXBpZHNjYWRhCm91dHB1dF9mb3JtYXQ6IG1pbQp0YWdfZmllbGQ6IFRhZwo=
+target: rapidscada
+output_format: mim
+tag_field: Tag

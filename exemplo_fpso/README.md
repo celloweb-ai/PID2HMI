@@ -1,1 +1,22 @@
-IyBFeGFtcGxvIEZQU08gLSBUb3BzaWRlcwoKCglEQFggc2ludGV0aWNvIGRlIHRvcHNpZGVzIGRlIEZQU08gcGFyYSB0ZXN0YXIgbyBwaXBlbGluZSBQSURITU0uCgoJQ29udGVudWoKCi0gUFhEX0ZQU09fVG9wc2lkZXMuZHhGISAtIERYTiBzaW50ZXRpY28gKG5hbyBvcGVyYWNpb25hbCByZWFsKQoJY29uZmlnL2lzYTUxX3N5bWJvbHMueWFtbCAtIGRpY2lvbmFyaW8gZGUgc3ltYm9scyBJU0EtNS4xCgljb25maWcvdGFyZ2V0cy9waXZpc2lvbi55YW1sIC0gYWx0dm8gUElWaXNpb24KCgljb25maWcvdGFyZ2V0cy9yYXBpZHNjYWRhLnlhbWwgLSBhbHR2byBSYXBpZCBTQ0FEQQoJY29uZmlnL3RhcmdldHMvam9pbnRqcy55YW1sIC0gYWx0dm8gSm9pbnRKUwoJZXhlY3V0ci5zaCAtIHNjcmlwdCBkZSBleGVjdWNsY28gZGUgcGFwZWxpbmFOCgoKI1RhZyBpbmNsdWlkYWRhCgoJLUZULTEwMSAodHJhbnNtaXNzb3IgZGUgdmF6w6lvKQoJLUZJQy0yMDEgKGNvbnRyb2xhZG9yIGRlIHZhem8pCglWYWx2DUEsIGJvbWJhLCBsaW5oYXMgZGUgcHJvY2Vzc8OgIGUgc2luYWwKCgoKL05vdGEKCglFc3RlIERYRiBzZSBzaW50ZXRpY28sIGdlcmFkbwBwYXJhIHRlc3Rhci4gcGFyYSB1c2FyIG9jIERYRiByZWFsIGRlIEZQU08sIHN1YnN0aXR1aSEgbyBhcnFpdmFkbwogZXhlbXBsbyBlIGFqZHVzdGUgY29uZmlncyDDoSBsZWdlbmRhIGRlIHByb2pldG8uCg==
+# Exemplo FPSO — Topsides
+
+DXF sintetico de topsides de FPSO para testar o pipeline PID2HMI.
+
+## Conteudo
+
+- `PID_FPSO_Topsides.dxf` — DXF sintetico (nao operacional real)
+- `config/isa51_symbols.yaml` — dicionario de simbolos ISA-5.1
+- `config/targets/pivision.yaml` — alvo PI Vision
+- `config/targets/rapidscada.yaml` — alvo Rapid SCADA
+- `config/targets/jointjs.yaml` — alvo JointJS
+- `executar.sh` — script de execucao do pipeline
+
+## Tags incluidas
+
+- FT-101 (transmissor de vazao)
+- FIC-201 (controlador de vazao)
+- Valvula, bomba, linhas de processo e sinal
+
+## Nota
+
+Este DXF e sintetico, gerado para teste. Para usar com DXF real de FPSO, substitua o arquivo e ajuste os configs a legenda do projeto.

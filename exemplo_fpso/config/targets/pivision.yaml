@@ -1,1 +1,4 @@
-dGFyZ2V0OiBwaXZpc2lvbgpvdXRwdXRfZm9ybWF0OiBzdmcKZGF0YV90YWdfYXR0ciA6IGRhdGEtdGFnCmRhdGFfY29uZmlkZW5jZV9hdHRyIDogZGF0YS1jb25maWRlbmNlCg==
+target: pivision
+output_format: svg
+data_tag_attr: data-tag
+data_confidence_attr: data-confidence
