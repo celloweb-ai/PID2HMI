@@ -1,60 +1,111 @@
-# PID2HMI
+<div align="center">
 
-Conversor de P&ID em DXF (simbologia ISA-5.1) para telas de SDCD/SCADA, escrito em Rust.
+# 🏭 PID2HMI
 
-> **Status: protótipo em fase inicial (v0.1).** A arquitetura e os módulos estão definidos, mas apenas o leitor de DXF (`pid-dxf`) tem lógica real. Nada foi compilado ou testado em Rust até o momento. Não use em projetos operacionais.
+**Do P&ID em DXF às telas de SDCD/SCADA, com rastreabilidade de ponta a ponta.**
 
-## Objetivo
+![Rust](https://img.shields.io/badge/Rust-edition%202021-orange?logo=rust&logoColor=white)
+![Status](https://img.shields.io/badge/status-prot%C3%B3tipo%20v0.1-yellow)
+![Norma](https://img.shields.io/badge/norma-ISA--5.1-blue)
+[![CI](https://github.com/celloweb-ai/pid2hmi/actions/workflows/ci.yml/badge.svg)](https://github.com/celloweb-ai/pid2hmi/actions/workflows/ci.yml)
 
-Converter P&IDs vetoriais em um modelo intermediário rastreável (tag, símbolo, confiança, origem no DXF) e, a partir dele, gerar telas para:
+</div>
 
-- AVEVA PI Vision (SVG com `data-tag`)
-- Rapid SCADA (`.mim`)
-- JointJS (JSON)
-- SVG genérico
+> ⚠️ **Protótipo em fase inicial.** Só o leitor de DXF (`pid-dxf`) tem lógica real, e nada foi compilado ou testado em Rust até agora. As telas abaixo são **mockups ilustrativos** do resultado pretendido, não saídas reais do programa. Não use em projetos operacionais.
+
+## 🎯 Objetivo
+
+Converter P&IDs vetoriais (DXF com simbologia ISA-5.1) em um modelo intermediário rastreável (tag, símbolo, confiança, handle no DXF) e gerar a partir dele:
+
+| | Destino | Formato |
+|---|---|---|
+| 📊 | AVEVA PI Vision | SVG com `data-tag` |
+| 🖥️ | Rapid SCADA | `.mim` |
+| 🧩 | JointJS | JSON |
+| 🖼️ | SVG genérico | SVG |
+| 📋 | Relatório de conferência | CSV / XLSX / PDF |
 
 Fora do escopo da v1: DWG, PDF raster/OCR, lógica de controle, alarmes e SIF.
 
-## Pipeline previsto
+## 🖼️ Como deve ficar
 
-```
-DXF -> geometria -> reconhecimento ISA-5.1 -> associação tag/símbolo
-    -> modelo intermediário -> grafo de conectividade
-    -> exportadores (SVG / .mim / JointJS / PI Vision) + relatório de conferência
+### 1. Entrada: P&ID em DXF
+
+<img src="docs/img/pid-entrada.svg" alt="P&ID de entrada (ilustração)" width="100%">
+
+### 2. Saída: tela para PI Vision (mockup)
+
+<img src="docs/img/hmi-pivision-mockup.svg" alt="Mockup da tela HMI" width="100%">
+
+### 3. Revisão humana antes de exportar (mockup)
+
+<img src="docs/img/revisao-humana-mockup.svg" alt="Mockup do painel de revisão" width="100%">
+
+> Valores como 128,4 m³/h e as confianças 0,52 e 0,31 são fictícios. Hoje só FT-101 e FIC-201 existem, no DXF sintético.
+
+## 🔄 Pipeline previsto
+
+```mermaid
+flowchart LR
+  A[📄 DXF] --> B[📐 Geometria]
+  B --> C[🔎 Reconhecimento ISA-5.1]
+  C --> D[🔗 Associação tag e símbolo]
+  D --> E[🧠 Modelo intermediário]
+  E --> F[🕸️ Grafo de conectividade]
+  E --> G[🧑‍🔧 Revisão humana]
+  G --> H[🖥️ Exportadores]
+  E --> I[📋 Relatório de conferência]
+  H --> H1[PI Vision SVG]
+  H --> H2[Rapid SCADA mim]
+  H --> H3[JointJS JSON]
+  H --> H4[SVG genérico]
 ```
 
-## Estado dos módulos
+## 🧩 Módulos
+
+Dependências entre crates declaradas hoje nos `Cargo.toml`:
+
+```mermaid
+flowchart TD
+  isa[pid-isa] --> assoc[pid-assoc]
+  isa --> model[pid-model]
+  model --> core[hmi-core]
+  model --> exp[hmi-export-*]
+  core --> exp
+  dxf[pid-dxf]
+  geom[pid-geom]
+  sym[pid-symbols]
+  graph[pid-graph]
+  rep[pid-report]
+  cli[pid-cli]
+  gui[pid-gui]
+```
+
+Maturidade dos 15 crates:
+
+```mermaid
+pie showData title Maturidade dos crates
+  "Parser básico" : 1
+  "Esqueleto" : 8
+  "Placeholder" : 6
+```
 
 | Crate | Função | Estado |
 |---|---|---|
-| `pid-dxf` | Leitura de DXF ASCII (LINE, CIRCLE, INSERT, ATTRIB, TEXT) | Parser básico com 4 testes, ainda não executados |
-| `pid-isa` | Parser e validação de tags ISA-5.1 | Esqueleto |
-| `pid-geom` | Geometria 2D e índice espacial | Esqueleto (sem R-tree real) |
-| `pid-symbols` | Dicionário e reconhecimento de símbolos | Esqueleto |
-| `pid-assoc` | Associação tag-símbolo | Esqueleto |
-| `pid-graph` | Grafo de conectividade (petgraph) | Esqueleto |
-| `pid-model` | Modelo intermediário | Esqueleto |
-| `hmi-core` | Trait `Exporter`, mapeamentos, bindings | Esqueleto |
-| `hmi-export-*` | Exportadores SVG, Rapid SCADA, JointJS, PI Vision | Placeholders (retornam strings fixas) |
-| `pid-report` | Relatório de conferência e rastreabilidade | Esqueleto |
-| `pid-cli` | Comandos `parse`, `convert`, `report` | Apenas `println!`, não chama as demais crates |
-| `pid-gui` | Revisão humana (egui/eframe) | Placeholder |
+| `pid-dxf` | Leitura de DXF ASCII (LINE, CIRCLE, INSERT, ATTRIB, TEXT) | 🟡 Parser básico, 4 testes ainda não executados |
+| `pid-isa` | Parser e validação de tags ISA-5.1 | 🟠 Esqueleto |
+| `pid-geom` | Geometria 2D e índice espacial | 🟠 Esqueleto, sem R-tree real |
+| `pid-symbols` | Dicionário e reconhecimento de símbolos | 🟠 Esqueleto |
+| `pid-assoc` | Associação tag e símbolo | 🟠 Esqueleto |
+| `pid-graph` | Grafo de conectividade (petgraph) | 🟠 Esqueleto |
+| `pid-model` | Modelo intermediário | 🟠 Esqueleto |
+| `hmi-core` | Trait `Exporter`, mapeamentos, bindings | 🟠 Esqueleto |
+| `pid-report` | Relatório de conferência e rastreabilidade | 🟠 Esqueleto |
+| `hmi-export-*` | Exportadores SVG, Rapid SCADA, JointJS, PI Vision | 🔴 Placeholders (strings fixas) |
+| `pid-cli` | Comandos `parse`, `convert`, `report` | 🔴 Apenas `println!` |
+| `pid-gui` | Revisão humana (egui/eframe) | 🔴 Placeholder |
 
-## Estrutura do repositório
-
-```
-.
-├── pid2hmi/                     Workspace Cargo (15 crates)
-│   ├── Cargo.toml
-│   └── crates/
-├── integracao/                  Ponte com o projeto pi-vision-display-extractor
-├── exemplo_fpso/                DXF sintético e configurações de exemplo
-├── .github/workflows/           ci.yml, generate-pdfs.yml
-├── Especificacao_PID2HMI_v0.1.pdf
-└── Relatorio_Conferencia_Tags_PID.pdf
-```
-
-## Como compilar e testar
+## 🚀 Como compilar e testar
 
 O workspace está na subpasta `pid2hmi/`:
 
@@ -65,35 +116,55 @@ cargo build
 cargo test -p pid-dxf
 ```
 
-Ainda não validado: é provável que a primeira compilação exponha erros de dependências e de tipos entre crates. Corrija-os antes de avançar.
+Ainda não validado: é provável que a primeira compilação exponha erros de dependências e de tipos entre crates.
 
-## Exemplo FPSO
+## 📂 Estrutura do repositório
 
-`exemplo_fpso/PID_FPSO_Topsides.dxf` é um arquivo **sintético** (FT-101, FIC-201, uma linha de processo), criado apenas para testes. Não é um desenho operacional real. Para usar um DXF real, substitua o arquivo e ajuste `exemplo_fpso/config/isa51_symbols.yaml` à legenda do projeto.
+```
+.
+├── pid2hmi/                     Workspace Cargo (15 crates)
+│   ├── Cargo.toml
+│   └── crates/
+├── integracao/                  Ponte com o projeto pi-vision-display-extractor
+├── exemplo_fpso/                DXF sintético e configurações de exemplo
+├── docs/img/                    Imagens do README
+├── .github/workflows/           ci.yml, generate-pdfs.yml
+├── Especificacao_PID2HMI_v0.1.pdf
+└── Relatorio_Conferencia_Tags_PID.pdf
+```
 
-## Regras ISA-5.1 adotadas
+## 🧪 Exemplo FPSO
+
+`exemplo_fpso/PID_FPSO_Topsides.dxf` é **sintético** (FT-101, FIC-201 e uma linha de processo), criado só para testes. Para usar um DXF real, substitua o arquivo e ajuste `exemplo_fpso/config/isa51_symbols.yaml` à legenda do projeto.
+
+## 📏 Regras ISA-5.1 adotadas
 
 - A função do instrumento vem das letras da tag (FT, FIC etc.).
 - Barras no círculo indicam localização/montagem, não função.
 - Losango e triângulo não têm significado fixo na norma.
 - A legenda do projeto prevalece sobre o dicionário genérico.
 
-## Limitações conhecidas
+## ⚠️ Limitações conhecidas
 
-- O CI roda a partir de `.github/workflows/ci.yml` na raiz (com `working-directory: pid2hmi`), mas o resultado da primeira execução ainda não foi verificado e deve falhar até o workspace compilar.
-- O `Cargo.toml` do workspace lista dependências (`dxf-tools-rs`, `acadrust` etc.) cujas versões e APIs não foram verificadas.
-- Sem DXF binário, sem DWG, sem resolução real de blocos aninhados.
-- Não há exportação real para nenhuma plataforma alvo.
+- O CI roda de `.github/workflows/ci.yml` (com `working-directory: pid2hmi`), mas a primeira execução ainda não foi verificada e deve falhar até o workspace compilar.
+- O `Cargo.toml` raiz lista dependências (`dxf-tools-rs`, `acadrust` etc.) cujas versões e APIs não foram verificadas.
+- Sem DXF binário, sem DWG e sem resolução real de blocos aninhados.
+- Nenhuma exportação real para as plataformas alvo.
+- Não há arquivo `LICENSE`: a licença ainda não foi definida.
 
-## Próximos passos sugeridos
+## 🗺️ Roadmap
 
-1. Compilar o workspace e corrigir erros.
-2. Conferir o resultado do CI na aba Actions e corrigir as falhas de build.
-3. Conectar `pid-dxf` -> `pid-isa` -> `pid-model` no `pid-cli parse`.
-4. Implementar associação tag-símbolo por proximidade.
-5. Implementar o primeiro exportador real (SVG).
+- [x] Estrutura do workspace com 15 crates
+- [x] Leitor de DXF ASCII básico
+- [ ] Compilar o workspace e corrigir erros
+- [ ] CI verde na aba Actions
+- [ ] `pid-cli parse`: DXF → `pid-isa` → `pid-model`
+- [ ] Associação tag e símbolo por proximidade
+- [ ] Primeiro exportador real (SVG)
+- [ ] Painel de revisão humana
+- [ ] Exportadores PI Vision, Rapid SCADA e JointJS
 
-## Documentação
+## 📚 Documentação
 
 - [Especificação v0.1](Especificacao_PID2HMI_v0.1.pdf)
 - [Relatório de conferência (exemplo ilustrativo)](Relatorio_Conferencia_Tags_PID.pdf)
