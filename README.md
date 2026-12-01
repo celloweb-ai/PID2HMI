@@ -14,7 +14,7 @@
 
 </div>
 
-> ⚠️ **Protótipo em fase inicial.** Só o leitor de DXF (`pid-dxf`) e o núcleo de geometria do `pid-pdf` têm lógica real, e nada foi compilado ou testado em Rust até agora. As telas abaixo são **mockups ilustrativos** do resultado pretendido, não saídas reais do programa. Não use em projetos operacionais.
+> ⚠️ **Protótipo em fase inicial.** Só o leitor de DXF (`pid-dxf`), o núcleo de geometria do `pid-pdf` e o exportador JointJS (`hmi-export-jointjs`) têm lógica real, e nada foi compilado ou testado em Rust até agora. As telas abaixo são **mockups ilustrativos** do resultado pretendido, não saídas reais do programa. Não use em projetos operacionais.
 
 ## 🎯 Objetivo
 
@@ -118,15 +118,16 @@ Maturidade dos 16 crates:
 
 ```mermaid
 pie showData title Maturidade dos crates
-  "Parser básico" : 2
+  "Parser básico" : 3
   "Esqueleto" : 8
-  "Placeholder" : 6
+  "Placeholder" : 5
 ```
 
 | Crate | Função | Estado |
 |---|---|---|
 | `pid-dxf` | Leitura de DXF ASCII (LINE, CIRCLE, INSERT, ATTRIB, TEXT) | 🟡 Parser básico, 7 testes ainda não executados |
 | `pid-pdf` | Entrada de PDF: classificador de páginas e geometria de caminhos; extração via PDFium atrás da feature `pdfium` | 🟡 Núcleo com 15 testes ainda não executados; backend PDFium não compilado; sem OCR |
+| `hmi-export-jointjs` | Exportador JSON `{"cells": [...]}` para JointJS | 🟡 Implementado, 9 testes ainda não executados; não carregado em um JointJS real |
 | `pid-isa` | Parser e validação de tags ISA-5.1 | 🟠 Esqueleto |
 | `pid-geom` | Geometria 2D e índice espacial | 🟠 Esqueleto, sem R-tree real |
 | `pid-symbols` | Dicionário e reconhecimento de símbolos | 🟠 Esqueleto |
@@ -135,7 +136,7 @@ pie showData title Maturidade dos crates
 | `pid-model` | Modelo intermediário | 🟠 Esqueleto |
 | `hmi-core` | Trait `Exporter`, mapeamentos, bindings | 🟠 Esqueleto |
 | `pid-report` | Relatório de conferência e rastreabilidade | 🟠 Esqueleto |
-| `hmi-export-*` | Exportadores SVG, Rapid SCADA, JointJS, PI Vision | 🔴 Placeholders (strings fixas) |
+| demais `hmi-export-*` | Exportadores SVG, Rapid SCADA e PI Vision | 🔴 Placeholders (strings fixas) |
 | `pid-cli` | Comandos `parse`, `convert`, `report` | 🔴 Apenas `println!` |
 | `pid-gui` | Revisão humana (egui/eframe) | 🔴 Placeholder |
 
@@ -224,6 +225,17 @@ cargo test -p pid-dxf -- --nocapture
 
 São 7 testes. Quatro usam um DXF mínimo embutido no código e conferem: número de entidades por tipo, coordenadas de uma `LINE` na camada `PROCESS`, centro e raio de um `CIRCLE` em `INSTRUMENTS` e o nome do bloco de um `INSERT` (`FT-101`). Os outros três são de regressão: DXF truncado sem `EOF`, entidades consecutivas sem pares entre elas e conteúdo vazio.
 
+### 4. Exportador JointJS (`hmi-export-jointjs`)
+
+O exportador gera `{"cells": [...]}` com um círculo `standard.Circle` por instrumento. Ele foi escrito, mas **não foi compilado, testado nem carregado em um JointJS real**. O exemplo `dump.rs` imprime o JSON de três instrumentos fictícios (FT-101, FIC-201 e PT-102):
+
+```bash
+cargo test -p hmi-export-jointjs
+cargo run -p hmi-export-jointjs --example dump > saida.json
+```
+
+Convenções: as coordenadas do modelo são o centro do símbolo, o eixo Y é invertido e tags duplicadas geram erro. O modelo ainda não guarda símbolo, confiança nem origem no arquivo, então o JSON não os traz.
+
 ## 📂 Estrutura do repositório
 
 ```
@@ -257,7 +269,7 @@ São 7 testes. Quatro usam um DXF mínimo embutido no código e conferem: númer
 - `dxf-tools-rs` e `acadrust` foram removidas do workspace: o `pid-dxf` usa parser próprio. A dependência opcional `pdfium-render` 0.9 (feature `pdfium`) não teve versão nem API verificadas, e o backend PDFium não foi compilado.
 - PDF: objetos de formulário (blocos achatados) não são percorridos, curvas que não são círculos são descartadas, e não há OCR nem detecção de símbolos para PDF escaneado.
 - Sem DXF binário, sem DWG e sem resolução real de blocos aninhados.
-- Nenhuma exportação real para as plataformas alvo.
+- Só o JointJS tem exportação implementada (não compilada nem carregada em um JointJS real); as demais plataformas são placeholders.
 
 ## 🗺️ Roadmap
 
@@ -271,8 +283,9 @@ São 7 testes. Quatro usam um DXF mínimo embutido no código e conferem: númer
 - [ ] Associação tag e símbolo por proximidade
 - [ ] PDF escaneado: OCR e detecção de símbolos
 - [ ] Primeiro exportador real (SVG)
+- [ ] Validar o exportador JointJS (escrito, ainda não compilado)
 - [ ] Painel de revisão humana
-- [ ] Exportadores PI Vision, Rapid SCADA e JointJS
+- [ ] Exportadores PI Vision e Rapid SCADA
 
 ## 📚 Documentação
 
