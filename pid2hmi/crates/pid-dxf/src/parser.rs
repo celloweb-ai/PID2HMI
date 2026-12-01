@@ -105,7 +105,14 @@ fn parse_entity(pairs: &[DxfPair], index: usize) -> Result<DxfEntity> {
             21 => { entity.end_y = Some(pair.value.parse().unwrap_or(0.0)); }
             40 => { entity.radius = Some(pair.value.parse().unwrap_or(0.0)); }
             2 => { if entity.r#type == "INSERT" { entity.block_name = Some(pair.value.clone()); } else if entity.r#type == "ATTRIB" { entity.set_attribute("tag", &pair.value); } }
-            1 => { if entity.r#type == "ATTRIB" { entity.set_attribute("value", &pair.value); } }
+            1 => {
+                match entity.r#type.as_str() {
+                    "ATTRIB" => entity.set_attribute("value", &pair.value),
+                    "TEXT" | "MTEXT" => entity.set_attribute("text", &pair.value),
+                    _ => {}
+                }
+            }
+            3 => { if entity.r#type == "MTEXT" { entity.set_attribute("text_chunk", &pair.value); } }
             _ => {}
         }
 
@@ -229,5 +236,34 @@ EOF
     fn test_parse_conteudo_vazio() {
         let drawing = parse_dxf("").expect("Deve aceitar conteudo vazio");
         assert!(drawing.entities.is_empty());
+    }
+
+    #[test]
+    fn test_parse_text() {
+        let dxf = "  0\nTEXT\n  8\nINSTRUMENTS\n 10\n10.0\n 20\n20.0\n  1\nFT-101\n  0\nEOF\n";
+        let drawing = parse_dxf(dxf).expect("Deve parsear TEXT");
+        assert_eq!(drawing.entities.len(), 1);
+        let t = &drawing.entities[0];
+        assert_eq!(t.layer, "INSTRUMENTS");
+        assert_eq!(t.start_x, Some(10.0));
+        assert_eq!(t.start_y, Some(20.0));
+        assert_eq!(t.text_content().as_deref(), Some("FT-101"));
+    }
+
+    #[test]
+    fn test_parse_mtext_com_trechos_e_formatacao() {
+        let dxf = "  0\nMTEXT\n  8\nL\n 10\n1.0\n 20\n2.0\n  3\n{\\fArial|b0;FT-101}\\P\n  1\nPT-102\n  0\nEOF\n";
+        let drawing = parse_dxf(dxf).expect("Deve parsear MTEXT");
+        assert_eq!(drawing.entities.len(), 1);
+        assert_eq!(drawing.entities[0].text_content().as_deref(), Some("FT-101\nPT-102"));
+    }
+
+    #[test]
+    fn test_parse_attrib_guarda_nome_e_valor() {
+        let dxf = "  0\nATTRIB\n  8\nI\n  2\nTAG\n  1\nLIT-3326-17\n";
+        let drawing = parse_dxf(dxf).expect("Deve parsear ATTRIB");
+        let a = &drawing.entities[0];
+        assert_eq!(a.get_attribute("tag").map(|s| s.as_str()), Some("TAG"));
+        assert_eq!(a.text_content().as_deref(), Some("LIT-3326-17"));
     }
 }
