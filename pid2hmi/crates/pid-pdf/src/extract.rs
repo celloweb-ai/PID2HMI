@@ -1,21 +1,29 @@
 //! Extracao de entidades de um PDF.
 //!
-//! Stub: o caminho vetorial (PDFium) e o raster (OCR e deteccao de simbolos)
-//! serao implementados em fases proprias.
+//! Sem a feature `pdfium` devolve `NotImplemented`. Com a feature, usa o
+//! backend PDFium (apenas caminho vetorial; sem OCR).
 
-use crate::error::{PdfError, Result};
+use crate::error::Result;
+#[cfg(not(feature = "pdfium"))]
+use crate::error::PdfError;
 use crate::types::PdfDocument;
 
+#[cfg(feature = "pdfium")]
+pub fn extract_document(bytes: &[u8]) -> Result<PdfDocument> {
+    crate::pdfium_backend::extract_with_pdfium(bytes)
+}
+
+#[cfg(not(feature = "pdfium"))]
 pub fn extract_document(_bytes: &[u8]) -> Result<PdfDocument> {
     Err(PdfError::NotImplemented)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pdfium")))]
 mod tests {
     use super::*;
 
     #[test]
-    fn extracao_ainda_nao_implementada() {
+    fn sem_feature_pdfium_devolve_not_implemented() {
         assert!(matches!(
             extract_document(b"%PDF-1.7"),
             Err(PdfError::NotImplemented)
