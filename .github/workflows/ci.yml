@@ -2,33 +2,48 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [pid2hmi, pid2hmi/apps/pid-iced]
     defaults:
       run:
-        working-directory: pid2hmi
+        working-directory: ${{ matrix.workspace }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev poppler-utils
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pid2hmi
+          workspaces: ${{ matrix.workspace }}
       - name: Build
         run: cargo build --workspace --all-targets
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --all-targets
 
   fmt:
     runs-on: ubuntu-latest
-    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [pid2hmi, pid2hmi/apps/pid-iced]
     defaults:
       run:
-        working-directory: pid2hmi
+        working-directory: ${{ matrix.workspace }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
