@@ -11,6 +11,7 @@ use pid_model::Instrument;
 pub struct ReviewApp {
     pub instrumentos: Vec<Instrument>,
     pub selecionado: Option<usize>,
+    publico_decisoes: std::collections::HashMap<usize, Decision>,
 }
 
 impl ReviewApp {
@@ -18,12 +19,22 @@ impl ReviewApp {
         ReviewApp {
             instrumentos: Vec::new(),
             selecionado: None,
+            publico_decisoes: std::collections::HashMap::new(),
         }
     }
 
     pub fn carregar(&mut self, instrumentos: Vec<Instrument>) {
         self.instrumentos = instrumentos;
+        self.publico_decisoes.clear();
         self.selecionado = if instrumentos.is_empty() { None } else { Some(0) };
+    }
+
+    pub fn decisao(&self, indice: usize) -> Decision {
+        *self.publico_decisoes.get(&indice).unwrap_or(&Decision::Pendente)
+    }
+
+    pub fn set_decisao(&mut self, indice: usize, decisao: Decision) {
+        self.publico_decisoes.insert(indice, decisao);
     }
 }
 

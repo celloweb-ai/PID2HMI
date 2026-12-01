@@ -1,26 +1,18 @@
 //! Painel de revisao humana usando egui/eframe.
 
-use egui::Context;
 use pid_isa::IsaTag;
 use pid_model::{Instrument, PidModel};
-
-/// Decisao do revisor sobre um instrumento.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Decision {
-    #[default]
-    Pendente,
-    Aceito,
-    Corrigido,
-    Rejeitado,
-}
+use crate::ReviewApp;
+use crate::Decision;
+use hmi_export_jointjs::JointJsExporter;
 
 /// Componente de revisao de um unico instrumento.
 pub struct ReviewPanel<'a> {
-    app: &'a mut super::ReviewApp,
+    app: &'a mut ReviewApp,
 }
 
 impl<'a> ReviewPanel<'a> {
-    pub fn new(app: &'a mut super::ReviewApp) -> Self {
+    pub fn new(app: &'a mut ReviewApp) -> Self {
         ReviewPanel { app }
     }
 
@@ -29,26 +21,26 @@ impl<'a> ReviewPanel<'a> {
             ui.label("Nenhum instrumento selecionado.");
             return;
         };
-        let inst = &self.app.instrumentos[i];
+        let inst = &mut self.app.instrumentos[i];
 
         ui.heading("Revisao do instrumento");
         ui.separator();
 
         egui::Grid::new("grid_detalhes").striped(true).show(ui, |ui| {
             ui.label("Tag");
-            ui.text_edit_singleline(&mut inst.tag.raw.clone());
+            ui.text_edit_singleline(&mut inst.tag.raw);
             ui.end_row();
 
             ui.label("Variavel medida");
-            ui.text_edit_singleline(&mut inst.tag.measured_variable.clone());
+            ui.text_edit_singleline(&mut inst.tag.measured_variable);
             ui.end_row();
 
             ui.label("Funcao");
-            ui.text_edit_singleline(&mut inst.tag.modifier.clone());
+            ui.text_edit_singleline(&mut inst.tag.modifier);
             ui.end_row();
 
             ui.label("Sufixo");
-            ui.text_edit_singleline(&mut inst.tag.suffix.clone());
+            ui.text_edit_singleline(&mut inst.tag.suffix);
             ui.end_row();
 
             ui.label("X");
@@ -60,31 +52,32 @@ impl<'a> ReviewPanel<'a> {
             ui.end_row();
 
             ui.label("Camada");
-            ui.text_edit_singleline(&mut inst.layer.clone());
+            ui.text_edit_singleline(&mut inst.layer);
             ui.end_row();
         });
 
         ui.separator();
         ui.label("Decisao do revisor:");
+        let decisao_atual = self.app.decisao(i);
         egui::ComboBox::from_label("Decisao")
-            .selected_text(format!("{:?}", decisao_atual(inst)))
+            .selected_text(format!("{:?}", decisao_atual))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut decisao_mut(inst), Decision::Pendente, "Pendente");
-                ui.selectable_value(&mut decisao_mut(inst), Decision::Aceito, "Aceito");
-                ui.selectable_value(&mut decisao_mut(inst), Decision::Corrigido, "Corrigido");
-                ui.selectable_value(&mut decisao_mut(inst), Decision::Rejeitado, "Rejeitado");
+                ui.selectable_value(&mut decisao_mut(i, self.app), Decision::Pendente, "Pendente");
+                ui.selectable_value(&mut decisao_mut(i, self.app), Decision::Aceito, "Aceito");
+                ui.selectable_value(&mut decisao_mut(i, self.app), Decision::Corrigido, "Corrigido");
+                ui.selectable_value(&mut decisao_mut(i, self.app), Decision::Rejeitado, "Rejeitado");
             });
 
         ui.separator();
         ui.horizontal(|ui| {
             if ui.button("Aceitar").clicked() {
-                *decisao_mut(inst) = Decision::Aceito;
+                self.app.set_decisao(i, Decision::Aceito);
             }
             if ui.button("Corrigir").clicked() {
-                *decisao_mut(inst) = Decision::Corrigido;
+                self.app.set_decisao(i, Decision::Corrigido);
             }
             if ui.button("Rejeitar").clicked() {
-                *decisao_mut(inst) = Decision::Rejeitado;
+                self.app.set_decisao(i, Decision::Rejeitado);
             }
         });
 
@@ -94,17 +87,14 @@ impl<'a> ReviewPanel<'a> {
             for inst in &self.app.instrumentos {
                 modelo.add_instrument(inst.clone());
             }
-            // hmi_export_jointjs::JointJsExporter::default().export(&modelo)?;
-            ui.label("Exportacao em desenvolvimento.");
+            match JointJsExporter::default().export(&modelo) {
+                Ok(json) => ui.label(format!("JointJS: {} bytes", json.len())),
+                Err(e) => ui.label(format!("Erro ao exportar: {e}")),
+            }
         }
     }
 }
 
-fn decisao_atual(_inst: &Instrument) -> Decision {
-    Decision::Pendente
-}
-
-fn decisao_mut<'a>(_inst: &'a mut Instrument) -> &'a mut Decision {
-    static mut PENDENTE: Decision = Decision::Pendente;
-    unsafe { &mut PENDENTE }
+fn decisao_mut<'a>(indice: usize, app: &'a mut ReviewApp) -> &'a mut Decision {
+    app.publico_decisoes.entry(indice).or_insert(Decision::Pendente)
 }
