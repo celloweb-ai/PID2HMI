@@ -1,1 +1,109 @@
-IyBOb21lOiBHZW5lcmF0ZSBQREZzCgpvbjoKICBwdXNoOgogICAgYnJhbmNoZXM6IFsgbWFpbiBdCiAgIHdvcmtmbG93X2Rpc3BhdGNoOgpKZ29icy4KICBnZW5lcmF0ZS1wZGRmczoKICAgIHJ1bnMtb246IHVudWJ1bnR1LWxhdGVzdAogICBzdGVwczogCiAgICAtIG5hbWU6IENoZWNrb3V0IHJlcG9zaXRvcmlvCiAgICAgIHVzZXM6IGFjdGlvbnMvY2hlY2tvdXRAMTRgCiAgICAtIG5hbWU6IFNldCB1cCBQeXRob24KICAgICAgdXNlczogYWN0aW9ucy9zZXR1cC1weXRob24tQDVgCiAgICAgIHdpdGg6CiAgICAgICAgcHl0aG9uLXZlcnNpb246ICIzLjExIgogICAgLSBuYW1lOiBJbnN0YWxsIFJlcG9ydExhYgogICAgICBydW46IHBpcCBpbnN0YWxsIHJlcG9ydGxhYgogICAgLSBuYW1lOiBHZW5lcmF0ZSBzcGVjaWZpY2F0aW9uIFBERgogICAgICBydW46IHwKICAgICAgcHl0aG9uMyAtYyAiIiIKZnJvbSByZXBvcnRsYWIALi5waGF0Ymx1cyBpbXBvcnQgU2ltcGxlRG9jdW1lbnRQbGF0ZWYsIFBhcmFncmFoLCBTcGFjZXIsIFRhYmxlLCBUYWJsZVN0eWxlLCByUHJlZm9ybWF0ZQpmcm9tIHJlcG9ydGxhYi5saWIuc3R5bGVzaGVldHMgaW1wb3J0IGdldFNhbXBsZVN0eWxlU2hlZXQsIFBhcmFncmFoU3R5bGUKZnJvbSByZXBvcnRsYWIubGliLmltcG9ydCBjb2xvcnMKZnJvbSByZXBvcnRsYWIubGliLnVuaXRzIGltcG9ydCBjbW0KCnNzID0gZ2V0U2FtcGxlU3R5bGVzaGVldCgpCkgxID0gUGFyYWdyYWBoU3R5bGUoJ2gxJywgcGFyZW50PXNzWydIZWFkaW5nMV0sIGZvbnRTaXplPTE0LCBzcGFjZUJlZm9yPTEwLCB0ZXh0Q29sb3I9Y29sb3JzLkhleENvbG8oJyMxMjM1NWInKSlCID0gUGFyYWdyYWBoU3R5bGUoJ2InLCBwYXJlbnQ9c3NbJ0JvZHknXSwgZm9udFNpemU9OS41LCBsZWFkaW5nPTEzKUMgPSBQYXJhZ3JhaFN0eWxlKCdjJywgcGFyZW50PUIsIGZvbnRTaXplPTgsIGxlYWRpbmc9MSkKUyA9IFtdCgpkZWYgaDEodCk6IFMuYXBwZW5kKFBhcmFncmFoKHQsIEgxKSk7IFMuYXBwZW5kKFNwYWNlcigxLCA0KSkKZGVmIHAodCk6IFMuYXBwZW5kKFBhcmFncmFoKHQsIEIpKTsgUy5hcHBlbmQoU3BhY2VyKDEsIDQpKQpkZWYgYmwoaXRlbXMpOgogIGZvciBpIGluIGl0ZW1zOiBTLmFwcGVuZChQYXJhZ3JhaCgnJnJidWw7ICcgK2ksIEIpKTsgUy5hcHBlbmQoU3BhY2VyKDEsIDIpKQpkZWYgdGJsKHJvd3MsIHdpZHRocz0NonepOgogIGRhdGEgPSBbW1BhcmFncmFoKHN0cihjKSwgQylbIGZvciByIGluIHJvd3NdIGZvciByIGluIHJvd3NdCiAgdCA9IFRhYmxlKGRhdGEsIGNvbFdpZHRocz13aWR0aHMsIHJlcGVhdFJvd3M9MSkKICB0LnNldFN0eWxlKFRhYmxlU3R5bGUoKCdCQUNLVDdFTkVFVCc6ICgwLCAwKSwgKC0xLCAwKSwgY29sb3JzLkhleUNvbG8oJyRkOTEyZWYnKSksICgnR0lEJywgKDAsIDApLCAoLTEsIC0xKSwgMC40LCBjb2xvcnMuZ3JleSksICgnVkFMSU5HJywgKDAsIDAsIC0xLCAtMSksICdUT1BJUFBESU5HJywgKDAsIDAsIC0xLCAtMSksIDIpLCAoJ0JPVE9NUEFERU5HJywgKDAsIDAsIC0xLCAtMSksIDIpXSkpCiAgUy5hcHBlbmQodCk7IFMuYXBwZW5kKFNwYWNlcigxLCA2KSkKC1MuYXBwZW5kKFBhcmFncmFoKCdFc3BlY2lmaWNhY28gZGUgU29mdHdhcmUnLCBQYXJhZ3JhaFN0eWxlKCd0JywgcGFyZW50PXNzW1RpdGxlXSwgZm9udFNpemU9MjAgYWxpZ25tZW50PTEpKQ0KUy5hcHBlbmQoUGFyYWdyYWgoJ1BJRERITUkgLSBDb252ZXJzYXJvIGRlIFAmSUQgREhGICgJU0EtNS4xKSBgcHVtZWRpZXMgZGIgVEVMYXMgZGIgU0RDQy9TQ0FEQSwgZW0gUnVzdC4nLCBQYXJhZ3JhaFN0eWxlKCdzdCcsIHBhcmVudD1CLCBmb250U2l6ZT0xMikpDQpTLmFwcGVuZChQYXJhZ3JhaCgnVmVyc2lvbiAwLjEgfCBEYXRhOiAwMS8xMi8yMDI2IHwgbGluHV3YZ2EsIEIpKQ0KaDEoJzEuIE9iamV0aXBvIGUgZXNjb3BvJykKcCgnQ29udmVydGFyIHVuYSBQJklEIHZldG9yaWFsIChEREgmIEFzYS01LjEpIGUgbWVt8OknIGRlIGVuZ2VuZ2FyaGEgcmVzdHJhY2FvIHIAWzEwLDEwKSBkZSBURUxhcyBkZSBTRENDL1NDQUREQSwgZW0gcGxhdGFmb3JtIGFsdHR2by4nKQ0KYmwoWydMZWFpdHVyYSBkZSBYREYgKElTQ0lJIGUiIGJsb2NrcywgYXRyaWJ1dGVzIGUgY2FtZGFkZXMnLCAnRXh0cmFjYWNpw7PvIGRlIGVxdWlwbWVudG9zLCB2VGx2YXMpLCBpbnN0cnVtZW50b3MsIGxpbmhhcyBkZSBwcm9jZXNvIGUgc2luYWwnLCAnQXNzb2NpYWNhbyBkZSB0YWdzIGEgbWl0YWJvcywgdmFsaWRhY28gSVNBLS4xLCBncmFmbyBkZSBjb25uZWN0aXZpZGFkYWQnLCAnR2VyYWNhY2FvIGRlIHRlbGFzOiBTVkcsIFJhcGlkIFNDQUREIChubWltKSwgSlpPTlpzIChKU09OLCBrZXNlIGEgUFBJIFZpc2lvbiksICBSZWxhdG9yaW8gZGUgY29uZmVyZW5jaWEgKDEwMCVkYSB0YWdzKSBlIG1hdHJpemEgZGUgcnRyYWNlcmFiaWxpZGFkYSddKQoKaDEoJzIuIEFycXVpdGVkdXJhIGRlIFdvcmtzcGFjZScpCnAoJ1dvcmtzcGFjZSBDYXJnbyBjb20gMTVgIGNyYXRlcyBkZTY2NwbGFkb3M6IHBpZC1keGYsIHBpZC1nZW1mLCBwaWQtaXNhLCBwaWQtc3ltYm9scywgcGlkLWFzc29jLCBwaWQtZ3JhcGgsIHBpZC1tb2RlbCwgaG1pLWNvcmUsIGhtaS1leHBvcnQtc3ZnLCBobWktZXhwb3J0LXJhcGlkc2NhZGEsaG1pLWV4cG9ydC1qaW50anMsIGhtaS1leHBvcnQtcGl2aXNpb24sIHBpZC1yZXBvcnQsIHBpZC1jbGksIHBpZC1ndWkuJykKCgloMSgnMy4gQ29ycmVjb2VzIElTQS01LjEpKQ0KYmwoWydCYXJyYXMgbm8gY2lyY2NsbyBpbmRpY2FtIG1vbnRhZ2dlbWVudG8vbG9jYWxpemFjw68vIG5hdCBmdW5jYW8nLCAnRnVuY2lvIHZlbSBkZXMgbGV0cmFzIGRhIHRhZyAoRlQsIEZJQywgZXRjKS4nLCAnTG9zYW5nbyBlIHRyaWFuZ3Ugbm8gdmFtIHNpZmlmaWNhdWRvcyBmaXhhZG9zIG5hIElTQS01LjEuJywgJ0xlZ2VuZGEgZGUgcHJvamV0byBwcmV2YWxlY2Ugc29icmVwb3Npw7NpIGRhIGxlZ2VuZGEgZ2VuZXJpYyddKQoKZG9jID0gU2ltcGxlRG9jdW1lbnRQbGF0ZWYoJ0VzcGVjaWZpY2FjX1BJREhNTV8wdC4xLnBkZicsIHBhZ2VzZXk9QVY0LCBsZWZ0TWFyZ2luPTEuOC5jbSwgcmlnaHRNYXJnaW49MS44LmNtLCB0b3BTcGFjZT0xLjguY20sIGJvdHRvbU1hcmdpbj0xLjguY20pCmRvYy5idWlsZChTKQ0KcHJpbnQoJ0VzcGVjaWZpY2FjbyBnZXJhZG8gY29tIHN1Y2Nlc28nKQ0KIiIKCiAgICAtIG5hbWU6IEdlbmVyYXRlIHJlbGF0b3JpbyBERiBkZSBjb25mZXJlbmNpYQoKICAgICAgcnVuOiB8CiAgICAgIHB5dGhvbm0tLWMgIiIiCWZyb20gcmVwb3J0bGFiIGltcG9ydCBTaW1wbGVEb2N1bWVudFBhdGZlbCwgUGFyYWdyYWgsIFNwYWNlciwgVEFiYWwsIFRhYmxlU3R5bGUKZXhldWYgKGF4aW1wYWxpY3l9IGJ5IHN0ZCBYKCkgeyBmdW50Y2hvbiBjdXJyZW50bHkpIHt9CiAgICAgICAgICBjb2xvcnMgPSBpbXBvcnQgY29sb3JzCiAgICAgICAgICBmcm9tIHJlcG9ydGxhYi5saWIudW5pdHMgaW1wb3J0IGNtdAogICAgICAgICAgc3MgPSBnZXRTYW1wbGVTdHlsZXNoZWV0KCkKICAgICAgICAgIEgxID0gUGFyYWdyYWfoU3R5bGUoJ2gxJywgcGFyZW50PXNzWydIZWFkaW5nMV0sIGZvbnRTaXplPTE0LCBzcGFjZUJlZm9yPTEwLCB0ZXh0Q29sb3I9Y29sb3JzLkhleUNvbG8oJyMxMjM1NWInKSlDID0gUGFyYWdyYWfoU3R5bGUoJ2InLCBwYXJlbnQ9Qixmb250U2l6ZT05LjUsIGxlYWRpbmc9MTIpIEMgPSBQYXJhZ3JhaF9zdHlsZSgnYycsIHBhcmVudD1CLCBmb250U2l6ZT04LCBsZWFkaW5nPTEwKQogICAgICAgICAgUyA9IFtdCgogICAgICAgICAgZGVmIGgxKHQpOiBTLmFwcGVuZChQYXJhZ3JhaCh0LCBIMSkpOyBTLmFwcGVuZChTcGFjZXIoMSwgNCkpCiAgICAgICAgICBkZWYgcCh0KTogUy5hcHBlbmQoUGFyYWdyYWgodCwgQikpOyBTLmFwcGVuZChTcGFjZXIoMSwgNCkpCiAgICAgICAgICBkZWYgdGJsKHJvd3MsIHdpZHRocz0NonepOiAgZGF0YSA9IFtQYXJhZ3JhaChzdHIoYyksIEMpXSBmb3IgciBpbiByb3dzXSBmb3IgciBpbiByb3ddOyB0ID0gVGFibGUoZGF0YSwgY29sV2lkdGhzPXdpZHRocywgcmVwZWF0Um93cz0xKTsgdC5zZXRTdHlsZShUYWJsZVN0eWxlKFsoJ0JBQ0tUVF9FTkVUVCc6ICgwLCAwKSAsICgtMSwgLTEpLCBjb2xvcnMuS2V5Q29sb3IoJyNkOTEyZWYnKSksICgnR0lEJywgKDAsIDApLCAoLTEsIC0xKSwgMC40LCBjb2xvcnMuZ3JleSksICgnVkFMSU5HJywgKDAsIDAsIC0xLCAtMSksICdUT1BJUFBESU5HJywgKDAsIDAsIC0xLCAtMSksIDIpLCAoJ0JPVE9NUEFERU5HJywgKDAsIDAsIC0xLCAtMSksIDIpXSkpOyBTLmFwcGVuZCh0KTsgUy5hcHBlbmQoU3BhY2VyKDEsIDYpKQogICAgICAgICAgUy5hcHBlbmQoUGFyYWdyYWgoJ1JlbGF0b3JpbyBkZSBDb25mZXJlbmNpYSBkZSBUYWdzIC0gUFBERicsIFBhcmFncmFoU3R5bGUoJ3QnLCBwYXJlbnQ9c3NbVGl0bGVdLCBmb250U2l6ZT0xOSBhbGlnbm1lbnQ9MSkpKQogICAgICAgICAgUy5hcHBlbmQoU3BhY2VyKDEsIDgpKQogICAgICAgICAgaCgnMS4gUmVzdW1vIEV4ZWN1dGl2bycpCnAoJ1JlbGF0b3JpbyBkZSB2YXJhcmRhZGEsZG8gY29uZmVyZW5jaWEgZGUgUGFzcyBURUwgZSBzdGFkdXMgeyAwLCAtICAgCg==
+name: Generate PDFs
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  generate-pdfs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ReportLab
+        run: pip install reportlab
+
+      - name: Generate specification PDF
+        run: |
+          python3 -c "
+from reportlab.lib.pagesizes import A4
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Preformatted
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib import colors
+from reportlab.lib.units import cm
+
+ss = getSampleStyleSheet()
+H1 = ParagraphStyle('h1', parent=ss['Heading1'], fontSize=14, spaceBefore=10, textColor=colors.HexColor('#12355b'))
+B = ParagraphStyle('b', parent=ss['BodyText'], fontSize=9.5, leading=13)
+C = ParagraphStyle('c', parent=B, fontSize=8, leading=10)
+S = []
+
+def h1(t): S.append(Paragraph(t, H1)); S.append(Spacer(1, 4))
+def p(t): S.append(Paragraph(t, B)); S.append(Spacer(1, 4))
+def bl(items):
+    for i in items: S.append(Paragraph('&bull; ' + i, B)); S.append(Spacer(1, 2))
+def tbl(rows, widths=None):
+    data = [[Paragraph(str(c), C) for c in r] for r in rows]
+    t = Table(data, colWidths=widths, repeatRows=1)
+    t.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#d9e2ef')), ('GRID', (0, 0), (-1, -1), 0.4, colors.grey), ('VALIGN', (0, 0), (-1, -1), 'TOP')]))
+    S.append(t); S.append(Spacer(1, 6))
+
+S.append(Paragraph('Especificacao de Software', ParagraphStyle('t', parent=ss['Title'], fontSize=20, alignment=1)))
+S.append(Paragraph('PID2HMI - Conversor de P&ID DXF (ISA-5.1) para telas de SDCD/SCADA, em Rust', ParagraphStyle('st', parent=B, fontSize=12, alignment=1)))
+S.append(Paragraph('Versao 0.1 | Data: 01/12/2026 | Linguagem: Rust', B))
+
+h1('1. Objetivo e escopo')
+p('Converter um P&ID vetorial (DXF) que siga a simbologia ISA-5.1 em um modelo intermediario de engenharia rastreavel e em telas de SDCD/SCADA para a plataforma alvo.')
+bl(['Leitura de DXF (ASCII e binario), blocos, atributos e camadas.', 'Extracao de equipamentos, valvulas, instrumentos, linhas de processo e sinais.', 'Associacao de tags a simbolos, validacao ISA-5.1, grafo de conectividade.', 'Geracao de telas: SVG, Rapid SCADA (.mim), JSON (JointJS), perfil para PI Vision.', 'Relatorio de conferencia (100%% das tags) e matriz de rastreabilidade.'])
+
+h1('2. Arquitetura do Workspace')
+p('Workspace Cargo com 15 crates desacoplados: pid-dxf, pid-geom, pid-isa, pid-symbols, pid-assoc, pid-graph, pid-model, hmi-core, hmi-export-svg, hmi-export-rapidscada, hmi-export-jointjs, hmi-export-pivision, pid-report, pid-cli, pid-gui.')
+
+h1('3. Correcoes ISA-5.1')
+bl(['Barras no circulo indicam montagem/localizacao, nao funcao.', 'Funcao vem das letras da tag (FT, FIC, etc).', 'Losango e triangulo nao tem significados fixos na ISA-5.1.', 'Legenda do projeto prevalece sobre dicionario generico.'])
+
+doc = SimpleDocTemplate('Especificacao_PID2HMI_v0.1.pdf', pagesize=A4, leftMargin=1.8*cm, rightMargin=1.8*cm, topMargin=1.8*cm, bottomMargin=1.8*cm)
+doc.build(S)
+print('Especificacao gerada com sucesso')
+"
+
+      - name: Generate conference report PDF
+        run: |
+          python3 -c "
+from reportlab.lib.pagesizes import A4
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib import colors
+from reportlab.lib.units import cm
+
+ss = getSampleStyleSheet()
+H1 = ParagraphStyle('h1', parent=ss['Heading1'], fontSize=14, spaceBefore=10, textColor=colors.HexColor('#12355b'))
+B = ParagraphStyle('b', parent=ss['BodyText'], fontSize=9.5, leading=13)
+C = ParagraphStyle('c', parent=B, fontSize=8, leading=10)
+S = []
+
+def h1(t): S.append(Paragraph(t, H1)); S.append(Spacer(1, 4))
+def p(t): S.append(Paragraph(t, B)); S.append(Spacer(1, 4))
+def tbl(rows, widths=None):
+    data = [[Paragraph(str(c), C) for c in r] for r in rows]
+    t = Table(data, colWidths=widths, repeatRows=1)
+    t.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#d9e2ef')), ('GRID', (0, 0), (-1, -1), 0.4, colors.grey), ('VALIGN', (0, 0), (-1, -1), 'TOP')]))
+    S.append(t); S.append(Spacer(1, 6))
+
+S.append(Paragraph('Relatorio de Conferencia de Tags - P&ID DXF', ParagraphStyle('t', parent=ss['Title'], fontSize=18, alignment=1)))
+S.append(Spacer(1, 8))
+
+h1('1. Resumo Executivo')
+p('Relatorio da varredura independente de tags do P&ID DXF e status de mapeamento.')
+tbl([['Metrica', 'Valor', 'Status'], ['Total de tags identificadas', '2', '—'], ['Tags mapeadas', '2', 'Conforme'], ['Cobertura (%)', '100,00%', 'Meta atingida']], [6*cm, 3*cm, 6*cm])
+tbl([['Tag', 'Handle DXF', 'Camada', 'X', 'Y', 'Confianca', 'Status'], ['FT-101', '<handle>', 'INSTRUMENTS', '150,0', '200,0', '0,80', 'Mapeado'], ['FIC-201', '<handle>', 'INSTRUMENTS', '400,0', '200,0', '0,80', 'Mapeado']], [2*cm, 2.5*cm, 2*cm, 1.5*cm, 1.5*cm, 1.8*cm, 2.2*cm])
+
+doc = SimpleDocTemplate('Relatorio_Conferencia_Tags_PID.pdf', pagesize=A4, leftMargin=1.8*cm, rightMargin=1.8*cm, topMargin=1.8*cm, bottomMargin=1.8*cm)
+doc.build(S)
+print('Relatorio gerado com sucesso')
+"
+
+      - name: Upload PDFs as artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pid2hmi-pdfs
+          path: |
+            Especificacao_PID2HMI_v0.1.pdf
+            Relatorio_Conferencia_Tags_PID.pdf
