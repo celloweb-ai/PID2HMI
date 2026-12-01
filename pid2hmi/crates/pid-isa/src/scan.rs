@@ -4,6 +4,7 @@
 //! devolvida com a posicao no texto original. Tags compostas (`LG/LIT 3326-17`) viram uma
 //! tag por funcao. Codigos de linha (`3326-002 VC1`, `02-ASC-2RBS`) sao descartados por
 //! uma regra de contexto, e uma lista de letras de funcao conhecidas pode reforcar o filtro.
+//! Hifen duplo e espaco depois do hifen (`PI-4170--03`, `PAHH-1150A1- 01`) sao aceitos.
 //! Limites: tags quebradas em duas linhas nao sao unidas (junte as linhas antes) e a regra
 //! de codigo de linha e heuristica. Nao foi compilado nem testado.
 
@@ -59,7 +60,7 @@ impl ScanOptions {
     }
 }
 
-const CANDIDATE: &str = r"\b([A-Z]{1,6}(?:/[A-Z]{1,6})*)[ \t]*-?[ \t]*(\d+[A-Z]?\d*(?:[ \t]*-[ \t]*\d+[A-Z]?\d*)?)\b";
+const CANDIDATE: &str = r"\b([A-Z]{1,6}(?:/[A-Z]{1,6})*)[ \t]*-*[ \t]*(\d+[A-Z]?\d*(?:[ \t]*-+[ \t]*\d+[A-Z]?\d*)?)\b";
 
 fn candidate_regex(ignore_case: bool) -> &'static Regex {
     static UPPER: OnceLock<Regex> = OnceLock::new();
@@ -232,6 +233,14 @@ mod tests {
     fn tags_seguidas_nao_sao_confundidas_com_codigo_de_linha() {
         let m = find_tags("PIT 3326-41 PI 3326-42");
         assert_eq!(codes(&m), vec!["PIT-3326-41", "PI-3326-42"]);
+    }
+
+    #[test]
+    fn hifen_duplo_e_espaco_apos_hifen() {
+        let m = find_tags("PI-4170--03 e PAHH-1150A1- 01");
+        assert_eq!(codes(&m), vec!["PI-4170-03", "PAHH-1150A1-01"]);
+        assert_eq!(m[0].text, "PI-4170--03");
+        assert_eq!(m[1].text, "PAHH-1150A1- 01");
     }
 
     #[test]
