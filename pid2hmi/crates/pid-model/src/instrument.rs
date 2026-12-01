@@ -1,5 +1,6 @@
 //! Instrumentos e tags.
 
+use crate::Decision;
 use pid_isa::IsaTag;
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +17,7 @@ pub struct Instrument {
     /// Origem do dado (ex: "DXF", "manual", "importacao").
     pub origin: String,
     /// Decisao de revisao humana associada a este instrumento.
-    pub decision: Option<crate::Decision>,
+    pub decision: Option<Decision>,
 }
 
 impl Default for Instrument {
