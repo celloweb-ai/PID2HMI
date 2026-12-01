@@ -1,0 +1,48 @@
+# Dicionario candidato de simbolos de HMI x ISA-5.1 (anonimizado)
+# status a_verificar: mapeamentos interpretativos; conferir com a norma e com a legenda do projeto.
+versao: 0.1
+status: a_verificar
+familias:
+  - {id: S01, nome: valvula_controle_globo_modulante, grupo: elemento_final, isa: [FCV, LCV, PCV, TCV], tabelas: [5.4.1, 5.4.2, 5.4.4, 4.1], falha: FC}
+  - {id: S02, nome: valvula_modulante_atuador_remoto, grupo: elemento_final, isa: [V, Z], tabelas: [5.4.1, 5.4.2, 5.4.4, 4.1], falha: FL}
+  - {id: S03, nome: valvula_onoff, grupo: elemento_final, isa: [XV], tabelas: [5.4.1, 5.4.2, 4.1]}
+  - {id: S04, nome: valvula_onoff_atuador_remoto, grupo: elemento_final, isa: [XV], tabelas: [5.4.1, 5.4.2, 5.4.4, 4.1], falha: FL}
+  - {id: S05, nome: valvula_manual_indicacao_remota, grupo: elemento_final, isa: [HV, XV, ZSO, ZSC], tabelas: [5.4.1, 4.1]}
+  - {id: S06, nome: bdv_1_solenoide, grupo: elemento_final, isa: [BDV, XV, ZV], tabelas: [5.4.1, 5.4.2, 5.4.4, 4.1], falha: FO}
+  - {id: S07, nome: sdv_1_solenoide, grupo: elemento_final, isa: [SDV, XV, ZV], tabelas: [5.4.1, 5.4.2, 5.4.4, 4.1], falha: FC}
+  - {id: S08, nome: esdv_multi_solenoide, grupo: elemento_final, isa: [ESDV, XV, ZV], tabelas: [5.4.1, 5.4.2, 5.4.4, 4.1], falha: FC}
+  - {id: S09, nome: valvula_manual_sis, grupo: elemento_final, isa: [HV], tabelas: [5.4.1, 4.1]}
+  - {id: S10, nome: valvula_diluvio_fgs, grupo: elemento_final, isa: [XV, ZV], tabelas: [5.4.1, 5.4.2, 5.4.4, 4.1]}
+  - {id: S11, nome: valvula_solenoide_fgs, grupo: elemento_final, isa: [XY, SV, ZY], tabelas: [5.4.1, 5.4.2, 4.1]}
+  - {id: S12, nome: valvula_motorizada_mov, grupo: elemento_final, isa: [MOV, XV, ZV], tabelas: [5.4.1, 5.4.2, 4.1]}
+  - {id: S13, nome: valvula_esfera_manual, grupo: elemento_final, isa: [HV], tabelas: [5.4.1, 4.1]}
+  - {id: S14, nome: valvula_borboleta_manual, grupo: elemento_final, isa: [HV], tabelas: [5.4.1, 4.1]}
+  - {id: S15, nome: valvula_3_vias_onoff, grupo: elemento_final, isa: [XV], tabelas: [5.4.1, 5.4.2, 4.1]}
+  - {id: S16, nome: valvula_controle_3_vias, grupo: elemento_final, isa: [FCV, TCV, V], tabelas: [5.4.1, 5.4.2, 4.1]}
+  - {id: S17, nome: valvula_4_vias, grupo: elemento_final, isa: [XV, V], tabelas: [5.4.1, 4.1]}
+  - {id: S18, nome: damper, grupo: elemento_final, isa: [V, HSD], tabelas: [5.4.1, 5.4.2, 4.1]}
+  - {id: S19, nome: louver, grupo: elemento_final, isa: [V, DYV], tabelas: [5.4.1, 5.4.2, 4.1]}
+  - {id: S20, nome: bomba_centrifuga, grupo: acionador, isa: [Z], tabelas: [5.4.1, 4.1], nota: convencao_de_projeto}
+  - {id: S21, nome: motor_eletrico, grupo: acionador, isa: [Z, J], tabelas: [5.4.1, 5.4.2, 4.1], nota: convencao_de_projeto}
+  - {id: S22, nome: aquecedor_eletrico, grupo: acionador, isa: [TY, TZ], tabelas: [5.4.1, 4.1], nota: convencao_de_projeto}
+  - {id: S23, nome: ventilador_motorizado, grupo: acionador, isa: [Z], tabelas: [5.4.1, 5.4.2, 4.1], nota: convencao_de_projeto}
+  - {id: S24, nome: soprador_tipo_1, grupo: acionador, isa: [Z], tabelas: [5.4.1, 4.1], nota: convencao_de_projeto}
+  - {id: S25, nome: soprador_tipo_2, grupo: acionador, isa: [Z], tabelas: [5.4.1, 4.1], nota: convencao_de_projeto}
+  - {id: S26, nome: indicador_analogico, grupo: instrumentacao, isa: [PI, TI, FI, LI, AI], tabelas: [5.1.1, 4.1]}
+  - {id: S27, nome: indicador_nivel_barra, grupo: instrumentacao, isa: [LI, LIC], tabelas: [5.1.1, 4.1]}
+  - {id: S28, nome: controlador_pid, grupo: instrumentacao, isa: [PIC, LIC, FIC, TIC], tabelas: [5.1.1, 5.6, 4.1]}
+  - {id: S29, nome: totalizador, grupo: instrumentacao, isa: [QI, FQI], tabelas: [5.1.1, 5.6, 4.1]}
+  - {id: S30, nome: estado_discreto_led, grupo: instrumentacao, isa: [YI, YL, XI, XL], tabelas: [5.1.1, 5.1.2, 4.1]}
+  - {id: S31, nome: seletor_chave_e_sinal, grupo: instrumentacao, isa: [HS, UY, FY, PY], tabelas: [5.1.1, 5.6, 4.1]}
+  - {id: S32, nome: alarme_discrepancia_desvio, grupo: instrumentacao, isa: [DA, PDA, TDA, ZDA], tabelas: [5.1.1, 4.1]}
+  - {id: S33, nome: temporizador, grupo: instrumentacao, isa: [KI, KT, KC], tabelas: [5.1.1, 5.6, 5.7, 4.1]}
+  - {id: S34, nome: intertravamento_trip_votacao, grupo: instrumentacao, isa: [I, Z, HS], tabelas: [5.1.1, 5.1.2, 5.7, 4.1]}
+  - {id: S35, nome: detector_gas_pontual, grupo: deteccao_fgs, isa: [AE, AT, AI], tabelas: [5.2.1, 5.1.1, 4.1]}
+  - {id: S36, nome: detector_chama, grupo: deteccao_fgs, isa: [BE, BT], tabelas: [5.2.1, 5.1.1, 4.1]}
+  - {id: S37, nome: detector_gas_caminho_aberto, grupo: deteccao_fgs, isa: [AE, AT], tabelas: [5.2.1, 5.1.1, 4.1]}
+  - {id: S38, nome: detector_gas_ultrassonico, grupo: deteccao_fgs, isa: [AE, AT, XE, XT], tabelas: [5.2.1, 5.1.1, 4.1]}
+  - {id: S39, nome: detector_co2, grupo: deteccao_fgs, isa: [AE, AT, AI], tabelas: [5.2.1, 5.1.1, 4.1]}
+  - {id: S40, nome: botoeira_manual_alarme, grupo: deteccao_fgs, isa: [HS], tabelas: [5.1.1, 4.1]}
+  - {id: S41, nome: sinalizador_sonoro, grupo: deteccao_fgs, isa: [XA, UA], tabelas: [5.1.1, 5.1.2, 4.1]}
+  - {id: S42, nome: linhas_processo_utilidade_sinal, grupo: linhas, tabelas: [5.3.1, 5.3.2], espessura_px: {processo: 3, utilidade: 2, sinal: 1}}
+  - {id: S43, nome: indicadores_alarme, grupo: alarmes, tabelas: [4.1], tipos: [HH, HI, LO, LL, DEV, BAD], prioridades: [emergencia, alta, baixa, journal]}
