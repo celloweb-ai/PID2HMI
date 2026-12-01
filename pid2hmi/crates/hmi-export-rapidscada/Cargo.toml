@@ -4,4 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-    anyhow = "1"
+anyhow = "1"
+hmi-core = { path = "../hmi-core" }
+pid-model = { path = "../pid-model" }
