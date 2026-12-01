@@ -63,7 +63,7 @@ mod tests {
     }
 
     #[test]
-    def modelo_vazio_gera_svg_vazio() {
+    fn modelo_vazio_gera_svg_vazio() {
         let exporter = SvgExporter;
         let svg = exporter.export(&modelo(vec![])).expect("deve exportar");
         assert!(svg.starts_with("<svg"));
@@ -72,7 +72,7 @@ mod tests {
     }
 
     #[test]
-    def instrumento_gera_circle_e_texto() {
+    fn instrumento_gera_circle_e_texto() {
         let exporter = SvgExporter;
         let svg = exporter.export(&modelo(vec![inst("FT-101", 100.0, 200.0)])).expect("deve exportar");
         assert!(svg.contains("cx=\"100\""));
@@ -83,7 +83,7 @@ mod tests {
     }
 
     #[test]
-    def pula_instrumentos_rejeitados() {
+    fn pula_instrumentos_rejeitados() {
         let mut m = PidModel::new();
         let mut aceito = inst("FT-101", 10.0, 10.0);
         aceito.decision = Some(Decision::Aceito);
@@ -100,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    def so_aceitos_quando_only_accepted() {
+    fn so_aceitos_quando_only_accepted() {
         let mut m = PidModel::new();
         let mut pendente = inst("FT-101", 10.0, 10.0);
         pendente.decision = Some(Decision::Pendente);
@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    def inclui_metadados_quando_requested() {
+    fn inclui_metadados_quando_requested() {
         let mut inst = inst("FT-101", 50.0, 60.0);
         inst.symbol = "circle".to_string();
         inst.confidence = 0.85;
