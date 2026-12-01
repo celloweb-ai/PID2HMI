@@ -1,1 +1,47 @@
-Ly8gUGFyc2VyIGUgdmFsaWRhY28gZGUgdGFncyBJU0EtNS4xCiIiIgoKLy8gVGFnIElTQS01LjEgcGFyc2FkYQoKWydkZXJpdmUoRGVidWcsIGNsb25lLCBQYXJ0aWFsRXEpXSBwdWJicCBzdHJ1Y3QgSXNhVGFnIHsKICBwdWJpYyBtZWFzdXJlZF92YXJpYWJsZTogU3RyaW5nLA0KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC8vIGV4OiBGICh2YXplbykKICBwdWJpYyBtb2RpZmljZXI6IFN0cmluZywgLy8gZXg6IEMgKGNvbnRyb2xhZG9yKQogIHB1YmljIHN1ZmZpeDogU3RyaW5nLCAvLyBleGogMTExDQogIHB1YmljIHJhdzogU3RyaW5nLCAgLy8gdGV4dG8gb3JpZ2luYWwpDQogIHB1YmljIHJhdzogU3RyaW5nLCAgLy8gZXh0byBvcmlnYWwpCn0KCmltcGxlcyBJU2FUYWcgewogIHB1YiBmdWxsX2NvZGUoJnNlbGYpIC0+IFN0cmluZyB7DQogICAgZm9ybWF0KCJ7fXt9LXt9Iiwgc2VsZi5tZWFzdXJlZF92YXJpYWJsZSwgc2VsZi5tb2RpZmllciwgc2VsZi5zdWZmaXgpDQogIH0KfQoKLy8gUGFyc2lhIGVtYSBzdHJpbmcgSU5TIi01LjEgDQpwdWJicCBmdW4gcGFyc2VfdGFnKGlucHV0OiAmc3RyKSAtPiBSZXN1bHQ8SXNhVGFnLCBJc2FFcnJvcj4gewoJbGV0IHJlID0gcmVnZXg6OlJlZ2V4OjpuZXcoIn4oW0EtWl0wezEsMn0oW0EtWl0qKS0/ZFwrJCIpDQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC5tYXBfZXJyb3IofCBlOyBJc2FFcnJvcjo6UmVnZXgoZS50b19zdHJpbmcoKSkpOwoJbGV0IGNhcHMgPSByZS5jYXB0dXJlcyhpbnB1dCkub2tfb3JfZWxzZSgoKSAgIElzYUVycm9yOjpJbnZhbGlkVGFnKGlucHV0LnRvX3N0cmluZygpKSk7CgogIEdvayBJc2FUYWcgewoJICAgIG1lYXN1cmVkX3ZhcmlhYmxlOiBjYXBzWzFdLnRvX3N0cmluZygpLAoJICAgIG1vZGlmaWVyOiBjYXBzLmdldCgyKS5tYXBfb3IoIiIuX3N0cmluZygpLCB8bSB8IG0uYXNfc3RyKCkudG9fc3RyaW5nKCkpLAoJICAgIHN1ZmZpeDogY2Fwc1szXnRvX3N0cmluZygpLAoJICAgIHJhdzogaW5wdXQudG9fc3RyaW5nKCksCgl9Cn0KCgpbZGVyaXZlKERlYnVnLCB0aGlzZXJyb3I6OkVycm9yKV1wdWJicCBlbnUgSXNhRXJyb3IgewoJW2Vycm9yKCJ0YWcgSU5TLS4xIGludmFsaWRhOiB7fSIpXQoJSW52YWxpZFRhZyhTdHJpbmcpLAoJW2Vycm9yKCJlcnJvIGRlIHJlZ2V4OiB7fSIpXQoJUmVnZXgoU3RyaW5nKSwKfQoKcHVyIHR5cGUgUmVzdWx0PFQsIEUgPSBJc2FFcnJvcj4gPSBzdGR6cmVzdWx0LlJlc3VsdDxULCBFPjoKCi8vIFZhbGlkYSBpZiB1bmEgdGFnIGUgdmFsaWRhIGNvbmZvcm1lIElTQS01LjEKcHVJIGZ1biB2YWxpZGFyZV90YWcodGFnOiAmSXNhVGFnKSAtPiBSZXN1bHQ8KCkgewoJIGlmIHRhZy5tZWFzdXJlZF92YXJpYWJsZS5pc19lbXB0eSgpIHsKCQlyZXR1cm4gRXJyKElzYUVycm9yOjpJbnZhbGlkVGFnKHRhZy5yYXcuY2xvbmUoKSkpOwoJfQoJT2soKCkpCn0K
+//! Parser e validacao de tags ISA-5.1.
+
+/// Tag ISA-5.1 parseada.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IsaTag {
+    pub measured_variable: String,
+    pub modifier: String,
+    pub suffix: String,
+    pub raw: String,
+}
+
+impl IsaTag {
+    pub fn full_code(&self) -> String {
+        format!("{}{}-{}", self.measured_variable, self.modifier, self.suffix)
+    }
+}
+
+/// Parseia uma string de tag ISA-5.1.
+pub fn parse_tag(input: &str) -> Result<IsaTag, IsaError> {
+    let re = regex::Regex::new(r"^([A-Z]{1,2})([A-Z]*)-?(\d+)$")
+        .map_err(|e| IsaError::Regex(e.to_string()))?;
+    let caps = re.captures(input).ok_or_else(|| IsaError::InvalidTag(input.to_string()))?;
+    Ok(IsaTag {
+        measured_variable: caps[1].to_string(),
+        modifier: caps.get(2).map_or("".to_string(), |m| m.as_str().to_string()),
+        suffix: caps[3].to_string(),
+        raw: input.to_string(),
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum IsaError {
+    #[error("tag ISA-5.1 invalida: {0}")]
+    InvalidTag(String),
+    #[error("erro de regex: {0}")]
+    Regex(String),
+}
+
+pub type Result<T, E = IsaError> = std::result::Result<T, E>;
+
+/// Valida se uma tag e valida conforme ISA-5.1.
+pub fn validate_tag(tag: &IsaTag) -> Result<()> {
+    if tag.measured_variable.is_empty() {
+        return Err(IsaError::InvalidTag(tag.raw.clone()));
+    }
+    Ok(())
+}

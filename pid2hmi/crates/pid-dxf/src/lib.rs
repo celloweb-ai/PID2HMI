@@ -1,1 +1,32 @@
-Ly8gTGVpdHVyYSBkZSBhcXVpdGVzIERYRiBwb3JhIFAmSUQoCiIiIgoKWydkZXJpdmUoRGVidWcsIGNsb25lKV1QdWJicCBzdHJ1Y3QgRHhGRW50aXR5IHtgcHJpYyByI3R5cGU6IFN0cmluZywKcHJpYyBsYXllcjogU3RyaW5nLCBwcmlicCBoYW5kbGU6IFN0cmluZywgcHJlYiBhdHRyaWJ1dGVzOiBWZWMoU3RyaW5nLCBTdHJpbmcpXX0KCgpwdWJicCBzdHJ1Y3QgRHJhd3luZyB7cHJlYyBlbnRpdGlkYWRlczogVmVjPERYZkVudGl0eT59CgppbXBsZSBEcmF3aW5nIHsKICBwdWIgbmV3KCktPiBTZWxmIHsgRHJhd3luZyB7IGVudGl0aWRpZGVzOiBWZWM6Om5ldygpfSB9Cn0KCgovLyBFcnJvcyBkZSBwYXJzZXIgRFhGCgpbZGVyaXZlKERlYnVnLCB0aGlzZXJyb3I6OkVycm9yKV1wdWJicCBlbnVtIER4ZkVycm9yIHsKICBbZXJyb3IoImVycm8gZGUgbGVpdHVyYSBkZSBYREY6IHswfSIpXQogIFJlYWRFcnJvcihTdHJpbmcpLAogIFtlcnJvcigiZW50aWRhZGVkIGludmFsaWRhOiB7fSkiXQogIEludmFsaWRFbnRpdHkoU3RyaW5nKSwKfQoKcHVicCB0eXBlIFJlc3VsdHxUPSBzdGR6cmVzdWx0LlJlc3VsdDxULCBEeGZFcnJvcj47Cg==
+//! Leitura de arquivos DXF para P&ID.
+
+/// Representa uma entidade DXF genérica.
+#[derive(Debug, Clone)]
+pub struct DxfEntity {
+    pub r#type: String,
+    pub layer: String,
+    pub handle: String,
+    pub attributes: Vec<(String, String)>
+}
+
+/// Resultado de parsing do DXF.
+pub struct Drawing {
+    pub entities: Vec<DxfEntity>
+}
+
+impl Drawing {
+    pub fn new() -> Self {
+        Drawing { entities: Vec::new() }
+    }
+}
+
+/// Erros do parser DXF.
+#[derive(Debug, thiserror::Error)]
+pub enum DxfError {
+    #[error("erro de leitura do DXF: {0}")]
+    ReadError(String),
+    #[error("entidade invalida: {0}")]
+    InvalidEntity(String),
+}
+
+pub type Result<T> = std::result::Result<T, DxfError>

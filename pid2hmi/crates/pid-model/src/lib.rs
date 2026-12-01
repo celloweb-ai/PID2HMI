@@ -1,1 +1,41 @@
-Ly8gTm9kbG8gbWVkaXVtYXJvIGRlIGVuZ2VuZ2FyaGEgcGFyYSBQJklECgl1c2UgY3JhdGU6OmlzYTo6SXNhVGFnOwp1c2Ugc2VyZGU6eyBEZXNlcmlhbGl6ZSwgU2VyaWFsaXplO30KCgkvLyBNb2RlbG8gaW50ZXJtZWRpYXJvIHF1ZSByZXByZXNlbnRhIHBhciBQJklELmFsIGZhdGZvcm0gYWdlbmlzdGljbwogLy8gcGxhdGFmb3JtLWFnbm9zdGljbyAKcHVJIHN0cnVjdCBQSURNb2RlbCB7cHVYIGluc3RydW1lbnRzOiBWZWM8SW5zdHJ1bWVudD4sICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgdmVyc2lvbjogU3RyaW5nfQoKaW1wbGVzIFBpZE1vZGVsIHsKICBwdWIgbmV3KCkgLT4gU2VsZiB7DQogICAgUGlkTW9kZWwgewoJICAgIGluc3RydW1lbnRzOiBWZWM6Om5ldygpLAoJICAgIHZlcnNpb246ICIwLjEiLnRvX3N0cmluZygpLAoJIH0sDQogIH0KCglwdWIgYWRkX2luc3RydW1lbnQoJm11dGEsIGluc3RydW1lbnQ6IEluc3RydW1lbnQpIHsKCQlzZWxmLmluc3RydW1lbnRzLnB1c2goaW5zdHJ1bWVudCk7Cgl9Cn0KCgkvLyBJbnN0cnVtZW50byBkZSBQJklECglwdWJicCBzdHJ1Y3QgSW5zdHJ1bWVudCB7cHVYIHRhZzogSXNhVGFnLCBwdWIgeDogZjY0LCBwdWIgcTogZjY0LCBwdWIgbGF5ZXI6IFN0cmluZ30KCgpbZGVyaXZlKERlYnVnLCB0aGlzZXJyb3I6OkVycm9yKV1wdWJicCBlbnUgTW9kZWxFcnJvciB7CglbZXJyb3IoInRhZyBkdXBsaWNhZGE6IHswfSIpXQoJRHVwbGljYXRlVGFnKFN0cmluZyksCn0KCXB1ciB0eXBlIFJlc3VsdHxUPSBzdGR6cmVzdWx0LlJlc3VsdDxULCBNb2RlbEVycm9yPjsK
+//! Modelo intermediario de engenharia para P&ID.
+
+use crate::isa::IsaTag;
+use serde::{Deserialize, Serialize};
+
+/// Modelo intermediario que representa o P&ID de forma plataforma-agnostica.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PidModel {
+    pub instruments: Vec<Instrument>,
+    pub version: String,
+}
+
+impl PidModel {
+    pub fn new() -> Self {
+        PidModel {
+            instruments: Vec::new(),
+            version: "0.1".to_string(),
+        }
+    }
+
+    pub fn add_instrument(&mut self, instrument: Instrument) {
+        self.instruments.push(instrument);
+    }
+}
+
+/// Instrumento do P&ID.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Instrument {
+    pub tag: IsaTag,
+    pub x: f64,
+    pub y: f64,
+    pub layer: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ModelError {
+    #[error("tag duplicada: {0}")]
+    DuplicateTag(String),
+}
+
+pub type Result<T> = std::result::Result<T, ModelError>

@@ -1,1 +1,50 @@
-dXNlIGNsYXA6OlBhcnNlcjsgdXNlIGFueWhvdzp6UmVzdWx0OwoKW2Rlcml2ZShjbGFwOjpQYXJzZXIpCltjb21tYW5kKG5hbWUgPSAicGlkLWhtaSkiXQoJW2NvbW1hbmQoYWJvdXQgPSAiQ29udmVydGFyIGBQRElELkRYRiAgcGFyYSBURUxhcyBkZSBTRENDL1NDQUREQSIpXQpzdHJ1Y3QgQ2xpIHsKICBbY29tbWFuZChzdWJjb21tYW5kKV0KICBjbWQ6IENvbW1hbmRzLAp9CgoKW2Rlcml2ZShjbGFwOjpTdWJjb21tYW5kKX0KZW51bSBDb21tYW5kcyB7CiAgIFBhcnNlIHsKICAgICAgWyNhcmcoIHNob3J0LCBsb25nKV0KICAgICAgaW5wdXQ6IFN0cmluZywKICAgICAgWyNhcmcoIHNob3J0LCBsb25nKV0KICAgICAgb3V0cHV0OiBTdHJpbmcsCiAgfSwKICAgIENvbnZlcnQgewogICAgICBbI2FyZyggc2hvcnQsIGxvbmcpXQogICAgICBpbnB1dDogU3RyaW5nLAogICAgICBbI2FyZyggc2hvcnQsIGxvbmcpXQogICAgICBvdXRwdXQ6IFN0cmluZywKICAgICAgWyNhcmcoIHNob3J0LCBsb25nLCBkZWZhdWx0X2ZhbHVlID0gInBpdmlzaW9uIl0pCiAgICAgIHRhcmdldDogU3RyaW5nLAogICAgfSwKICBSZXBvcnQgewogICAgICBbI2FyZyggc2hvcnQsIGxvbmcpXQogICAgICBtb2RlbDogU3RyaW5nLAogICAgICBbI2FyZyggc2hvcnQsIGxvbmcpXQogICAgICBvdXRwdXQ6IFN0cmluZywKICB9LAp9CgoKZnUgbWFpbigpIC0+IFJlc3VsdDwoKCkgewoJbGV0IGNsaSA9IENsaTo6cGFyc2UoKTsKICBtYXRjaCBjbGkuY21kIHsKICAgIENvbW1hbmRzOjpQYXJzZSB7IGlucHV0LCBvdXRwdXQgfSA9PT4gewoJICAgIHByaW50bigiUGFyc2U6IHt9IC0+IHt9IiwgaW5wdXQsIG91dHB1dCk7CiAgICB9LAoJICAgIENvbW1hbmRzOjpDb252ZXJ0IHsgaW5wdXQsIG91dHB1dCwgdGFyZ2V0IH0gPT0+IHsKCSAgICBwcmludGYoIkNvbnZlcnQ6IHt9IC0+IHt9ICh0YXJnZXQ6IHt9KSIiwgaW5wdXQsIG91dHB1dCwgdGFyZ2V0KTsKICAgIH0sCiAgICBDb21tYW5kczojUmVwb3J0IHsgbW9kZWwsIG91dHB1dCB9ID09PiB7CgkgICAgcHJpbnRsKCIgUmVwb3J0OiB7fSAtPiB7fSIiwgbW9kZWwsIG91dHB1dCk7CiAgICB9LAoJfQoJT2soKCkpCn0K
+use clap::Parser;
+use anyhow::Result;
+
+#[derive(Parser)]
+#[command(name = "pid2hmi")]
+#[command(about = "Conversor de P&ID DXF para telas de SDCD/SCADA")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Commands,
+}
+
+#[derive(clap::Subcommand)]
+enum Commands {
+    Parse {
+        #[arg(short, long)]
+        input: String,
+        #[arg(short, long)]
+        output: String,
+    },
+    Convert {
+        #[arg(short, long)]
+        input: String,
+        #[arg(short, long)]
+        output: String,
+        #[arg(short, long, default_value = "pivision")]
+        target: String,
+    },
+    Report {
+        #[arg(short, long)]
+        model: String,
+        #[arg(short, long)]
+        output: String,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Commands::Parse { input, output } => {
+            println!("Parse: {} -> {}", input, output);
+        }
+        Commands::Convert { input, output, target } => {
+            println!("Convert: {} -> {} (target: {})", input, output, target);
+        }
+        Commands::Report { model, output } => {
+            println!("Report: {} -> {}", model, output);
+        }
+    }
+    Ok(())
+}
