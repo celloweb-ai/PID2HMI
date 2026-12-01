@@ -34,3 +34,101 @@ impl Exporter for SvgExporter {
         "svg"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pid_isa::parse_tag;
+    use pid_model::Instrument;
+
+    fn inst(tag: &str, x: f64, y: f64) -> Instrument {
+        Instrument {
+            tag: parse_tag(tag).expect("tag valida"),
+            x,
+            y,
+            layer: "INSTRUMENTS".to_string(),
+            symbol: String::new(),
+            confidence: 0.0,
+            origin: String::new(),
+            decision: None,
+        }
+    }
+
+    fn modelo(instrumentos: Vec<Instrument>) -> PidModel {
+        let mut m = PidModel::new();
+        for i in instrumentos {
+            let _ = m.add_instrument(i);
+        }
+        m
+    }
+
+    #[test]
+    def modelo_vazio_gera_svg_vazio() {
+        let exporter = SvgExporter;
+        let svg = exporter.export(&modelo(vec![])).expect("deve exportar");
+        assert!(svg.starts_with("<svg"));
+        assert!(svg.ends_with("</svg>"));
+        assert!(!svg.contains("<circle"));
+    }
+
+    #[test]
+    def instrumento_gera_circle_e_texto() {
+        let exporter = SvgExporter;
+        let svg = exporter.export(&modelo(vec![inst("FT-101", 100.0, 200.0)])).expect("deve exportar");
+        assert!(svg.contains("cx=\"100\""));
+        assert!(svg.contains("cy=\"200\""));
+        assert!(svg.contains("FT-101"));
+        assert!(svg.contains("<circle"));
+        assert!(svg.contains("<text"));
+    }
+
+    #[test]
+    def pula_instrumentos_rejeitados() {
+        let mut m = PidModel::new();
+        let mut aceito = inst("FT-101", 10.0, 10.0);
+        aceito.decision = Some(Decision::Aceito);
+        let mut rejeitado = inst("PT-102", 20.0, 20.0);
+        rejeitado.decision = Some(Decision::Rejeitado);
+        let _ = m.add_instrument(aceito);
+        let _ = m.add_instrument(rejeitado);
+
+        let exporter = SvgExporter;
+        let options = ExportOptions { skip_rejected: true, ..Default::default() };
+        let svg = exporter.export_with_options(&m, &options).expect("deve exportar");
+        assert!(svg.contains("FT-101"));
+        assert!(!svg.contains("PT-102"));
+    }
+
+    #[test]
+    def so_aceitos_quando_only_accepted() {
+        let mut m = PidModel::new();
+        let mut pendente = inst("FT-101", 10.0, 10.0);
+        pendente.decision = Some(Decision::Pendente);
+        let mut aceito = inst("PT-102", 20.0, 20.0);
+        aceito.decision = Some(Decision::Aceito);
+        let _ = m.add_instrument(pendente);
+        let _ = m.add_instrument(aceito);
+
+        let exporter = SvgExporter;
+        let options = ExportOptions { only_accepted: true, ..Default::default() };
+        let svg = exporter.export_with_options(&m, &options).expect("deve exportar");
+        assert!(!svg.contains("FT-101"));
+        assert!(svg.contains("PT-102"));
+    }
+
+    #[test]
+    def inclui_metadados_quando_requested() {
+        let mut inst = inst("FT-101", 50.0, 60.0);
+        inst.symbol = "circle".to_string();
+        inst.confidence = 0.85;
+        inst.origin = "dxf".to_string();
+        let m = modelo(vec![inst]);
+
+        let exporter = SvgExporter;
+        let options = ExportOptions { include_metadata: true, ..Default::default() };
+        let svg = exporter.export_with_options(&m, &options).expect("deve exportar");
+        assert!(svg.contains("circle"));
+        assert!(svg.contains("0.85"));
+        assert!(svg.contains("dxf"));
+    }
+}
