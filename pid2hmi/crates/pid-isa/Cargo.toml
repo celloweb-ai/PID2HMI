@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 regex = { version = "1", features = ["std"] }
 thiserror = "2"
+serde = { version = "1", features = ["derive"] }

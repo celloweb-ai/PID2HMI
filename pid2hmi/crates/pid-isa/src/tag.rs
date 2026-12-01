@@ -1,13 +1,14 @@
 //! Estrutura da tag ISA-5.1.
 
 use crate::IsaError;
+use serde::{Deserialize, Serialize};
 
 /// Tag de instrumento no formato ISA-5.1 (ex.: `FIC-201`).
 ///
 /// - `measured_variable`: primeira letra, que indica a variavel medida (ex.: `F`).
 /// - `modifier`: letras seguintes, com modificadores e funcoes (ex.: `IC`, `T`, `DT`).
 /// - `suffix`: numero de identificacao da malha (ex.: `201`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IsaTag {
     pub measured_variable: String,
     pub modifier: String,
