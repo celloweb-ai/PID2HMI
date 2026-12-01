@@ -35,6 +35,9 @@ pub fn parse_dxf(content: &str) -> Result<Drawing> {
                 "LINE" | "CIRCLE" | "INSERT" | "ATTRIB" | "TEXT" | "MTEXT" => {
                     let entity = parse_entity(&pairs, i)?;
                     drawing.add_entity(entity);
+                    // Avanca para o proximo par; os pares restantes da entidade
+                    // (codigo diferente de 0) sao pulados pelo incremento do fim do laco.
+                    i += 1;
                     continue;
                 }
                 _ => {
@@ -206,5 +209,25 @@ EOF
         let insert = &drawing.entities[2];
         assert_eq!(insert.r#type, "INSERT");
         assert_eq!(insert.block_name, Some("FT-101".to_string()));
+    }
+
+    #[test]
+    fn test_parse_entidade_no_fim_sem_eof() {
+        let dxf = "  0\nLINE\n  8\nPROCESS\n  10\n1.0\n  20\n2.0\n";
+        let drawing = parse_dxf(dxf).expect("Deve parsear DXF truncado");
+        assert_eq!(drawing.entities.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_varias_entidades_seguidas() {
+        let dxf = "  0\nLINE\n  0\nLINE\n  0\nCIRCLE\n";
+        let drawing = parse_dxf(dxf).expect("Deve parsear DXF");
+        assert_eq!(drawing.entities.len(), 3);
+    }
+
+    #[test]
+    fn test_parse_conteudo_vazio() {
+        let drawing = parse_dxf("").expect("Deve aceitar conteudo vazio");
+        assert!(drawing.entities.is_empty());
     }
 }
