@@ -1,1 +1,39 @@
-Ly8gRGljaW9uYXJpbyBkZSBzaW1ib2xvcyBJU0EtNS4lIHJlY29uaWNlZG9yLgoKdXNlIHNlcmRlOntEZXNlcmlhbGl6ZSwgU2VyaWFsaXplO30KCglbZGVyaXZlKERlYnVnLCBDbG9uZSwgU2VyaWFsaXplLCBEZXNlcmlhbGl6ZV1wdWJicCBzdHJ1Y3QgU3ltYmJvRGVmIHsKICBwdWJpYyBpZDogU3RyaW5nLAoJCHB1YmljIG5hbWU6IFN0cmluZywKCQlwdWJpYyBjYXRlZ29yeTogU3RyaW5nLAoJCSBwdWJpYyBzaGFwZTogU3RyaW5nfQoKcHVJIFN5bWJvbERpY29uYXJ5IHsgc3ltYm9sczogVmVjPFN5bWJvRGVmPn0KCgppbXBsZXMgU3ltYmJvRGljdGlvbmFyeSB7CglwdWIgbmV3KCkgLT4gU2VsZiB7IFN5bWJvbERpY29uYXJ5IHsgc3ltYm9sczogVmVjOjpuZXcoKX0gfQoKCglwdWIgYWRkKCZtdXRlLCBkZWY6IFN5bWJvRGVmKSB7CgkJc2VsZi5zeW1ib2xzLnB1c2goZGVmKTsKCX0KCgoJcHVJIGZpbmRfYnlfX2lkKCZzZWxmLCBpZDogJnN0cikgLT4gT3B0aW9uPEZyZWZbU3ltYmJvRGVmPiB7CgkJc2VsZi5zeW1ib2xzLml0ZXIoKS5maW5kKHxzfCBzLmlkID09IGlkKQoJfQp9CgoKcHVJIFN5bWJvbFJlY29uaXphZDsKCmltcGxlcyBTeW1ib2JSZWNvZ25pcmVkIHsKCQlwdWIgcmVjb2duaXNlKCZzZWxmLCBfc2hhcGU6ICZzdHIpIC0+IE9wdGlvbjxTdHJpbmc+IHsKCQlOb25lCgl9Cn0KCglwdWIgQ29uZmlkZW5jZShwdWIgZjY0KTsK
+//! Dicionario de simbolos ISA-5.1 e reconhecedor.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SymbolDef {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub shape: String,
+}
+
+pub struct SymbolDictionary {
+    symbols: Vec<SymbolDef>,
+}
+
+impl SymbolDictionary {
+    pub fn new() -> Self {
+        SymbolDictionary { symbols: Vec::new() }
+    }
+
+    pub fn add(&mut self, def: SymbolDef) {
+        self.symbols.push(def);
+    }
+
+    pub fn find_by_id(&self, id: &str) -> Option<&SymbolDef> {
+        self.symbols.iter().find(|s| s.id == id)
+    }
+}
+
+pub struct SymbolRecognizer;
+
+impl SymbolRecognizer {
+    pub fn recognize(&self, _shape: &str) -> Option<String> {
+        None
+    }
+}
+
+pub struct Confidence(pub f64)

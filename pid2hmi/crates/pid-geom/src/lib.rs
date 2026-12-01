@@ -1,1 +1,49 @@
-Ly8gR2VvbWV0cmlhIDIgZSBpbmRpY2UgZXNwYWNpYWwgZmVyIFBERgoKWydkZXJpdmUoRGVidWcsIGNsb25lLCBDb3B5LCBQYXJ0aWFsRXEpXSBwdWJicCBzdHJ1Y3QgUG9pbnQgewoJcHViYyB4OiBmNjQsCglwdWJpYyB5OiBmNjQsCn0KCmltcGxlcyBQb2ludCB7CglwdWIgbmV3KHg6IGY2NCwgeTogZjY0KSAtPiBTZWxmIHsKCQlQb2ludCB7IHgsIHl9Cgl9CgoJcHVJIGZ1biBkaXN0YW5jZV90bygmc2VsZiwgb3RoZXI6ICZwU29pbnQpIC0+IGY2NCB7CgkJKCgoc2VsZi54IC0gb3RoZXIueCkucG93aSgyKSArIChzZWxmLnkgLSBvdGhlci55KS5wb3dpKDIpKS5zcWJydCgpCgl9Cn0KCglbZGVyaXZlKERlYnVnLCBDbG9uZSwgSW1wbGVtZW50ZWRdKSBwdWJicCBzdHJ1Y3QgU2VnbWVudCB7cHVYIHN0YXJ0OiBQb2ludCwgcHVYIGVuZDogUG9pbnR9CgoKaW1wbGVzIFNlZ21lbnQgewogIHB1YiBuZXcoc3RhcnQ6IFBvaW50LCBlbmQ6IFBvaW50KSAtPiBTZWxmIHsKCQlTZWdtZW50IHsgc3RhcnQsIGVuZH0sCgl9Cn0KCgkvLyLDhsOxbSBlc3BhY2lhbCBzaW1wbGlmaWNhbG8gKFItdHJlZSBwbGFjZWhvbGRlcikKcHVJIHN0cnVjdCBTcGF0aWFsSW5kZXgge2Bwb2ludHM6IFZlYzxQb2ludD4sfQoKaW1wbGVzIFNwYXRpYWxJbmRleCB7CglwdWIgbmV3KCkgLT4gU2VsZiB7IFNwYXRpYWxJbmRleCB7IHBvaW50czogVmVjOjpuZXcoKX0gfQoKCglwdWIgaW5zZXJ0KCZtYXV0ZSwgcG9pbnQ6IFBvaW50KSB7CgkJc2VsZi5wb2ludHMucHVzaChwb2ludCk7Cgl9CgoJcHVJIG5lYXJlcigmc2VsZiwgcG9pbnQ6ICZwUG9pbnQpIC0+IE9wdGlvbjxmZlBvaW50PiB7CgkJc2VsZi5wb2ludHMuaXRlcigpDQoJICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC5taW5fYnJ8fGEgLCBiIHwgYS5kaXN0YW5jZV90byhwb2ludCkucGFydGlhbF9jbXAoJmEuZGlzdGFuY2VfdG8ocG9pbnQpKS51bndyYXAoKSkKCX0KfQoK
+//! Geometria 2D e indice espacial para P&ID.
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Point {
+    pub fn new(x: f64, y: f64) -> Self {
+        Point { x, y }
+    }
+
+    pub fn distance_to(&self, other: &Point) -> f64 {
+        ((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Segment {
+    pub start: Point,
+    pub end: Point,
+}
+
+impl Segment {
+    pub fn new(start: Point, end: Point) -> Self {
+        Segment { start, end }
+    }
+}
+
+/// Indice espacial simplificado (R-tree placeholder).
+pub struct SpatialIndex {
+    points: Vec<Point>,
+}
+
+impl SpatialIndex {
+    pub fn new() -> Self {
+        SpatialIndex { points: Vec::new() }
+    }
+
+    pub fn insert(&mut self, point: Point) {
+        self.points.push(point);
+    }
+
+    pub fn nearest(&self, point: &Point) -> Option<&Point> {
+        self.points.iter()
+            .min_by(|a, b| a.distance_to(point).partial_cmp(&b.distance_to(point)).unwrap())
+    }
+}

@@ -1,1 +1,16 @@
-Ly8gRXhwb3J0YWNibwBKSm9uSkpTIGpzb24uCgl1c2UgY3JhdGU6OmhtaV9jb3JlOjpFeHBvcnRvcjsKdXNlIGFueWhvdzp6UmVzdWx0OwoKcHVJIEpvaW50SnNFeHBvcnRvcjsKCmltcGxlcyBFeHBvcnRvciBmb3YgSm9pbnRKc0V4cG9ydGVyIHsKCQlmbiBleHBvcnQoJnNlbGYsIF9tb2RlbDogJmNyYXRlOjpicGlkX21vZGVsOjpQSURNb2RlbCkgLT4gUmVzdWx0PFN0cmluZz4gewoJCQlPayJ7fSIudG9fc3RyaW5nKCkpCgkJfQoKCQlmdW4gdGFyZ2V0X25hbWUoJnNlbGYpIC0+ICZzdHIgewoJCQlqb2ludGpzCgkJfQp9Cg==
+//! Exportacao JSON JointJS.
+
+use crate::hmi_core::Exporter;
+use anyhow::Result;
+
+pub struct JointJsExporter;
+
+impl Exporter for JointJsExporter {
+    fn export(&self, _model: &crate::pid_model::PidModel) -> Result<String> {
+        Ok("{}".to_string())
+    }
+
+    fn target_name(&self) -> &str {
+        "jointjs"
+    }
+}

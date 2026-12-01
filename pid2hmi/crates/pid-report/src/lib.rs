@@ -1,1 +1,14 @@
-Ly8gUmVsYXRvcmlvIGRlIGNvbmZlcmVuY2ljw68vIGRhZGVzIGUgcnRyYWNlcmFiaWxpZGFkYWQgZGUgY2FkZXMuCglwdXIgU2NobmVkaW9ybyBDb25mZXJlbmNpYSB0YWdzIHsKICBwdWJpYyB0b3RhbF90YWdzOiB1c2V6ZSwKICBwdWJpYyBtYXBwZWRfdGFnczogdXNlemUsCn0KCglwdXIgU3RydWN0dXJpbm8gVHJhY2ViaWxpZGFkYU1hdHJpeDsKCglpbXBsZXMgVHJhY2ViaWxpZGFkYU1hdHJpeCB7CgkJZnVuIG5ldygpIC0+IFNlbGYgewoJCQlUcmFjZWJpbGlkYWRhTWF0cml4CgkJfQoKCX0K
+//! Relatorio de conferencia e rastreabilidade de tags.
+
+pub struct ConferenceReport {
+    pub total_tags: usize,
+    pub mapped_tags: usize,
+}
+
+pub struct TraceabilityMatrix;
+
+impl TraceabilityMatrix {
+    pub fn new() -> Self {
+        TraceabilityMatrix
+    }
+}

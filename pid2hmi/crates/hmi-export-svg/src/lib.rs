@@ -1,1 +1,16 @@
-Ly8gRXhwb3J0YWNibwBTVkcgZ2VuZXJpY28uCgl1c2UgY3JhdGU6OmhtaV9jb3JlOjpFeHBvcnRvcjsgXG4KdXNlIGFueWhvdzp6UmVzdWx0OwoKcHVJIFN2Z0RXhwb3J0b3I7CgppbXBsZXMgRXhwb3J0ZXIgZm9yIFN2Z0RXhwb3J0b3IgewoJCWZubiBleHBvcnQoJnNlbGYsIF9tb2RlbDogJmNyYXRlOjpicGlkX21vZGVsOjpQSURNb2RlbCkgLT4gUmVzdWx0PFN0cmluZz4gewoJCQlPaygiPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4iLnRvX3N0cmluZygpKQoJCX0KCgkJZnVuIHRhcmdldF9uYW1lKCZzZWxmKSAtPiAmc3RyIHsKCQkJInN2ZyIKCQl9Cn0K
+//! Exportacao SVG generico.
+
+use crate::hmi_core::Exporter;
+use anyhow::Result;
+
+pub struct SvgExporter;
+
+impl Exporter for SvgExporter {
+    fn export(&self, _model: &crate::pid_model::PidModel) -> Result<String> {
+        Ok("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_string())
+    }
+
+    fn target_name(&self) -> &str {
+        "svg"
+    }
+}

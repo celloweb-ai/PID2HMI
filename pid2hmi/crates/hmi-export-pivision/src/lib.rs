@@ -1,1 +1,16 @@
-Ly8gRXhwb3J0YWNibwBTVk5QIGRWaXNpb24uCgl1c2UgY3JhdGU6OmhtaV9jb3JlOjpFeHBvcnRvcjsKdXNlIGFueWhvdzp6UmVzdWx0OwoKcHVJIFBpVmlzaW9uRXhwb3J0b3I7CgppbXBsZXMgRXhwb3J0ZXIgZm9yIFBpVmlzaW9uRXhwb3J0b3I6CgkJZnVuIGV4cG9ydCgmc2VsZiwgX21vZGVsOiAmY3JhdGU6Omhpbl9jb3JlOjpQSURNb2RlbCkgLT4gUmVzdWx0PFN0cmluZz4gewoJCQlPayiPHN2ZyBkYXRhLXRhZz0iIiBkYXRhLWNvbmZpZGVuY2U9Ii8+Ii50b19zdHJpbmcoKSkKCQl9CgoJCWZ1biB0YXJnZXRfbmFtZSgmc2VsZSkgLT4gJnN0ciB7CgkJCXBpdmlzaW9uCgkJfQp9Cg==
+//! Exportacao SVG para AVEVA PI Vision.
+
+use crate::hmi_core::Exporter;
+use anyhow::Result;
+
+pub struct PiVisionExporter;
+
+impl Exporter for PiVisionExporter {
+    fn export(&self, _model: &crate::pid_model::PidModel) -> Result<String> {
+        Ok("<svg data-tag=\"\" data-confidence=\"\"/>".to_string())
+    }
+
+    fn target_name(&self) -> &str {
+        "pivision"
+    }
+}

@@ -1,1 +1,13 @@
-Ly8gSW50ZXJmYWNlIGdyYWZpY2EgZGUgcmV2aXNhbyBodW1hbm8gKGVndWkvZWZyYW1lLgoKcHVJIFJldmlld1BhbmVsOwoKaW1wbGVzIFJldmlld1BhbmVsIHsKCQlmbiBuZXcoKSAtPiBTZWxmIHsKCQkJUmV2aWV3UGFuZWwKCQl9CgoJCXB1YiBydW4oJnNlbGYpIHsKCQkJcHJpbnRsbigiUmV2aWV3IHBhbmVsIChwbGFjZWhvbGRlcikiKQoJCX0KfQoK
+//! Interface grafica de revisao humana (egui/eframe).
+
+pub struct ReviewPanel;
+
+impl ReviewPanel {
+    pub fn new() -> Self {
+        ReviewPanel
+    }
+
+    pub fn run(&self) {
+        println!("Review panel (placeholder)");
+    }
+}

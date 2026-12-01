@@ -1,1 +1,29 @@
-Ly8gRnJhZ28gZGUgY29ubmVjdXZpZGFkYWQgZGUgUCZJRCBwZXRncmFwaC4KCgl1c2UgcGV0Z3JhcGg6OmdyYXBoOjpEaUdyYXBoLCBOb2RlSW5kZXg7CgpwdXIgc3RydWN0IFBpZEdyYXBoIHsKICBncmFwaDogRGlncmFwaDxTdHJpbmcsICgpPl99Cn0KCmltcGxlcyBQSURHcmFwaCB7CglwdWIgbmV3KCkgLT4gU2VsZiB7IFBpZEdyYXBoIHsgZ3JhcGg6IERpZ3JhcDo6bmV3KCk6fSB9CgoJCXB1YiBhZGRfbm9kZSgmYXV0ZSwgbGFiZWw6IFN0cmluZykgLT4gTm9kZUluZGV4IHsKCQlzZWxmLmdyYXBoLmFkZF9ub2RlKGxhYmVsKQoJfQoKCglwdWIgYWRkX2VkZ2UoJmF1dGUsIGE6IE5vZGVJbmRleCwgYjogTm9kZUluZGV4KSB7CgkJc2VsZi5ncmFwaC5hZGRfZWRnZShhLCBiLCAoKSk7Cgl9CgoKaW1wbGVzIERlZmF1bHQgZm9yIFBpZEdyYXBoIHsKCQlmbiBkZWZhdWx0KCkgLT4gU2VsZjo6bmV3KCkKfQoK
+//! Grafo de conectividade do P&ID (petgraph).
+
+use petgraph::graph::{DiGraph, NodeIndex};
+
+pub struct PidGraph {
+    graph: DiGraph<String, ()>,
+}
+
+impl PidGraph {
+    pub fn new() -> Self {
+        PidGraph {
+            graph: DiGraph::new(),
+        }
+    }
+
+    pub fn add_node(&mut self, label: String) -> NodeIndex {
+        self.graph.add_node(label)
+    }
+
+    pub fn add_edge(&mut self, a: NodeIndex, b: NodeIndex) {
+        self.graph.add_edge(a, b, ());
+    }
+}
+
+impl Default for PidGraph {
+    fn default() -> Self {
+        Self::new()
+    }
+}

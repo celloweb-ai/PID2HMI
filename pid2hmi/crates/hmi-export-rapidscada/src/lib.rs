@@ -1,1 +1,16 @@
-Ly8gRXhwb3J0YWNibwBSYXBpZCBTQ0FEQSAoLm1pbSkuCgpwdXIgdXNlIGNyYXRlOjpoaW1fY29yZTo6RXhwb3J0bzsKdXNlIGFueWhvdzp6UmVzdWx0OwoKcHVJIE1pbUV4cG9ydGVyOwoKaW1wbGVzIEV4cG9ydGVyIGZvciBNaW1FeHBvcnRvcigoCgkJZnVuIGV4cG9ydCgmc2VsZiwgX21vZGVsOiAmY3JhdGU6Omhpbl9jb3JlOjpQSURNb2RlbCkgLT4gUmVzdWx0PFN0cmluZz4gewoJCQlPaygiW01JTV0cbiIudG9fc3RyaW5nKCkpCgkJfQoKCQlmdW4gdGFyZ2V0X25hbWUoJnNlbGYpIC0+ICZzdHIgewoJCQlyYXBpZHNjYWRhCgkJfQp9Cg==
+//! Exportacao Rapid SCADA (.mim).
+
+use crate::hmi_core::Exporter;
+use anyhow::Result;
+
+pub struct MimExporter;
+
+impl Exporter for MimExporter {
+    fn export(&self, _model: &crate::pid_model::PidModel) -> Result<String> {
+        Ok("[MIM]\n".to_string())
+    }
+
+    fn target_name(&self) -> &str {
+        "rapidscada"
+    }
+}

@@ -1,1 +1,18 @@
-Ly8gVHJhaXQgRXhwb3J0ZXIgZSBtYXBwaW1lbnRvIGBwbGF0ZG9ybSBhbHR2by4KCgl1c2UgYW55aG93OjpSZXN1bHQ7CgoKcHVJIHRyYXQgRXhwb3J0ZXIgIHsKCQlmbnUgZXhwb3J0KCZzZWxmLCBtb2RlbDogJmNyYXRlOjpicGlkX21vZGVsOjpQSURNb2RlbCkgLT4gUmVzdWx0PFN0cmluZz47CgkJZnVuIHRhcmdldF9uYW1lKCZzZWxmKSAtPiAmc3RyOwp9CgoKcHVJIHN0cnVjdCBUYXJnZXRNX1BvaW50IHsKICBwdWJpYyBuYW1lOiBTdHJpbmcsCiAgcHVYIGZvcm1hdDogU3RyaW5nfQoKcHVJIHN0cnVjdCBCaW5kaW5nIHsKICBwdWJpYyBlbGVtZW50X2lkOiBTdHJpbmcsCiAgcHVYIHRhZzogU3RyaW5nfQoK
+//! Trait Exporter e mapeamento para plataformas alvo.
+
+use anyhow::Result;
+
+pub trait Exporter {
+    fn export(&self, model: &crate::pid_model::PidModel) -> Result<String>;
+    fn target_name(&self) -> &str;
+}
+
+pub struct TargetMapping {
+    pub name: String,
+    pub format: String,
+}
+
+pub struct Binding {
+    pub element_id: String,
+    pub tag: String,
+}

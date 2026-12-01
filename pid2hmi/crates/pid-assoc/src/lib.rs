@@ -1,1 +1,20 @@
-Ly8gQXNzb2NpYWNhbyB0YWctc3ltYm9sbyB3aXRoIGNvbmZpY2VuY2UgZSBydHJhY2VyYmlsaWRhZGUuCgl1c2UgY3JhdGU6OmlzYTo6SXNhVGFnOwoKWydkZXJpdmUoRGVidWcsIGNsb25lKV1wdWJicCBzdHJ1Y3QgVGFnU3ltYm9sTGluayB7cHVYIHRhZzogSXNhVGFnLCBwdWIgc3ltYm9sX2lkOiBTdHJpbmcsIHB1YiBjb25maWRlbmNlOiBmNjQsIHB1YiB0cmFjZTogU3RyaW5nfQoKcHVJIGZ1biBhc2Nvc2lhY2UodGFnOiBJU2FUYWcsIHN5bWJvbF9pZDogJnN0ciwgY29uZmlkZW5jZTogZjY0KSAtPiBUYWdTeW1ib2xMaW5rIHsKCQlUYWdTeW1ib2xMaW5rIHsKCQkJdGFnLAoJICAgIHN5bWJvbF9pZDogc3ltYm9sX2lkLnRvX3N0cmluZygpLAoJICAgIGNvbmZpZGVuY2UsCgkJICAgIHRyYWNlOiBmb3JtYXQoImFzc29jaWFkbyB7fSB3aXRoIHt9IiwgdGFnLmZ1bGxfY29kZSgpLCBzeW1ib2xfaWQpLAoJfQp9Cg==
+//! Associacao tag-simbolo com confianca e rastreabilidade.
+
+use crate::isa::IsaTag;
+
+#[derive(Debug, Clone)]
+pub struct TagSymbolLink {
+    pub tag: IsaTag,
+    pub symbol_id: String,
+    pub confidence: f64,
+    pub trace: String,
+}
+
+pub fn associate(tag: IsaTag, symbol_id: &str, confidence: f64) -> TagSymbolLink {
+    TagSymbolLink {
+        tag,
+        symbol_id: symbol_id.to_string(),
+        confidence,
+        trace: format!("associated {} with {}", tag.full_code(), symbol_id),
+    }
+}
