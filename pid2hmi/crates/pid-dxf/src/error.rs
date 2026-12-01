@@ -10,4 +10,8 @@ pub enum DxfError {
     InvalidEntity(String),
     #[error("bloco nao encontrado: {0}")]
     BlockNotFound(String),
+    #[error("codigo de grupo inesperado: {0}")]
+    UnexpectedGroupCode(i32),
+    #[error("fim de arquivo inesperado")]
+    UnexpectedEof,
 }
