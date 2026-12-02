@@ -1,13 +1,12 @@
 //! Backend PDFium (feature `pdfium`).
 //!
-//! ATENCAO: este arquivo NAO foi compilado nem executado. Pontos a verificar
-//! na primeira compilacao:
-//! - nomes exatos de `PdfPathSegments::iter`, `PdfPathSegmentType` e `PdfPoints::value`;
-//! - se as coordenadas dos segmentos estao no espaco do objeto (aqui assume-se
-//!   que sim e aplica-se `path.matrix()`);
-//! - objetos `XObjectForm` (blocos achatados) NAO sao percorridos.
+//! A compatibilidade das APIs ainda precisa de validacao pelo CI.
+//! A extracao em tempo de execucao exige uma biblioteca PDFium compativel.
+//! Objetos `XObjectForm` (blocos achatados) NAO sao percorridos.
 
-use pdfium_render::prelude::{PdfPageObject, PdfPageObjectCommon, PdfPathSegmentType, Pdfium};
+use pdfium_render::prelude::{
+    PdfPageObject, PdfPageObjectCommon, PdfPageObjectsCommon, PdfPathSegmentType, Pdfium,
+};
 
 use crate::classify::classify_page;
 use crate::error::{PdfError, Result};
