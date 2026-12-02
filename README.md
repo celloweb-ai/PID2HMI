@@ -2,7 +2,7 @@
 
 <img src="docs/img/fpso-logo.svg" alt="FPSO" width="420">
 
-# P&Id2HMI
+# PID2HMI
 
 **Do P&ID em DXF às telas de SDCD/SCADA, com rastreabilidade de ponta a ponta.**
 

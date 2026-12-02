@@ -1,6 +1,6 @@
-# Importação nativa de PDF vetorial no P&Id2HMI (`pdf_oxide 0.3.78`)
+# Importação nativa de PDF vetorial no PID2HMI (`pdf_oxide 0.3.78`)
 
-A importação de PDF no **P&Id2HMI** (`pid-iced`) utiliza a biblioteca pura em Rust `pdf_oxide 0.3.78` (`MIT OR Apache-2.0`), sem dependência externa de Poppler (`pdftotext`) no PATH em Windows ou Linux.
+A importação de PDF no **PID2HMI** (`pid-iced`) utiliza a biblioteca pura em Rust `pdf_oxide 0.3.78` (`MIT OR Apache-2.0`), sem dependência externa de Poppler (`pdftotext`) no PATH em Windows ou Linux.
 
 ## Capacidades atuais (Fase 2.1)
 
