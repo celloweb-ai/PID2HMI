@@ -1,8 +1,13 @@
-name: Windows MSI installer (experimental, manual)
+name: Windows installers (cargo-packager)
 
-# Keep experimental packaging off push/PR until it is validated independently.
+# Keep installer generation manual until validated independently on Windows runners.
 on:
   workflow_dispatch:
+    inputs:
+      formats:
+        description: 'Comma-separated cargo-packager Windows formats (nsis,wix | nsis | wix)'
+        required: false
+        default: 'nsis,wix'
 
 permissions:
   contents: read
@@ -27,7 +32,8 @@ jobs:
             "Commit: $env:GITHUB_SHA"
             "Run: $env:GITHUB_RUN_ID / attempt $env:GITHUB_RUN_ATTEMPT"
             "Runner: $env:RUNNER_OS / $env:RUNNER_ARCH"
-            'Experimental manual packaging. Poppler is not bundled.'
+            "Formats: ${{ inputs.formats || 'nsis,wix' }}"
+            'Packager: cargo-packager 0.11.8 (MIT/Apache-2.0). Poppler is not bundled.'
           ) | Set-Content -LiteralPath (Join-Path $logs 'environment.log') -Encoding utf8
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -36,8 +42,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: pid2hmi/apps/pid-iced
-          key: windows-msi
-      - name: Test, build, package and smoke-test with persistent diagnostics
+          key: windows-packager
+      - name: Test, build, package (cargo-packager 0.11.8) and smoke-test
+        env:
+          PACKAGER_FORMATS: ${{ inputs.formats || 'nsis,wix' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
@@ -52,41 +60,78 @@ jobs:
             if ($code -ne 0) { throw "cargo failed (exit $code); see $LogName" }
           }
           try {
+            $formats = $env:PACKAGER_FORMATS.Trim()
+            if ($formats -notmatch '^(nsis|wix)(,(nsis|wix))*$') {
+              throw "Unsupported formats input: '$formats'. Allowed values: nsis, wix."
+            }
             Invoke-LoggedCargo -LogName 'test.log' -CargoArgs @('test', '--workspace', '--all-targets', '--target', 'x86_64-pc-windows-msvc')
             Invoke-LoggedCargo -LogName 'build.log' -CargoArgs @('build', '--release', '--bin', 'pid-iced', '--target', 'x86_64-pc-windows-msvc')
-            Invoke-LoggedCargo -LogName 'cargo-bundle-install.log' -CargoArgs @('install', 'cargo-bundle', '--version', '0.12.0', '--locked')
-            Invoke-LoggedCargo -LogName 'bundle.log' -CargoArgs @('bundle', '--release', '--bin', 'pid-iced', '--target', 'x86_64-pc-windows-msvc', '--format', 'msi', '--binary-path', 'target/x86_64-pc-windows-msvc/release/pid-iced.exe')
-            $files = @(Get-ChildItem -LiteralPath 'target/x86_64-pc-windows-msvc/release/bundle' -Recurse -File -Filter '*.msi')
-            if ($files.Count -ne 1) { throw "Expected exactly one MSI, found $($files.Count)." }
-            $name = "pid2hmi-windows-x64-$($env:GITHUB_SHA.Substring(0, 7)).msi"
-            $msi = Join-Path $dist $name
-            Copy-Item -LiteralPath $files[0].FullName -Destination $msi
-            $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $name" | Set-Content -LiteralPath "$msi.sha256" -Encoding ascii
-            $installLog = Join-Path $logs 'install.log'
-            $uninstallLog = Join-Path $logs 'uninstall.log'
-            $installed = $false
-            try {
-              $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$installLog`"" -Wait -PassThru
-              if ($process.ExitCode -notin @(0, 3010)) { throw "MSI installation failed: $($process.ExitCode)" }
-              $installed = $true
-            } finally {
-              if ($installed) {
-                $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x `"$msi`" /qn /norestart /l*v `"$uninstallLog`"" -Wait -PassThru
-                if ($process.ExitCode -notin @(0, 3010)) { throw "MSI uninstallation failed: $($process.ExitCode)" }
+            Invoke-LoggedCargo -LogName 'cargo-packager-install.log' -CargoArgs @('install', 'cargo-packager', '--version', '0.11.8', '--locked')
+            $outDir = 'target/packager'
+            if (Test-Path -LiteralPath $outDir) { Remove-Item -LiteralPath $outDir -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+            Invoke-LoggedCargo -LogName 'packager.log' -CargoArgs @(
+              'packager',
+              '--release',
+              '--target', 'x86_64-pc-windows-msvc',
+              '--formats', $formats,
+              '--out-dir', $outDir,
+              '--binaries-dir', 'target/x86_64-pc-windows-msvc/release'
+            )
+
+            $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+            $requested = $formats.Split(',') | Select-Object -Unique
+            $collected = 0
+
+            if ($requested -contains 'nsis') {
+              $exeFiles = @(Get-ChildItem -LiteralPath $outDir -Recurse -File -Filter '*.exe')
+              if ($exeFiles.Count -ne 1) { throw "Expected exactly one NSIS .exe installer, found $($exeFiles.Count)." }
+              $exeName = "pid2hmi-windows-x64-$shortSha-setup.exe"
+              $exeDest = Join-Path $dist $exeName
+              Copy-Item -LiteralPath $exeFiles[0].FullName -Destination $exeDest
+              $exeHash = (Get-FileHash -LiteralPath $exeDest -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$exeHash  $exeName" | Set-Content -LiteralPath "$exeDest.sha256" -Encoding ascii
+              $collected++
+            }
+
+            if ($requested -contains 'wix') {
+              $msiFiles = @(Get-ChildItem -LiteralPath $outDir -Recurse -File -Filter '*.msi')
+              if ($msiFiles.Count -ne 1) { throw "Expected exactly one WiX .msi installer, found $($msiFiles.Count)." }
+              $msiName = "pid2hmi-windows-x64-$shortSha.msi"
+              $msiDest = Join-Path $dist $msiName
+              Copy-Item -LiteralPath $msiFiles[0].FullName -Destination $msiDest
+              $msiHash = (Get-FileHash -LiteralPath $msiDest -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$msiHash  $msiName" | Set-Content -LiteralPath "$msiDest.sha256" -Encoding ascii
+              $collected++
+
+              $installLog = Join-Path $logs 'install.log'
+              $uninstallLog = Join-Path $logs 'uninstall.log'
+              $installed = $false
+              try {
+                $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$msiDest`" /qn /norestart /l*v `"$installLog`"" -Wait -PassThru
+                if ($process.ExitCode -notin @(0, 3010)) { throw "MSI installation failed: $($process.ExitCode)" }
+                $installed = $true
+              } finally {
+                if ($installed) {
+                  $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x `"$msiDest`" /qn /norestart /l*v `"$uninstallLog`"" -Wait -PassThru
+                  if ($process.ExitCode -notin @(0, 3010)) { throw "MSI uninstallation failed: $($process.ExitCode)" }
+                }
               }
             }
+
+            if ($collected -eq 0) { throw 'No Windows installers were packaged.' }
           } catch {
             $_ | Out-String | Add-Content -LiteralPath (Join-Path $logs 'failure.log')
             throw
           } finally {
             Stop-Transcript
           }
-      - name: Upload tested installer
+      - name: Upload tested Windows installers
         uses: actions/upload-artifact@v4
         with:
-          name: pid2hmi-windows-x64-msi-${{ github.sha }}
+          name: pid2hmi-windows-x64-installers-${{ github.sha }}
           path: |
+            ${{ runner.temp }}/pid2hmi-installer/*.exe
             ${{ runner.temp }}/pid2hmi-installer/*.msi
             ${{ runner.temp }}/pid2hmi-installer/*.sha256
             pid2hmi/apps/pid-iced/INSTALLER.md
@@ -97,7 +142,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pid2hmi-msi-logs-${{ github.sha }}
+          name: pid2hmi-installer-logs-${{ github.sha }}
           path: ${{ runner.temp }}/pid2hmi-installer-logs/*.log
           if-no-files-found: error
           retention-days: 14

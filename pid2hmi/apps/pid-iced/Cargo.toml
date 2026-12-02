@@ -5,11 +5,20 @@ edition = "2021"
 publish = false
 description = "Editor desktop PID2HMI para conversao e revisao de diagramas P&ID"
 
-[package.metadata.bundle]
-name = "PID2HMI"
+[package.metadata.packager]
+productName = "PID2HMI"
 identifier = "io.github.celloweb-ai.pid2hmi"
-short_description = "Editor desktop PID2HMI"
-resources = ["PDF_IMPORT.md", "../../../LICENSE"]
+publisher = "celloweb-ai"
+licenseFile = "../../../LICENSE"
+resources = [
+  { src = "PDF_IMPORT.md", target = "PDF_IMPORT.md" },
+  { src = "../../../LICENSE", target = "LICENSE" },
+  # Native runtime DLLs (for example pdfium.dll in Phase 2) can be declared here:
+  # { src = "resources/pdfium.dll", target = "pdfium.dll" },
+]
+
+[package.metadata.packager.nsis]
+installMode = "currentUser"
 
 [workspace]
 
