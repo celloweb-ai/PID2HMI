@@ -16,14 +16,11 @@ members = [
   "crates/hmi-export-pivision",
   "crates/pid-report",
   "crates/pid-cli",
-  "crates/pid-gui",
 ]
 
 [workspace.dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-eframe = "0.28"
-egui = "0.28"
 petgraph = "0.6"
 regex = { version = "1", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
