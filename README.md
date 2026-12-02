@@ -135,7 +135,7 @@ O workspace principal `pid2hmi/` tem 18 crates. A GUI egui legada (`pid-gui`) e 
 
 | Crate | Função | Bibliotecas principais |
 |---|---|---|
-| `pid-dxf` | Leitura de DXF ASCII/binário e DWG; `BLOCKS`/`INSERT`/`ATTRIB` | `acadrust` 0.6.9, `memmap2` |
+| `pid-dxf` | Leitura de DXF ASCII/binário e DWG; `BLOCKS`/`INSERT`/`ATTRIB` | `acadrust` 0.6.9 (**MPL-2.0**), `memmap2` |
 | `pid-pdf` | Entrada PDF vetorial e raster (backend PDFium) | `pdfium-render` 0.9 (feature `pdfium`) |
 | `pid-ocr` | OCR de P&IDs escaneados, tags giradas 90°/270° | `oar-ocr` 0.11.1 (feature `oar-ocr`) |
 | `pid-geom` | Geometria 2D e índice espacial | `rstar` 0.14 |
@@ -258,7 +258,7 @@ Com os arquivos de `pid2hmi/apps/pid-iced/examples/`:
 - As listas de revisão, prévia, registro e mapeamento não são paginadas.
 - Sem restauração de projeto, undo ou preferências persistentes.
 - Clippy com `-D warnings` ainda não passa e não roda no CI.
-- `acadrust` usa licença MPL-2.0 (copyleft por arquivo), usada sem modificações; os demais componentes são MIT, Apache-2.0 ou equivalentes permissivos.
+- `acadrust`, usado na leitura de DXF/DWG, é licenciado sob MPL-2.0, que não é uma licença permissiva. Ver [Licença](#-licença).
 
 ## 🗺️ Roadmap
 
@@ -326,4 +326,23 @@ Com os arquivos de `pid2hmi/apps/pid-iced/examples/`:
 
 ## 📄 Licença
 
-Distribuído sob a licença [MIT](LICENSE).
+O código do PID2HMI é distribuído sob a licença [MIT](LICENSE).
+
+### Dependências de terceiros
+
+| Dependência | Licença | Uso | Observação |
+|---|---|---|---|
+| [`acadrust`](https://crates.io/crates/acadrust/0.6.9) 0.6.9 | **MPL-2.0** | Leitura de DXF/DWG em `pid-dxf` | Copyleft fraco, por arquivo |
+| `oar-ocr` 0.11.1 | Apache-2.0 (conforme a documentação do `pid-ocr`) | OCR opcional (`--features ocr`) | Não compilado por padrão |
+| Demais dependências diretas (`iced`, `rfd`, `resvg`, `pdf_oxide`, `pdfium-render`, `petgraph`, `geo`, `rstar`, `quick-xml`, `regex`, `serde`, `tokio`, `clap`, `csv` e outras) | MIT, Apache-2.0, MIT OR Apache-2.0 ou Unlicense/MIT | — | Conferidas pelo `cargo metadata` |
+
+A tabela cobre só as dependências diretas. Dependências transitivas não foram auditadas; use `cargo deny check licenses` para essa verificação.
+
+#### O que a MPL-2.0 exige
+
+A MPL-2.0 é copyleft por arquivo. O `acadrust` é usado como dependência sem modificações, e o código do PID2HMI continua sob MIT. Mesmo assim, ao distribuir binários que incluam o `acadrust`:
+
+- informe que o binário contém código sob MPL-2.0 e indique onde obter o código-fonte do `acadrust`;
+- se algum arquivo do `acadrust` for modificado, essas modificações precisam ser publicadas sob MPL-2.0.
+
+Isto não é aconselhamento jurídico. Para uso comercial ou redistribuição, confirme com o responsável jurídico do projeto.
