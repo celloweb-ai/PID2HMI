@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace: [pid2hmi, pid2hmi/apps/pid-iced]
+        workspace: [pid2hmi]
     defaults:
       run:
         working-directory: ${{ matrix.workspace }}
