@@ -5,6 +5,7 @@ use crate::domain::{Instrument, Project};
 use iced::mouse;
 use iced::widget::{canvas, image};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, Vector};
+use rstar::{PointDistance, RTree, RTreeObject, AABB};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -48,11 +49,36 @@ pub struct PlacedInstrument {
     pub svg_y: f32,
 }
 
-/// Layout calculado do projeto no espaço SVG.
+/// Entrada compacta indexada no R*-tree (`rstar 0.14.0`) para hit-testing `O(log N)` no canvas.
+#[derive(Debug, Clone, Copy)]
+struct HitEntry {
+    item_pos: usize,
+    svg_x: f32,
+    svg_y: f32,
+}
+
+impl RTreeObject for HitEntry {
+    type Envelope = AABB<[f32; 2]>;
+
+    fn envelope(&self) -> Self::Envelope {
+        AABB::from_point([self.svg_x, self.svg_y])
+    }
+}
+
+impl PointDistance for HitEntry {
+    fn distance_2(&self, point: &[f32; 2]) -> f32 {
+        let dx = self.svg_x - point[0];
+        let dy = self.svg_y - point[1];
+        dx * dx + dy * dy
+    }
+}
+
+/// Layout calculado do projeto no espaço SVG com índice espacial R*-tree.
 #[derive(Debug, Clone, Default)]
 pub struct PreviewLayout {
     pub items: Vec<PlacedInstrument>,
     pub layers: Vec<String>,
+    hit_tree: RTree<HitEntry>,
 }
 
 /// Estado persistido em memória da aba `Preview`, com `canvas::Cache` independente por camada.
@@ -292,9 +318,21 @@ pub fn build_layout(project: &Project) -> PreviewLayout {
         });
     }
 
+    let hit_entries: Vec<HitEntry> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.svg_x.is_finite() && item.svg_y.is_finite())
+        .map(|(item_pos, item)| HitEntry {
+            item_pos,
+            svg_x: item.svg_x,
+            svg_y: item.svg_y,
+        })
+        .collect();
+
     PreviewLayout {
         items,
         layers: layer_set.into_iter().collect(),
+        hit_tree: RTree::bulk_load(hit_entries),
     }
 }
 
@@ -515,16 +553,41 @@ pub fn svg_to_canvas(svg_x: f32, svg_y: f32, doc_rect: Rectangle) -> Point {
     Point::new(doc_rect.x + svg_x * sx, doc_rect.y + svg_y * sy)
 }
 
-/// Encontra o índice do instrumento visível mais próximo de `cursor` dentro do raio de clique.
+/// Encontra o índice do instrumento visível mais próximo de `cursor` dentro do raio de clique
+/// usando o índice espacial R*-tree (`O(log N)` em vez de varredura linear).
 pub fn pick_instrument(
     layout: &PreviewLayout,
     hidden_layers: &HashSet<String>,
     doc_rect: Rectangle,
     cursor: Point,
 ) -> Option<usize> {
+    if doc_rect.width <= f32::EPSILON
+        || doc_rect.height <= f32::EPSILON
+        || !cursor.x.is_finite()
+        || !cursor.y.is_finite()
+    {
+        return None;
+    }
+
+    let sx = doc_rect.width / SVG_WIDTH;
+    let sy = doc_rect.height / SVG_HEIGHT;
+    let cursor_svg_x = (cursor.x - doc_rect.x) / sx;
+    let cursor_svg_y = (cursor.y - doc_rect.y) / sy;
+    if !cursor_svg_x.is_finite() || !cursor_svg_y.is_finite() {
+        return None;
+    }
+
+    let r_svg = HIT_RADIUS_PX / sx.min(sy).max(1e-3);
     let mut best: Option<(usize, f32)> = None;
     let limit_sq = HIT_RADIUS_PX * HIT_RADIUS_PX;
-    for item in &layout.items {
+
+    for entry in layout
+        .hit_tree
+        .locate_within_distance([cursor_svg_x, cursor_svg_y], r_svg * r_svg)
+    {
+        let Some(item) = layout.items.get(entry.item_pos) else {
+            continue;
+        };
         if hidden_layers.contains(&item.layer) {
             continue;
         }
@@ -919,5 +982,46 @@ mod tests {
         assert_eq!(clamp_zoom(0.01), MIN_ZOOM);
         assert_eq!(clamp_zoom(99.0), MAX_ZOOM);
         assert_eq!(clamp_zoom(f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn rstar_hit_testing_handles_zoom_pan_and_dense_projects() {
+        let mut instruments = Vec::with_capacity(400);
+        for row in 0..20 {
+            for col in 0..20 {
+                instruments.push(Instrument {
+                    tag: format!("FT-{row:02}{col:02}"),
+                    function: "FI".into(),
+                    unit: "m3/h".into(),
+                    decision: "accepted".into(),
+                    layer: if row % 2 == 0 { "EVEN" } else { "ODD" }.into(),
+                    handle: format!("{row}_{col}"),
+                    x: Some(col as f64 * 50.0),
+                    y: Some(row as f64 * 50.0),
+                    pdf_sources: Vec::new(),
+                });
+            }
+        }
+        let project = Project {
+            name: "dense".into(),
+            instruments,
+        };
+        let layout = build_layout(&project);
+        assert_eq!(layout.hit_tree.size(), 400);
+
+        let doc_rect = document_rect(Size::new(1280.0, 720.0), 2.5, Vector::new(45.0, -30.0));
+        let target_idx = 20 * 10 + 7;
+        let target = &layout.items[target_idx];
+        let pt = svg_to_canvas(target.svg_x, target.svg_y, doc_rect);
+
+        assert_eq!(
+            pick_instrument(
+                &layout,
+                &HashSet::new(),
+                doc_rect,
+                Point::new(pt.x + 3.0, pt.y - 2.0)
+            ),
+            Some(target_idx)
+        );
     }
 }

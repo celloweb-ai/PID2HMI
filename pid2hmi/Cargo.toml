@@ -21,8 +21,10 @@ members = [
 [workspace.dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-petgraph = "0.6"
+geo = { version = "0.33.1", default-features = false }
+petgraph = "0.8.3"
 regex = { version = "1", features = ["std"] }
+rstar = "0.14.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"

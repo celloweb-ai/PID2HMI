@@ -31,7 +31,7 @@ jobs:
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev poppler-utils
+          sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -130,7 +130,7 @@ jobs:
             'Target: x86_64-pc-windows-msvc'
             'Profile: release'
             'Unsigned executable. Not an installer or a GitHub Release.'
-            'Poppler is NOT bundled. Install pdftotext and its DLLs separately and configure PATH.'
+            'PDF vector/text import uses native Rust pdf_oxide (no external Poppler required).'
             'See PDF_IMPORT.md for Windows setup and import limitations.'
             'No engineering PDF, OCR, GUI smoke test or live plant validation is included.'
             'Artifact creation does not certify that all other CI jobs passed.'

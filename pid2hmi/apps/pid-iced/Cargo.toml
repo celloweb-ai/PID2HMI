@@ -32,5 +32,5 @@ serde_json = "1"
 csv = "1"
 pid-dxf = { path = "../../crates/pid-dxf" }
 pid-isa = { path = "../../crates/pid-isa" }
-roxmltree = "0.21"
-tempfile = "3"
+pdf_oxide = "0.3.78"
+rstar = "0.14.0"

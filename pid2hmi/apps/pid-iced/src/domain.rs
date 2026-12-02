@@ -149,21 +149,30 @@ pub fn enrich(project: &Project, rows: &[Mapping], expand: bool) -> Project {
     }
     out
 }
-pub fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
-    if source.len() > 2_000_000 || source.starts_with("AutoCAD Binary DXF") || source.contains('\0')
-    {
-        return Err("Unsupported DXF or over 2 MB / DXF não suportado ou acima de 2 MB".into());
-    }
-    let lines: Vec<&str> = source.lines().collect();
-    if lines
-        .windows(2)
-        .any(|p| p[0].trim() == "2" && p[1].trim() == "BLOCKS")
-    {
-        return Err(
-            "BLOCKS require instance resolution / BLOCKS exigem resolução de instâncias".into(),
-        );
-    }
-    let drawing = pid_dxf::parse_dxf(source).map_err(|e| e.to_string())?;
+/// Limite padrão de tamanho de arquivo CAD DXF/DWG (64 MB, configurável via `PID2HMI_MAX_CAD_MB`).
+pub const DEFAULT_MAX_CAD_BYTES: u64 = 64 * 1024 * 1024;
+/// Limite padrão para arquivos de texto auxiliares (CSV do registro e JSON do catálogo).
+pub const DEFAULT_MAX_TEXT_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_CANDIDATES: usize = 20_000;
+
+/// Limite máximo de bytes permitido para leitura de DXF/DWG (fonte única de verdade).
+pub fn max_cad_bytes() -> u64 {
+    std::env::var("PID2HMI_MAX_CAD_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&mb| mb > 0 && mb <= 1024)
+        .map(|mb| mb * 1024 * 1024)
+        .unwrap_or(DEFAULT_MAX_CAD_BYTES)
+}
+
+/// Faz o parse e validação de um catálogo de unidades JSON fora da thread de UI.
+pub fn parse_units_catalog(source: &str) -> Result<Catalog, String> {
+    let catalog = serde_json::from_str::<Catalog>(source).map_err(|e| e.to_string())?;
+    catalog.validate()?;
+    Ok(catalog)
+}
+
+fn drawing_to_project(name: &str, drawing: pid_dxf::Drawing) -> Result<Project, String> {
     let mut out = Project {
         name: name.into(),
         instruments: vec![],
@@ -174,8 +183,10 @@ pub fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
             for found in pid_isa::find_tags(&content) {
                 let tag = found.tag.full_code();
                 if seen.insert(tag.clone()) {
-                    if out.instruments.len() >= 2000 {
-                        return Err("Maximum 2000 candidates / Máximo de 2000 candidatas".into());
+                    if out.instruments.len() >= MAX_CANDIDATES {
+                        return Err(format!(
+                            "Maximum {MAX_CANDIDATES} candidates / Máximo de {MAX_CANDIDATES} candidatas"
+                        ));
                     }
                     out.instruments.push(Instrument {
                         tag,
@@ -197,6 +208,41 @@ pub fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
     }
     Ok(out)
 }
+
+/// Lê um arquivo DXF (ASCII/Binário) ou DWG do disco via `memmap2` + `acadrust`,
+/// resolvendo `BLOCKS`, `INSERT` e `ATTRIB` com limite configurável.
+pub fn parse_cad_file(path: &std::path::Path) -> Result<Project, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let limit = max_cad_bytes();
+    if meta.len() > limit {
+        return Err(format!(
+            "CAD file exceeds {} MB limit / Arquivo CAD excede o limite de {} MB",
+            limit / (1024 * 1024),
+            limit / (1024 * 1024)
+        ));
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "drawing.dxf".to_string());
+    let drawing = pid_dxf::parse_cad_file(path).map_err(|e| e.to_string())?;
+    drawing_to_project(&name, drawing)
+}
+
+/// Lê DXF ASCII (com ou sem `BLOCKS`) a partir de texto em memória.
+pub fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
+    let limit = max_cad_bytes();
+    if source.len() as u64 > limit {
+        return Err(format!(
+            "CAD content exceeds {} MB limit / Conteúdo CAD excede o limite de {} MB",
+            limit / (1024 * 1024),
+            limit / (1024 * 1024)
+        ));
+    }
+    let drawing = pid_dxf::parse_dxf(source).map_err(|e| e.to_string())?;
+    drawing_to_project(name, drawing)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +284,12 @@ mod tests {
             status: "future".into(),
         };
         assert!(candidates("PIT-1", &[m]).is_empty());
+    }
+    #[test]
+    fn blocks_section_is_accepted_not_rejected() {
+        let dxf = "0\nSECTION\n2\nBLOCKS\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\nINSTRUMENTS\n10\n50.0\n20\n75.0\n1\nFT-101\n0\nENDSEC\n0\nEOF\n";
+        let project = parse_dxf("with_blocks.dxf", dxf).expect("BLOCKS deve ser aceito");
+        assert_eq!(project.instruments.len(), 1);
+        assert_eq!(project.instruments[0].tag, "FT-101");
     }
 }

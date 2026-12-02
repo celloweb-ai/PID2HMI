@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Parser;
 use hmi_core::Exporter;
 use hmi_export_jointjs::JointJsExporter;
-use pid_dxf::{parse_dxf, DxfEntity};
+use pid_dxf::DxfEntity;
 use pid_isa::find_tags;
 use pid_model::{Decision, Instrument, PidModel};
 use std::path::Path;
@@ -108,12 +108,10 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Le o DXF (bytes fora de UTF-8 viram U+FFFD) e monta o modelo. Devolve tambem quantas
-/// tags repetidas foram ignoradas.
+/// Le o arquivo CAD (DXF ASCII/Binario ou DWG via mmap + acadrust) e monta o modelo.
+/// Devolve tambem quantas tags repetidas foram ignoradas.
 fn carregar_modelo(input: &str) -> Result<(PidModel, usize)> {
-    let bytes = std::fs::read(Path::new(input))?;
-    let conteudo = String::from_utf8_lossy(&bytes);
-    let dxf = parse_dxf(&conteudo)?;
+    let dxf = pid_dxf::parse_cad_file(Path::new(input))?;
     Ok(modelo_das_entidades(&dxf.entities))
 }
 
@@ -157,6 +155,7 @@ fn instrumentos_da_entidade(ent: &DxfEntity) -> Vec<Instrument> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pid_dxf::parse_dxf;
 
     fn modelo(dxf: &str) -> (PidModel, usize) {
         let desenho = parse_dxf(dxf).expect("DXF valido");

@@ -4,4 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+acadrust = "0.6.9"
+memmap2 = "0.9"
 thiserror = { workspace = true }
