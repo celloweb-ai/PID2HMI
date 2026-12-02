@@ -1,4 +1,5 @@
 mod domain;
+mod mapping;
 mod pdf;
 mod project_file;
 use domain::{Catalog, Mapping, Project};
@@ -34,12 +35,12 @@ enum Msg {
     Decision(&'static str), Open(Kind),
     Loaded(Kind, Result<Option<(String, String)>, String>),
     OpenPdf, PdfLoaded(Result<Option<Project>, String>),
-    Confirm, Cancel, Expand(bool), Map, Save(SaveKind),
+    Confirm, Cancel, Expand(bool), Map, Mapped(Result<Project, String>), Save(SaveKind),
     Saved(SaveKind, Result<bool, String>),
 }
 struct App {
     page: Page, pt: bool, dark: bool, project: Project,
-    registry: Vec<Mapping>, catalog: Catalog, query: String,
+    registry: Vec<Mapping>, mapping_index: mapping::Index, catalog: Catalog, query: String,
     selected: Option<usize>, status: String, events: Vec<String>,
     busy: bool, staged: Option<Project>, staged_from_disk: bool,
     expand: bool, dirty: bool,
@@ -48,8 +49,8 @@ impl Default for App {
     fn default() -> Self {
         Self {
             page: Page::Overview, pt: false, dark: true,
-            project: Project::default(), registry: vec![], catalog: Catalog::default(),
-            query: String::new(), selected: None, status: String::new(),
+            project: Project::default(), registry: vec![], mapping_index: mapping::Index::default(),
+            catalog: Catalog::default(), query: String::new(), selected: None, status: String::new(),
             events: vec![], busy: false, staged: None, staged_from_disk: false,
             expand: false, dirty: false,
         }
@@ -80,7 +81,7 @@ impl App {
                 }
             }
             Msg::Select(n) => { if self.ready() { self.selected = Some(n); } }
-            Msg::Expand(b) => self.expand = b,
+            Msg::Expand(b) => { if self.ready() { self.expand = b; } }
             Msg::Decision(d) => {
                 if self.ready() && matches!(d, "accepted" | "rejected" | "pending") {
                     if let Some(i) = self.selected.and_then(|n| self.project.instruments.get_mut(n)) {
@@ -129,10 +130,14 @@ impl App {
                             Kind::Project => project_file::decode(&content).map(|p| {
                                 self.staged = Some(p); self.staged_from_disk = true;
                             }),
-                            Kind::Registry => domain::registry(&content, &self.catalog).map(|r| { self.registry = r; }),
+                            Kind::Registry => domain::registry(&content, &self.catalog).and_then(|r| {
+                                let index = mapping::Index::new(&r)?;
+                                self.registry = r; self.mapping_index = index; Ok(())
+                            }),
                             Kind::Units => serde_json::from_str::<Catalog>(&content)
                                 .map_err(|e| e.to_string()).and_then(|c| {
-                                    c.validate()?; self.catalog = c; self.registry.clear(); Ok(())
+                                    c.validate()?; self.catalog = c; self.registry.clear();
+                                    self.mapping_index = mapping::Index::default(); Ok(())
                                 }),
                         };
                         match result {
@@ -155,10 +160,22 @@ impl App {
                 if !self.busy { self.staged = None; self.staged_from_disk = false; }
             }
             Msg::Map => {
-                if self.ready() {
-                    self.staged = Some(domain::enrich(&self.project, &self.registry, self.expand));
-                    self.staged_from_disk = false;
-                    self.log(self.t("Preview ready. Confirm replacement.", "Prévia pronta. Confirme a substituição.").into());
+                if !self.ready() { return Task::none(); }
+                self.busy = true;
+                self.log(self.t("Preparing bounded mapping preview…", "Preparando prévia de mapeamento com limites…").into());
+                return Task::perform(
+                    mapping::prepare(self.project.clone(), self.mapping_index.clone(), self.expand),
+                    Msg::Mapped,
+                );
+            }
+            Msg::Mapped(result) => {
+                self.busy = false;
+                match result {
+                    Ok(p) => {
+                        self.staged = Some(p); self.staged_from_disk = false;
+                        self.log(self.t("Mapping preview ready. Confirm replacement.", "Prévia de mapeamento pronta. Confirme a substituição.").into());
+                    }
+                    Err(e) => self.log(e),
                 }
             }
             Msg::Save(kind) => {
@@ -221,7 +238,7 @@ impl App {
         if self.dirty {
             body = body.push(text(self.t("Unsaved project changes. Save the complete project before closing or replacing it.", "Alterações não salvas. Salve o projeto completo antes de fechar ou substituí-lo.")));
         }
-        if self.busy { body = body.push(text(self.t("File operation in progress…", "Operação de arquivo em andamento…"))); }
+        if self.busy { body = body.push(text(self.t("Operation in progress…", "Operação em andamento…"))); }
         if let Some(p) = &self.staged {
             body = body.push(container(column![
                 text(format!("{}: {} · {}", self.t("Pending replacement — records", "Substituição pendente — registros"), p.instruments.len(), p.name)),
@@ -270,9 +287,13 @@ impl App {
                 c.into()
             }
             Page::Mapping => {
-                let mut c = column![text(self.t("Active rows only; no heuristics. Existing mappings preserved.", "Somente ativos; sem heurística. Vínculos existentes preservados.")), checkbox(self.expand).label(self.t("Expand multiple function/unit pairs", "Expandir múltiplos pares função/unidade")).on_toggle(Msg::Expand)].spacing(12);
+                let mut c = column![
+                    text(self.t("Active rows only; no heuristics. Existing mappings preserved.", "Somente ativos; sem heurística. Vínculos existentes preservados.")),
+                    text(self.t("Limits: 32 pairs/tag, 10000 output records, 50000 PDF sources, 8 MB compact data.", "Limites: 32 pares/tag, 10000 registros de saída, 50000 origens PDF, 8 MB de dados compactos.")),
+                    checkbox(self.expand).label(self.t("Expand multiple function/unit pairs", "Expandir múltiplos pares função/unidade")).on_toggle(Msg::Expand)
+                ].spacing(12);
                 for i in self.project.instruments.iter().filter(|i| i.function.is_empty()) {
-                    let matches = domain::candidates(&i.tag, &self.registry).iter().map(|m| format!("{} [{}]", m.function_tag_norm, m.unit_canonical)).collect::<Vec<_>>().join("; ");
+                    let matches = self.mapping_index.get(&i.tag).iter().map(|(f, u)| format!("{f} [{u}]")).collect::<Vec<_>>().join("; ");
                     c = c.push(text(format!("{} → {}", i.tag, matches)));
                 }
                 c.push(button(self.t("Prepare mapping preview", "Preparar prévia de vínculos")).on_press_maybe(ready.then_some(Msg::Map))).into()
@@ -369,5 +390,28 @@ mod tests {
         app.busy = true;
         let _ = app.update(Msg::Name("lost edit".into()));
         assert_eq!(app.project.name, "current");
+    }
+
+    #[test]
+    fn failed_mapping_preserves_current_project_and_dirty_state() {
+        let mut app = App::default();
+        app.project.name = "current".into();
+        app.dirty = true; app.busy = true;
+        let _ = app.update(Msg::Mapped(Err("limit exceeded".into())));
+        assert_eq!(app.project.name, "current");
+        assert!(app.dirty && app.staged.is_none() && !app.busy);
+    }
+
+    #[test]
+    fn mapping_result_requires_confirmation() {
+        let mut app = App::default();
+        app.project.name = "current".into();
+        app.busy = true;
+        let _ = app.update(Msg::Mapped(Ok(Project { name: "mapped".into(), instruments: vec![] })));
+        assert_eq!(app.project.name, "current");
+        assert!(app.staged.is_some() && !app.busy);
+        let _ = app.update(Msg::Confirm);
+        assert_eq!(app.project.name, "mapped");
+        assert!(app.dirty);
     }
 }
