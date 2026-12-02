@@ -33,3 +33,4 @@ csv = "1"
 pid-dxf = { path = "../../crates/pid-dxf" }
 pid-isa = { path = "../../crates/pid-isa" }
 pdf_oxide = "0.3.78"
+rstar = "0.14.0"

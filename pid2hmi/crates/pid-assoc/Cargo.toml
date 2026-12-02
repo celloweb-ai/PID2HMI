@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+pid-geom = { path = "../pid-geom" }
 pid-isa = { path = "../pid-isa" }
 pid-symbols = { path = "../pid-symbols" }
 pid-model = { path = "../pid-model" }
 serde = { workspace = true }
 serde_yaml = { workspace = true }
-anyhow = { workspace = true }
 thiserror = { workspace = true }

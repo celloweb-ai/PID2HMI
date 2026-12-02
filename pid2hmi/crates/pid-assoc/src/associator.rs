@@ -2,11 +2,26 @@
 
 use std::collections::HashMap;
 
+use pid_geom::{IndexedPoint, Point, PointIndex};
 use pid_isa::{normalize_tag_text, parse_tag, IsaTag};
 use pid_model::Decision;
 use pid_symbols::SymbolDictionary;
 
 use crate::{LinkError, LinkResult};
+
+/// Tag ISA posicionada no plano 2D do P&ID (coordenadas DXF/PDF).
+#[derive(Debug, Clone)]
+pub struct PositionedTag {
+    pub tag: IsaTag,
+    pub position: Point,
+}
+
+/// Simbolo P&ID posicionado no plano 2D com identificador do dicionario ISA.
+#[derive(Debug, Clone)]
+pub struct PositionedSymbol {
+    pub symbol_id: String,
+    pub position: Point,
+}
 
 #[derive(Debug, Clone)]
 pub struct TagSymbolLink {
@@ -80,6 +95,58 @@ impl TagSymbolAssociator {
         let link = TagSymbolLink::new(tag, symbol_id, confidence, trace);
         self.links.insert(key, link.clone());
         Ok(link)
+    }
+
+    /// Associa tags posicionadas aos simbolos mais proximos em `O((T + S) log S)` via R*-tree,
+    /// substituindo varreduras `O(T * S)`. Ignora simbolos fora do dicionario e distancias acima de `max_distance`.
+    pub fn associate_spatial(
+        &mut self,
+        tags: &[PositionedTag],
+        symbols: &[PositionedSymbol],
+        max_distance: f64,
+    ) -> Vec<TagSymbolLink> {
+        if !max_distance.is_finite() || max_distance < 0.0 || tags.is_empty() || symbols.is_empty()
+        {
+            return Vec::new();
+        }
+
+        let indexed_symbols: Vec<IndexedPoint<&str>> = symbols
+            .iter()
+            .filter(|s| {
+                s.position.is_finite() && self.dictionary.find_by_id(&s.symbol_id).is_some()
+            })
+            .map(|s| IndexedPoint::new(s.position, s.symbol_id.as_str()))
+            .collect();
+        if indexed_symbols.is_empty() {
+            return Vec::new();
+        }
+
+        let index = PointIndex::bulk_load(indexed_symbols);
+        let mut created = Vec::new();
+
+        for item in tags {
+            if !item.position.is_finite() {
+                continue;
+            }
+            let Some(nearest) = index.nearest(item.position) else {
+                continue;
+            };
+            let dist = item.position.distance_to(&nearest.point);
+            if dist > max_distance {
+                continue;
+            }
+            let confidence = if max_distance > f64::EPSILON {
+                (1.0 - (dist / max_distance) * 0.5).clamp(0.5, 1.0)
+            } else {
+                1.0
+            };
+            let trace = format!("rstar nearest (dist={dist:.2})");
+            if let Ok(link) = self.associate(item.tag.clone(), nearest.data, confidence, &trace) {
+                created.push(link);
+            }
+        }
+
+        created
     }
 
     /// Busca o link pelo codigo da tag (ex: "FT-101" ou "FT 101").
@@ -204,5 +271,45 @@ mod tests {
         a.set_decision("PT-102", Decision::Rejeitado).unwrap();
         assert_eq!(a.accepted().len(), 1);
         assert_eq!(a.rejected().len(), 1);
+    }
+
+    #[test]
+    fn associa_espacialmente_via_rstar_respeitando_raio_e_dicionario() {
+        let mut a = TagSymbolAssociator::new();
+        let tags = vec![
+            PositionedTag {
+                tag: parse_tag("FT-101").unwrap(),
+                position: Point::new(10.0, 10.0),
+            },
+            PositionedTag {
+                tag: parse_tag("PT-202").unwrap(),
+                position: Point::new(100.0, 100.0),
+            },
+            PositionedTag {
+                tag: parse_tag("TT-303").unwrap(),
+                position: Point::new(500.0, 500.0),
+            },
+        ];
+        let symbols = vec![
+            PositionedSymbol {
+                symbol_id: "UNKNOWN_ID".into(),
+                position: Point::new(10.5, 10.0),
+            },
+            PositionedSymbol {
+                symbol_id: "S26".into(),
+                position: Point::new(12.0, 10.0),
+            },
+            PositionedSymbol {
+                symbol_id: "S27".into(),
+                position: Point::new(101.0, 100.0),
+            },
+        ];
+
+        let links = a.associate_spatial(&tags, &symbols, 15.0);
+        assert_eq!(links.len(), 2);
+        assert_eq!(a.find_by_tag("FT-101").unwrap().symbol_id, "S26");
+        assert_eq!(a.find_by_tag("PT-202").unwrap().symbol_id, "S27");
+        assert!(a.find_by_tag("TT-303").is_none());
+        assert!(a.find_by_tag("FT-101").unwrap().confidence > 0.8);
     }
 }

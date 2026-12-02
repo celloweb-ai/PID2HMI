@@ -4,4 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+geo = { workspace = true }
 petgraph = { workspace = true }
+pid-geom = { path = "../pid-geom" }

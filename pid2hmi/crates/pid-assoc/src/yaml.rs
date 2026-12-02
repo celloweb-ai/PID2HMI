@@ -6,7 +6,7 @@ use pid_isa::IsaTag;
 use pid_model::Decision;
 use serde::{Deserialize, Serialize};
 
-use crate::{TagSymbolAssociator, TagSymbolLink};
+use crate::TagSymbolAssociator;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LinksFile {
