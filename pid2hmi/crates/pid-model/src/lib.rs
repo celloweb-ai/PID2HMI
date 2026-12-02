@@ -6,9 +6,9 @@ use thiserror::Error;
 pub mod instrument;
 pub mod model;
 
+pub use instrument::Decision;
 pub use instrument::Instrument;
 pub use model::PidModel;
-pub use instrument::Decision;
 
 #[derive(Debug, Error)]
 pub enum ModelError {

@@ -95,7 +95,9 @@ impl HmiCatalog {
             .iter()
             .filter(|s| {
                 s.system.eq_ignore_ascii_case(system)
-                    || s.also_systems.iter().any(|a| a.eq_ignore_ascii_case(system))
+                    || s.also_systems
+                        .iter()
+                        .any(|a| a.eq_ignore_ascii_case(system))
             })
             .collect()
     }
@@ -166,13 +168,20 @@ mod tests {
         assert!(c.by_system("fgs").iter().all(|s| s.system == "FGS"));
         let sdv = c.by_family("S07");
         assert_eq!(sdv.len(), 2);
-        assert!(c.by_family("S13").iter().any(|s| s.section == "10.8.9/10.8.10"));
+        assert!(c
+            .by_family("S13")
+            .iter()
+            .any(|s| s.section == "10.8.9/10.8.10"));
     }
 
     #[test]
     fn soft_cap_sem_familia_e_il_com_s34() {
         let c = HmiCatalog::embedded();
-        assert!(c.find_by_section("10.3.12").expect("10.3.12").families.is_empty());
+        assert!(c
+            .find_by_section("10.3.12")
+            .expect("10.3.12")
+            .families
+            .is_empty());
         assert_eq!(
             c.find_by_section("10.3.13").expect("10.3.13").families,
             vec!["S34".to_string()]
@@ -187,7 +196,11 @@ mod tests {
             assert!(s.families.iter().any(|f| f == "S34"), "{}", sec);
         }
         for sec in ["10.5.1", "10.6.1"] {
-            assert!(c.find_by_section(sec).expect(sec).families.is_empty(), "{}", sec);
+            assert!(
+                c.find_by_section(sec).expect(sec).families.is_empty(),
+                "{}",
+                sec
+            );
         }
     }
 
@@ -202,7 +215,13 @@ mod tests {
         for sec in ["10.5.3", "10.5.4", "10.5.7", "10.5.9", "10.6.1"] {
             assert!(fgs_ce.contains(&sec), "{}", sec);
         }
-        assert_eq!(c.find_by_section("10.5.4").expect("10.5.4").shape_files.len(), 3);
+        assert_eq!(
+            c.find_by_section("10.5.4")
+                .expect("10.5.4")
+                .shape_files
+                .len(),
+            3
+        );
         assert_eq!(
             c.find_by_section("10.6.4").expect("10.6.4").shape_files,
             vec!["FGS_VotingTxt_lib_h_pi_02.sha".to_string()]
@@ -213,10 +232,16 @@ mod tests {
     fn vinculos_inferidos_marcados() {
         let c = HmiCatalog::embedded();
         assert_eq!(
-            c.find_by_section("10.8.2").expect("10.8.2").inferred_families,
+            c.find_by_section("10.8.2")
+                .expect("10.8.2")
+                .inferred_families,
             vec!["S26".to_string(), "S34".to_string()]
         );
-        assert!(c.find_by_section("10.2.5").expect("10.2.5").inferred_families.is_empty());
+        assert!(c
+            .find_by_section("10.2.5")
+            .expect("10.2.5")
+            .inferred_families
+            .is_empty());
     }
 
     #[test]

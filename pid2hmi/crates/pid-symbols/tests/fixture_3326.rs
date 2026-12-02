@@ -119,7 +119,10 @@ fn mapeamento_das_cabecas_de_bomba() {
         .filter_map(|v| v.as_str())
         .collect();
     assert!(with_pi.is_disjoint(&grouped));
-    assert_eq!(with_pi.union(&grouped).copied().collect::<BTreeSet<&str>>(), keys);
+    assert_eq!(
+        with_pi.union(&grouped).copied().collect::<BTreeSet<&str>>(),
+        keys
+    );
 }
 
 #[test]
@@ -146,7 +149,11 @@ fn tabela_de_nivel_e_valores_de_ajuste() {
     let lt = &fx["tank"]["level_table_mm"];
     let vals: Vec<u64> = ["LAH", "NLL", "LAL", "LALL", "bottom_of_tank"]
         .iter()
-        .map(|k| lt[*k].as_u64().unwrap_or_else(|| panic!("nivel ausente: {}", k)))
+        .map(|k| {
+            lt[*k]
+                .as_u64()
+                .unwrap_or_else(|| panic!("nivel ausente: {}", k))
+        })
         .collect();
     assert!(vals.windows(2).all(|w| w[0] > w[1]), "{:?}", vals);
 
@@ -180,11 +187,24 @@ fn indicadores_de_override_batem_com_o_catalogo() {
         let def = cat
             .find_by_section(section)
             .unwrap_or_else(|| panic!("secao {} fora do catalogo", section));
-        assert_eq!(u64::from(def.page), sh["page"].as_u64().expect("page"), "{}", section);
-        let files: Vec<&str> = seq(&sh["files"]).iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(
+            u64::from(def.page),
+            sh["page"].as_u64().expect("page"),
+            "{}",
+            section
+        );
+        let files: Vec<&str> = seq(&sh["files"])
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
         let cat_files: Vec<&str> = def.shape_files.iter().map(|f| f.as_str()).collect();
         assert_eq!(files, cat_files, "{}", section);
         assert!(def.name.contains(abbr), "{} nao esta em {}", abbr, def.name);
-        assert_eq!(cat.abbreviation(abbr), ov["abbreviations"][abbr].as_str(), "{}", abbr);
+        assert_eq!(
+            cat.abbreviation(abbr),
+            ov["abbreviations"][abbr].as_str(),
+            "{}",
+            abbr
+        );
     }
 }

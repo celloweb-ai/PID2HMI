@@ -39,7 +39,8 @@ impl DxfEntity {
     }
 
     pub fn get_attribute(&self, key: &str) -> Option<&String> {
-        self.attributes.iter()
+        self.attributes
+            .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v)
     }

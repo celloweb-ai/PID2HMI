@@ -26,15 +26,23 @@ pub trait Exporter {
     fn target_name(&self) -> &str;
 
     /// Retorna os instrumentos filtrados conforme as opcoes.
-    fn filtered_instruments(&self, model: &PidModel, options: &ExportOptions) -> Vec<&pid_model::Instrument> {
-        model.instruments.iter().filter(|inst| {
-            if options.only_accepted && inst.decision != Some(Decision::Aceito) {
-                return false;
-            }
-            if options.skip_rejected && inst.decision == Some(Decision::Rejeitado) {
-                return false;
-            }
-            true
-        }).collect()
+    fn filtered_instruments<'a>(
+        &self,
+        model: &'a PidModel,
+        options: &ExportOptions,
+    ) -> Vec<&'a pid_model::Instrument> {
+        model
+            .instruments
+            .iter()
+            .filter(|inst| {
+                if options.only_accepted && inst.decision != Some(Decision::Aceito) {
+                    return false;
+                }
+                if options.skip_rejected && inst.decision == Some(Decision::Rejeitado) {
+                    return false;
+                }
+                true
+            })
+            .collect()
     }
 }

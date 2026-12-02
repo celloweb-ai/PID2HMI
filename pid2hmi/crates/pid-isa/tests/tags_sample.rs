@@ -214,6 +214,9 @@ fn letras_da_amostra_nao_geram_aviso_e_alarmes_so_do_lado_hmi() {
             }
         }
     }
-    let esperado: BTreeSet<String> = ["LAH", "LALL", "PAHH"].iter().map(|s| s.to_string()).collect();
+    let esperado: BTreeSet<String> = ["LAH", "LALL", "PAHH"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     assert_eq!(alarmes, esperado);
 }

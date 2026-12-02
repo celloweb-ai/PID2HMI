@@ -16,7 +16,9 @@ pub struct TraceabilityMatrix {
 
 impl TraceabilityMatrix {
     pub fn new() -> Self {
-        TraceabilityMatrix { entries: Vec::new() }
+        TraceabilityMatrix {
+            entries: Vec::new(),
+        }
     }
 
     /// Adiciona uma vinculacao tag -> simbolo -> tela.

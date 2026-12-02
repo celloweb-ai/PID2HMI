@@ -60,7 +60,8 @@ impl ScanOptions {
     }
 }
 
-const CANDIDATE: &str = r"\b([A-Z]{1,6}(?:/[A-Z]{1,6})*)[ \t]*-*[ \t]*(\d+[A-Z]?\d*(?:[ \t]*-+[ \t]*\d+[A-Z]?\d*)?)\b";
+const CANDIDATE: &str =
+    r"\b([A-Z]{1,6}(?:/[A-Z]{1,6})*)[ \t]*-*[ \t]*(\d+[A-Z]?\d*(?:[ \t]*-+[ \t]*\d+[A-Z]?\d*)?)\b";
 
 fn candidate_regex(ignore_case: bool) -> &'static Regex {
     static UPPER: OnceLock<Regex> = OnceLock::new();
@@ -95,7 +96,11 @@ fn fold(text: &str) -> (String, Vec<usize>) {
 }
 
 fn trailing_digits(bytes: &[u8]) -> usize {
-    bytes.iter().rev().take_while(|b| b.is_ascii_digit()).count()
+    bytes
+        .iter()
+        .rev()
+        .take_while(|b| b.is_ascii_digit())
+        .count()
 }
 
 /// O candidato que comeca em `start` segue um numero de linha? `last_end` e o fim da ultima
@@ -110,7 +115,11 @@ fn preceded_by_line_code(folded: &str, start: usize, last_end: Option<usize>) ->
         return false;
     }
     // "02-ASC": digito e hifen colados no candidato.
-    if before.len() == start && b[b.len() - 1] == b'-' && b.len() >= 2 && b[b.len() - 2].is_ascii_digit() {
+    if before.len() == start
+        && b[b.len() - 1] == b'-'
+        && b.len() >= 2
+        && b[b.len() - 2].is_ascii_digit()
+    {
         return true;
     }
     // "3326-002 VC1": dois numeros ligados por hifen logo antes do candidato.
@@ -199,7 +208,10 @@ mod tests {
         let m = find_tags("Ver LI-3326-17 agora, (PI-3326-41).");
         assert_eq!(codes(&m), vec!["LI-3326-17", "PI-3326-41"]);
         assert_eq!(m[0].span, 4..14);
-        assert_eq!(&"Ver LI-3326-17 agora, (PI-3326-41)."[m[1].span.clone()], "PI-3326-41");
+        assert_eq!(
+            &"Ver LI-3326-17 agora, (PI-3326-41)."[m[1].span.clone()],
+            "PI-3326-41"
+        );
     }
 
     #[test]
@@ -225,7 +237,10 @@ mod tests {
 
     #[test]
     fn codigo_de_linha_desligado_aceita_o_candidato() {
-        let opts = ScanOptions { reject_line_codes: false, ..ScanOptions::default() };
+        let opts = ScanOptions {
+            reject_line_codes: false,
+            ..ScanOptions::default()
+        };
         assert_eq!(codes(&find_tags_with("3326-002 VC1", &opts)), vec!["VC-1"]);
     }
 
@@ -261,15 +276,24 @@ mod tests {
     #[test]
     fn minusculas_so_com_a_opcao() {
         assert!(find_tags("li 3326-17").is_empty());
-        let opts = ScanOptions { allow_lowercase: true, ..ScanOptions::default() };
-        assert_eq!(codes(&find_tags_with("li 3326-17", &opts)), vec!["LI-3326-17"]);
+        let opts = ScanOptions {
+            allow_lowercase: true,
+            ..ScanOptions::default()
+        };
+        assert_eq!(
+            codes(&find_tags_with("li 3326-17", &opts)),
+            vec!["LI-3326-17"]
+        );
     }
 
     #[test]
     fn lista_de_letras_conhecidas_reforca_o_filtro() {
         let mut letters = BTreeSet::new();
         letters.insert("PI".to_string());
-        let opts = ScanOptions { function_letters: Some(letters), ..ScanOptions::default() };
+        let opts = ScanOptions {
+            function_letters: Some(letters),
+            ..ScanOptions::default()
+        };
         let m = find_tags_with("PI 3326-41 e VC1 FOO 12", &opts);
         assert_eq!(codes(&m), vec!["PI-3326-41"]);
     }

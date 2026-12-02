@@ -1,7 +1,7 @@
 //! Exportacao SVG generico.
 
-use hmi_core::{ExportOptions, Exporter};
 use anyhow::Result;
+use hmi_core::{ExportOptions, Exporter};
 use pid_model::{Decision, PidModel};
 
 pub struct SvgExporter;
@@ -81,7 +81,9 @@ mod tests {
     #[test]
     fn instrumento_gera_circle_e_texto() {
         let exporter = SvgExporter;
-        let svg = exporter.export(&modelo(vec![inst("FT-101", 100.0, 200.0)])).expect("deve exportar");
+        let svg = exporter
+            .export(&modelo(vec![inst("FT-101", 100.0, 200.0)]))
+            .expect("deve exportar");
         assert!(svg.contains("cx=\"100\""));
         assert!(svg.contains("cy=\"200\""));
         assert!(svg.contains("FT-101"));
@@ -91,7 +93,9 @@ mod tests {
 
     #[test]
     fn rotulo_usa_o_codigo_normalizado() {
-        let svg = SvgExporter.export(&modelo(vec![inst("LI 3326-17", 0.0, 0.0)])).expect("deve exportar");
+        let svg = SvgExporter
+            .export(&modelo(vec![inst("LI 3326-17", 0.0, 0.0)]))
+            .expect("deve exportar");
         assert!(svg.contains(">LI-3326-17</text>"));
         assert!(!svg.contains("LI 3326-17"));
     }
@@ -107,8 +111,13 @@ mod tests {
         let _ = m.add_instrument(rejeitado);
 
         let exporter = SvgExporter;
-        let options = ExportOptions { skip_rejected: true, ..Default::default() };
-        let svg = exporter.export_with_options(&m, &options).expect("deve exportar");
+        let options = ExportOptions {
+            skip_rejected: true,
+            ..Default::default()
+        };
+        let svg = exporter
+            .export_with_options(&m, &options)
+            .expect("deve exportar");
         assert!(svg.contains("FT-101"));
         assert!(!svg.contains("PT-102"));
     }
@@ -124,8 +133,13 @@ mod tests {
         let _ = m.add_instrument(aceito);
 
         let exporter = SvgExporter;
-        let options = ExportOptions { only_accepted: true, ..Default::default() };
-        let svg = exporter.export_with_options(&m, &options).expect("deve exportar");
+        let options = ExportOptions {
+            only_accepted: true,
+            ..Default::default()
+        };
+        let svg = exporter
+            .export_with_options(&m, &options)
+            .expect("deve exportar");
         assert!(!svg.contains("FT-101"));
         assert!(svg.contains("PT-102"));
     }
@@ -139,8 +153,13 @@ mod tests {
         let m = modelo(vec![inst]);
 
         let exporter = SvgExporter;
-        let options = ExportOptions { include_metadata: true, ..Default::default() };
-        let svg = exporter.export_with_options(&m, &options).expect("deve exportar");
+        let options = ExportOptions {
+            include_metadata: true,
+            ..Default::default()
+        };
+        let svg = exporter
+            .export_with_options(&m, &options)
+            .expect("deve exportar");
         assert!(svg.contains("circle"));
         assert!(svg.contains("0.85"));
         assert!(svg.contains("dxf"));

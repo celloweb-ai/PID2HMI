@@ -1,20 +1,17 @@
 //! Backend PDFium (feature `pdfium`).
 //!
-//! ATENCAO: este arquivo NAO foi compilado nem executado. Pontos a verificar
-//! na primeira compilacao:
-//! - nomes exatos de `PdfPathSegments::iter`, `PdfPathSegmentType` e `PdfPoints::value`;
-//! - se as coordenadas dos segmentos estao no espaco do objeto (aqui assume-se
-//!   que sim e aplica-se `path.matrix()`);
-//! - objetos `XObjectForm` (blocos achatados) NAO sao percorridos.
+//! A compatibilidade das APIs ainda precisa de validacao pelo CI.
+//! A extracao em tempo de execucao exige uma biblioteca PDFium compativel.
+//! Objetos `XObjectForm` (blocos achatados) NAO sao percorridos.
 
-use pdfium_render::prelude::{PdfPageObject, PdfPageObjectCommon, PdfPathSegmentType, Pdfium};
+use pdfium_render::prelude::{
+    PdfPageObject, PdfPageObjectCommon, PdfPageObjectsCommon, PdfPathSegmentType, Pdfium,
+};
 
 use crate::classify::classify_page;
 use crate::error::{PdfError, Result};
 use crate::path::{path_to_entities, Affine, PathSeg};
-use crate::types::{
-    Origin, PageStats, PdfDocument, PdfEntity, PdfEntityKind, PdfPage, SourceRef,
-};
+use crate::types::{Origin, PageStats, PdfDocument, PdfEntity, PdfEntityKind, PdfPage, SourceRef};
 
 fn bind() -> Result<Pdfium> {
     let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path("./"))
@@ -78,9 +75,7 @@ pub fn extract_with_pdfium(bytes: &[u8]) -> Result<PdfDocument> {
                         match seg.segment_type() {
                             PdfPathSegmentType::MoveTo => segs.push(PathSeg::MoveTo(x, y)),
                             PdfPathSegmentType::LineTo => segs.push(PathSeg::LineTo(x, y)),
-                            PdfPathSegmentType::BezierTo => {
-                                segs.push(PathSeg::BezierPoint(x, y))
-                            }
+                            PdfPathSegmentType::BezierTo => segs.push(PathSeg::BezierPoint(x, y)),
                             _ => {}
                         }
                         if seg.is_close() {
@@ -113,7 +108,10 @@ pub fn extract_with_pdfium(bytes: &[u8]) -> Result<PdfDocument> {
                 }
                 PdfPageObject::Image(image) => {
                     stats.image_objects += 1;
-                    if let (Ok(w), Ok(h)) = (image.width(), image.height()) {
+                    if let (Ok(w), Ok(h)) = (
+                        PdfPageObjectCommon::width(image),
+                        PdfPageObjectCommon::height(image),
+                    ) {
                         image_area += (w.value as f64) * (h.value as f64);
                     }
                 }

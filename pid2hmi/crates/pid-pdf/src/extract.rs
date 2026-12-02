@@ -3,9 +3,9 @@
 //! Sem a feature `pdfium` devolve `NotImplemented`. Com a feature, usa o
 //! backend PDFium (apenas caminho vetorial; sem OCR).
 
-use crate::error::Result;
 #[cfg(not(feature = "pdfium"))]
 use crate::error::PdfError;
+use crate::error::Result;
 use crate::types::PdfDocument;
 
 #[cfg(feature = "pdfium")]

@@ -55,7 +55,11 @@ fn main() -> Result<()> {
                 ignoradas
             );
         }
-        Commands::Convert { input, output, target } => {
+        Commands::Convert {
+            input,
+            output,
+            target,
+        } => {
             let (modelo, ignoradas) = carregar_modelo(&input)?;
             let texto = match target.as_str() {
                 "jointjs" => JointJsExporter::default().export(&modelo)?,
@@ -78,10 +82,27 @@ fn main() -> Result<()> {
             let conteudo = std::fs::read_to_string(&model)?;
             let modelo: PidModel = serde_json::from_str(&conteudo)?;
             let total = modelo.instruments.len();
-            let mapped = modelo.instruments.iter().filter(|i| !i.symbol.is_empty()).count();
+            let mapped = modelo
+                .instruments
+                .iter()
+                .filter(|i| !i.symbol.is_empty())
+                .count();
             let report = pid_report::ConferenceReport::new(total, mapped);
-            std::fs::write(&output, format!("total_tags={} mapped_tags={} coverage={:.2}%\n", total, mapped, report.coverage_percent()))?;
-            println!("Report: {} -> {} (coverage: {:.2}%)", model, output, report.coverage_percent());
+            std::fs::write(
+                &output,
+                format!(
+                    "total_tags={} mapped_tags={} coverage={:.2}%\n",
+                    total,
+                    mapped,
+                    report.coverage_percent()
+                ),
+            )?;
+            println!(
+                "Report: {} -> {} (coverage: {:.2}%)",
+                model,
+                output,
+                report.coverage_percent()
+            );
         }
     }
     Ok(())
@@ -144,7 +165,8 @@ mod tests {
 
     #[test]
     fn texto_vira_instrumento_com_posicao_e_camada() {
-        let (m, ignoradas) = modelo("  0\nTEXT\n  8\nINSTRUMENTS\n 10\n10.0\n 20\n20.0\n  1\nFT-101\n");
+        let (m, ignoradas) =
+            modelo("  0\nTEXT\n  8\nINSTRUMENTS\n 10\n10.0\n 20\n20.0\n  1\nFT-101\n");
         assert_eq!(ignoradas, 0);
         assert_eq!(m.instruments.len(), 1);
         let i = &m.instruments[0];
@@ -158,7 +180,9 @@ mod tests {
 
     #[test]
     fn mtext_com_varias_linhas_composta_e_codigo_de_linha() {
-        let (m, _) = modelo("  0\nMTEXT\n  8\nL\n 10\n1.0\n 20\n2.0\n  1\nFT-101\\PLG/LIT 3326-17\\P3326-002 VC1\n");
+        let (m, _) = modelo(
+            "  0\nMTEXT\n  8\nL\n 10\n1.0\n 20\n2.0\n  1\nFT-101\\PLG/LIT 3326-17\\P3326-002 VC1\n",
+        );
         let codigos: Vec<String> = m.instruments.iter().map(|i| i.full_code()).collect();
         assert_eq!(codigos, vec!["FT-101", "LG-3326-17", "LIT-3326-17"]);
         assert!(m.instruments.iter().all(|i| i.x == 1.0 && i.y == 2.0));
@@ -166,7 +190,8 @@ mod tests {
 
     #[test]
     fn atributo_vira_instrumento() {
-        let (m, _) = modelo("  0\nATTRIB\n  8\nI\n 10\n5.0\n 20\n6.0\n  2\nTAG\n  1\nLIT 3326-17\n");
+        let (m, _) =
+            modelo("  0\nATTRIB\n  8\nI\n 10\n5.0\n 20\n6.0\n  2\nTAG\n  1\nLIT 3326-17\n");
         assert_eq!(m.instruments.len(), 1);
         assert_eq!(m.instruments[0].full_code(), "LIT-3326-17");
     }
@@ -180,7 +205,8 @@ mod tests {
 
     #[test]
     fn entidades_sem_texto_nao_geram_instrumentos() {
-        let (m, ignoradas) = modelo("  0\nLINE\n  8\nPROCESS\n 10\n0.0\n 20\n0.0\n  0\nINSERT\n  2\nFT-101\n");
+        let (m, ignoradas) =
+            modelo("  0\nLINE\n  8\nPROCESS\n 10\n0.0\n 20\n0.0\n  0\nINSERT\n  2\nFT-101\n");
         assert!(m.instruments.is_empty());
         assert_eq!(ignoradas, 0);
     }

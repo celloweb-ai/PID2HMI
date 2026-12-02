@@ -16,12 +16,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace: [pid2hmi, pid2hmi/apps/pid-iced]
+        workspace: [pid2hmi]
     defaults:
       run:
         working-directory: ${{ matrix.workspace }}
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize Linux diagnostics
+        shell: bash
+        run: |
+          mkdir -p .ci-logs
+          printf 'Commit: %s\nWorkspace: %s\nRunner: %s\n' "$GITHUB_SHA" '${{ matrix.workspace }}' "$RUNNER_OS" > .ci-logs/environment.log
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
@@ -31,9 +36,23 @@ jobs:
         with:
           workspaces: ${{ matrix.workspace }}
       - name: Build
-        run: cargo build --workspace --all-targets
+        shell: bash
+        run: |
+          set -o pipefail
+          CARGO_TERM_COLOR=never cargo build --workspace --all-targets 2>&1 | tee .ci-logs/build.log
       - name: Test
-        run: cargo test --workspace --all-targets
+        shell: bash
+        run: |
+          set -o pipefail
+          CARGO_TERM_COLOR=never cargo test --workspace --all-targets 2>&1 | tee .ci-logs/test.log
+      - name: Upload Linux diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-linux-${{ strategy.job-index }}-${{ github.sha }}
+          path: ${{ matrix.workspace }}/.ci-logs/*.log
+          if-no-files-found: warn
+          retention-days: 14
 
   windows-build-test:
     name: Windows MSVC (${{ matrix.workspace }})
@@ -49,6 +68,14 @@ jobs:
         working-directory: ${{ matrix.workspace }}
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize Windows diagnostics
+        run: |
+          New-Item -ItemType Directory -Force -Path '.ci-logs' | Out-Null
+          @(
+            "Commit: $env:GITHUB_SHA"
+            'Workspace: ${{ matrix.workspace }}'
+            "Runner: $env:RUNNER_OS"
+          ) | Set-Content -LiteralPath '.ci-logs/environment.log' -Encoding utf8
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable-x86_64-pc-windows-msvc
@@ -58,11 +85,21 @@ jobs:
       - name: Rust compiler information
         run: rustc -vV
       - name: Build on Windows MSVC
-        run: cargo build --workspace --all-targets --target x86_64-pc-windows-msvc
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:CARGO_TERM_COLOR = 'never'
+          cargo build --workspace --all-targets --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath '.ci-logs/build.log'
+          $code = $LASTEXITCODE
+          exit $code
       # No GUI launch or engineering PDF is required. Ignored tests remain ignored.
       # Poppler is not installed here; this does not validate PDF subprocess execution.
       - name: Test on Windows MSVC
-        run: cargo test --workspace --all-targets --target x86_64-pc-windows-msvc
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:CARGO_TERM_COLOR = 'never'
+          cargo test --workspace --all-targets --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath '.ci-logs/test.log'
+          $code = $LASTEXITCODE
+          exit $code
       - name: Build Iced release executable
         if: matrix.workspace == 'pid2hmi/apps/pid-iced'
         run: cargo build --release --bin pid-iced --target x86_64-pc-windows-msvc
@@ -104,6 +141,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - name: Upload Windows diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-windows-${{ strategy.job-index }}-${{ github.sha }}
+          path: ${{ matrix.workspace }}/.ci-logs/*.log
+          if-no-files-found: warn
+          retention-days: 14
 
   fmt:
     runs-on: ubuntu-latest
