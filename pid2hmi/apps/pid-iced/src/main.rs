@@ -1,10 +1,12 @@
 mod domain;
+mod export;
 mod pdf;
 mod preview;
 mod quality;
 mod symbols;
 
 use domain::{Catalog, Mapping, Project};
+use export::{ExportTarget, ALL_TARGETS};
 use iced::widget::{
     button, canvas, checkbox, column, container, image, row, scrollable, text, text_input, Column,
 };
@@ -75,9 +77,11 @@ enum Msg {
     Cancel,
     Expand(bool),
     Map,
-    Save,
     Accepted(bool),
-    Saved(Result<bool, String>),
+    ExportSelectTarget(ExportTarget),
+    ExportIncludeMetadata(bool),
+    ExportRun,
+    ExportFinished(Result<Option<String>, String>),
     Preview(PreviewEvent),
     PreviewZoomIn,
     PreviewZoomOut,
@@ -107,6 +111,8 @@ struct App {
     staged: Option<Project>,
     expand: bool,
     accepted_only: bool,
+    export_target: ExportTarget,
+    export_include_metadata: bool,
     preview: PreviewState,
     preview_layout: Arc<PreviewLayout>,
     symbol_filter: SymbolFilter,
@@ -132,6 +138,8 @@ impl Default for App {
             staged: None,
             expand: false,
             accepted_only: true,
+            export_target: ExportTarget::FuxaSvg,
+            export_include_metadata: true,
             preview: PreviewState::default(),
             preview_layout: Arc::new(PreviewLayout::default()),
             symbol_filter: SymbolFilter::All,
@@ -335,24 +343,34 @@ impl App {
                     );
                 }
             }
-            Msg::Save => {
+            Msg::ExportSelectTarget(target) => {
+                self.export_target = target;
+            }
+            Msg::ExportIncludeMetadata(include) => {
+                self.export_include_metadata = include;
+            }
+            Msg::ExportRun => {
                 if self.busy {
                     return Task::none();
                 }
-                let mut p = self.project.clone();
-                if self.accepted_only {
-                    p.instruments.retain(|i| i.decision == "accepted");
-                }
                 self.busy = true;
-                return Task::perform(save_project_json(p), Msg::Saved);
+                return Task::perform(
+                    export::export_via_dialog(
+                        self.project.clone(),
+                        self.export_target,
+                        self.accepted_only,
+                        self.export_include_metadata,
+                    ),
+                    Msg::ExportFinished,
+                );
             }
-            Msg::Saved(result) => {
+            Msg::ExportFinished(result) => {
                 self.busy = false;
                 match result {
-                    Ok(true) => {
-                        self.log(self.t("Project JSON saved", "JSON do projeto salvo").into())
+                    Ok(Some(summary)) => {
+                        self.log(format!("{}: {summary}", self.t("Exported", "Exportado")))
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                     Err(e) => self.log(e),
                 }
             }
@@ -1045,19 +1063,7 @@ impl App {
                 )
                 .into()
             }
-            Page::Export => column![
-                checkbox(self.accepted_only)
-                    .label(self.t("Accepted only", "Somente aceitos"))
-                    .on_toggle(Msg::Accepted),
-                button(self.t("Save project JSON…", "Salvar JSON do projeto…"))
-                    .on_press_maybe((!self.busy).then_some(Msg::Save)),
-                text(self.t(
-                    "Desktop DTO JSON only; not CLI PidModel or previous Leptos JSON. Target exporters will be connected in Phase 3.",
-                    "Somente DTO JSON desktop; não é PidModel CLI nem JSON Leptos anterior. Exportadores de destino serão conectados na Fase 3."
-                ))
-            ]
-            .spacing(18)
-            .into(),
+            Page::Export => self.view_export(),
             Page::Activity => {
                 let mut c = Column::new().spacing(10);
                 for e in self.events.iter().rev() {
@@ -1232,6 +1238,75 @@ impl App {
             )
             .into()
     }
+
+    fn view_export(&self) -> Element<'_, Msg> {
+        let eligible = self
+            .project
+            .instruments
+            .iter()
+            .filter(|i| {
+                if self.accepted_only {
+                    i.decision == "accepted"
+                } else {
+                    i.decision != "rejected"
+                }
+            })
+            .count();
+
+        let mut target_list = Column::new().spacing(8);
+        for &target in ALL_TARGETS {
+            let marker = if target == self.export_target {
+                "●"
+            } else {
+                "○"
+            };
+            let label = if self.pt {
+                target.label_pt()
+            } else {
+                target.label_en()
+            };
+            target_list = target_list.push(
+                button(text(format!("{marker} {label}")))
+                    .on_press(Msg::ExportSelectTarget(target))
+                    .width(Length::Fill),
+            );
+        }
+
+        let action_label = if self.export_target.is_folder_bundle() {
+            self.t("Export bundle to folder…", "Exportar pacote para pasta…")
+        } else {
+            self.t("Export file…", "Exportar arquivo…")
+        };
+
+        column![
+            text(self.t(
+                "Choose a SCADA/HMI, DEXPI 2.0.1, report, or desktop JSON target. All serialization and file writes run off the UI thread.",
+                "Escolha o alvo SCADA/HMI, DEXPI 2.0.1, relatório ou JSON desktop. Toda serialização e gravação roda fora da thread principal da UI.",
+            )),
+            target_list,
+            text(self.export_target.technical_note(self.pt)).size(13),
+            row![
+                checkbox(self.accepted_only)
+                    .label(self.t("Accepted only", "Somente aceitos"))
+                    .on_toggle(Msg::Accepted),
+                checkbox(self.export_include_metadata)
+                    .label(self.t(
+                        "Include traceability metadata",
+                        "Incluir metadados de rastreabilidade"
+                    ))
+                    .on_toggle(Msg::ExportIncludeMetadata),
+            ]
+            .spacing(16),
+            text(format!(
+                "{}: {eligible} / {}",
+                self.t("Eligible instruments", "Instrumentos elegíveis"),
+                self.project.instruments.len()
+            )),
+            button(action_label).on_press_maybe((!self.busy).then_some(Msg::ExportRun)),
+        ]
+        .spacing(14)
+        .into()
+    }
 }
 async fn open_and_parse(kind: Kind, catalog: Catalog) -> Result<Option<LoadedPayload>, String> {
     let dialog = match kind {
@@ -1273,23 +1348,6 @@ async fn open_and_parse(kind: Kind, catalog: Catalog) -> Result<Option<LoadedPay
     .await
     .map_err(|e| format!("File worker failed / Worker de arquivo interrompido: {e}"))?
     .map(Some)
-}
-async fn save_project_json(project: Project) -> Result<bool, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .set_file_name("pid2hmi-project.json")
-        .add_filter("JSON", &["json"])
-        .save_file()
-        .await
-    else {
-        return Ok(false);
-    };
-    let bytes = tokio::task::spawn_blocking(move || {
-        serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| format!("JSON save worker failed: {e}"))??;
-    file.write(&bytes).await.map_err(|e| e.to_string())?;
-    Ok(true)
 }
 fn main() -> iced::Result {
     iced::application(App::default, App::update, App::view)
