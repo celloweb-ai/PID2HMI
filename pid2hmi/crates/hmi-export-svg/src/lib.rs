@@ -1,5 +1,5 @@
-//! Exportacao SVG generico.
+//! Exportação SVG genérico e SVG agrupado para AVEVA InTouch Industrial Graphics.
 
 pub mod svg_exporter;
 
-pub use svg_exporter::SvgExporter;
+pub use svg_exporter::{InTouchSvgExporter, SvgExporter};

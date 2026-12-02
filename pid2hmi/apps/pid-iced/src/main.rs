@@ -1,16 +1,20 @@
 mod domain;
+mod export;
 mod pdf;
 mod preview;
 mod quality;
+mod symbols;
 
 use domain::{Catalog, Mapping, Project};
+use export::{ExportTarget, ALL_TARGETS};
 use iced::widget::{
-    button, canvas, checkbox, column, container, row, scrollable, text, text_input, Column,
+    button, canvas, checkbox, column, container, image, row, scrollable, text, text_input, Column,
 };
 use iced::{Element, Length, Task, Theme};
 use preview::{PreviewCanvas, PreviewEvent, PreviewLayout, PreviewState, RenderedSvg};
 use quality::{QualityReport, UnitConflictKind};
 use std::sync::Arc;
+use symbols::{SymbolFilter, THIRD_PARTY_CREDITS};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Page {
@@ -41,7 +45,7 @@ const PAGES: [(Page, &str, &str); 13] = [
     (Page::Export, "Export", "Exportar"),
     (Page::Quality, "Quality", "Qualidade"),
     (Page::Activity, "Activity", "Atividade"),
-    (Page::Settings, "Settings & help", "Configurações e ajuda"),
+    (Page::Settings, "Settings & About", "Configurações e Sobre"),
 ];
 #[derive(Debug, Clone, Copy)]
 enum Kind {
@@ -73,9 +77,11 @@ enum Msg {
     Cancel,
     Expand(bool),
     Map,
-    Save,
     Accepted(bool),
-    Saved(Result<bool, String>),
+    ExportSelectTarget(ExportTarget),
+    ExportIncludeMetadata(bool),
+    ExportRun,
+    ExportFinished(Result<Option<String>, String>),
     Preview(PreviewEvent),
     PreviewZoomIn,
     PreviewZoomOut,
@@ -85,6 +91,10 @@ enum Msg {
     PreviewToggleVectors(bool),
     PreviewToggleGrid(bool),
     PreviewSvgRendered(u64, Result<RenderedSvg, String>),
+    SymbolFilterChanged(SymbolFilter),
+    SymbolSearch(String),
+    SymbolSelect(&'static str),
+    SymbolPreviewRendered(u64, Result<RenderedSvg, String>),
 }
 struct App {
     page: Page,
@@ -101,8 +111,15 @@ struct App {
     staged: Option<Project>,
     expand: bool,
     accepted_only: bool,
+    export_target: ExportTarget,
+    export_include_metadata: bool,
     preview: PreviewState,
     preview_layout: Arc<PreviewLayout>,
+    symbol_filter: SymbolFilter,
+    symbol_query: String,
+    selected_symbol_id: &'static str,
+    symbol_preview: Option<RenderedSvg>,
+    symbol_preview_rev: u64,
 }
 impl Default for App {
     fn default() -> Self {
@@ -121,8 +138,15 @@ impl Default for App {
             staged: None,
             expand: false,
             accepted_only: true,
+            export_target: ExportTarget::FuxaSvg,
+            export_include_metadata: true,
             preview: PreviewState::default(),
             preview_layout: Arc::new(PreviewLayout::default()),
+            symbol_filter: SymbolFilter::All,
+            symbol_query: String::new(),
+            selected_symbol_id: "fuxa-centrifugal-pump",
+            symbol_preview: None,
+            symbol_preview_rev: 0,
         }
     }
 }
@@ -167,6 +191,18 @@ impl App {
             |(r, res)| Msg::PreviewSvgRendered(r, res),
         )
     }
+    fn refresh_symbol_preview(&mut self) -> Task<Msg> {
+        let Some(sym) = symbols::find_symbol(self.selected_symbol_id) else {
+            self.symbol_preview = None;
+            return Task::none();
+        };
+        self.symbol_preview_rev = self.symbol_preview_rev.saturating_add(1);
+        let rev = self.symbol_preview_rev;
+        let svg = sym.svg.to_string();
+        Task::perform(preview::rasterize_svg_async(rev, svg, 220), |(r, res)| {
+            Msg::SymbolPreviewRendered(r, res)
+        })
+    }
     fn update(&mut self, message: Msg) -> Task<Msg> {
         match message {
             Msg::Nav(p) => {
@@ -178,6 +214,9 @@ impl App {
                     && !self.preview.rendering_svg
                 {
                     return self.refresh_preview();
+                }
+                if p == Page::Symbols && self.symbol_preview.is_none() {
+                    return self.refresh_symbol_preview();
                 }
             }
             Msg::Language => self.pt = !self.pt,
@@ -304,24 +343,34 @@ impl App {
                     );
                 }
             }
-            Msg::Save => {
+            Msg::ExportSelectTarget(target) => {
+                self.export_target = target;
+            }
+            Msg::ExportIncludeMetadata(include) => {
+                self.export_include_metadata = include;
+            }
+            Msg::ExportRun => {
                 if self.busy {
                     return Task::none();
                 }
-                let mut p = self.project.clone();
-                if self.accepted_only {
-                    p.instruments.retain(|i| i.decision == "accepted");
-                }
                 self.busy = true;
-                return Task::perform(save_project_json(p), Msg::Saved);
+                return Task::perform(
+                    export::export_via_dialog(
+                        self.project.clone(),
+                        self.export_target,
+                        self.accepted_only,
+                        self.export_include_metadata,
+                    ),
+                    Msg::ExportFinished,
+                );
             }
-            Msg::Saved(result) => {
+            Msg::ExportFinished(result) => {
                 self.busy = false;
                 match result {
-                    Ok(true) => {
-                        self.log(self.t("Project JSON saved", "JSON do projeto salvo").into())
+                    Ok(Some(summary)) => {
+                        self.log(format!("{}: {summary}", self.t("Exported", "Exportado")))
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                     Err(e) => self.log(e),
                 }
             }
@@ -383,6 +432,32 @@ impl App {
                     Err(e) => {
                         self.preview.rendered_svg = None;
                         self.preview.svg_error = Some(e);
+                    }
+                }
+            }
+            Msg::SymbolFilterChanged(filter) => {
+                self.symbol_filter = filter;
+                if let Some(first) = symbols::filtered_symbols(filter, &self.symbol_query).first() {
+                    self.selected_symbol_id = first.id;
+                    return self.refresh_symbol_preview();
+                }
+            }
+            Msg::SymbolSearch(q) => {
+                self.symbol_query = q;
+            }
+            Msg::SymbolSelect(id) => {
+                self.selected_symbol_id = id;
+                return self.refresh_symbol_preview();
+            }
+            Msg::SymbolPreviewRendered(rev, result) => {
+                if rev != self.symbol_preview_rev {
+                    return Task::none();
+                }
+                match result {
+                    Ok(rendered) => self.symbol_preview = Some(rendered),
+                    Err(e) => {
+                        self.symbol_preview = None;
+                        self.log(e);
                     }
                 }
             }
@@ -988,19 +1063,7 @@ impl App {
                 )
                 .into()
             }
-            Page::Export => column![
-                checkbox(self.accepted_only)
-                    .label(self.t("Accepted only", "Somente aceitos"))
-                    .on_toggle(Msg::Accepted),
-                button(self.t("Save project JSON…", "Salvar JSON do projeto…"))
-                    .on_press_maybe((!self.busy).then_some(Msg::Save)),
-                text(self.t(
-                    "Desktop DTO JSON only; not CLI PidModel or previous Leptos JSON. Target exporters will be connected in Phase 3.",
-                    "Somente DTO JSON desktop; não é PidModel CLI nem JSON Leptos anterior. Exportadores de destino serão conectados na Fase 3."
-                ))
-            ]
-            .spacing(18)
-            .into(),
+            Page::Export => self.view_export(),
             Page::Activity => {
                 let mut c = Column::new().spacing(10);
                 for e in self.events.iter().rev() {
@@ -1008,17 +1071,9 @@ impl App {
                 }
                 c.into()
             }
-            Page::Symbols => text(self.t(
-                "Symbol catalog integration scheduled for Phase 3; no certified ISA symbol library bundled.",
-                "Integração da biblioteca de símbolos prevista para a Fase 3; sem biblioteca ISA certificada incluída."
-            ))
-            .into(),
+            Page::Symbols => self.view_symbols(),
             Page::Preview => self.view_preview(),
-            Page::Settings => text(self.t(
-                "Language/theme are session settings. No telemetry or live plant connection. No accessibility certification. Preview uses resvg (Apache-2.0 OR MIT) and per-layer Iced Canvas caches.",
-                "Idioma/tema valem para a sessão. Sem telemetria ou conexão com a planta. Sem certificação de acessibilidade. A prévia usa resvg (Apache-2.0 OR MIT) e caches Iced Canvas por camada."
-            ))
-            .into(),
+            Page::Settings => self.view_settings(),
         };
         body = body.push(content).push(
             text(self.t(
@@ -1031,6 +1086,225 @@ impl App {
             scrollable(nav).height(Length::Fill),
             scrollable(body).width(Length::Fill).height(Length::Fill)
         ]
+        .into()
+    }
+
+    fn view_symbols(&self) -> Element<'_, Msg> {
+        let filtered = symbols::filtered_symbols(self.symbol_filter, &self.symbol_query);
+
+        let filters = row![
+            button(text(format!(
+                "{} {}",
+                if self.symbol_filter == SymbolFilter::All {
+                    "●"
+                } else {
+                    "○"
+                },
+                self.t("All", "Todos")
+            )))
+            .on_press(Msg::SymbolFilterChanged(SymbolFilter::All)),
+            button(text(format!(
+                "{} FUXA Shapes (MIT)",
+                if self.symbol_filter == SymbolFilter::FuxaShapes {
+                    "●"
+                } else {
+                    "○"
+                }
+            )))
+            .on_press(Msg::SymbolFilterChanged(SymbolFilter::FuxaShapes)),
+            button(text(format!(
+                "{} HMI Library (CC BY 4.0)",
+                if self.symbol_filter == SymbolFilter::HmiLibrary {
+                    "●"
+                } else {
+                    "○"
+                }
+            )))
+            .on_press(Msg::SymbolFilterChanged(SymbolFilter::HmiLibrary)),
+        ]
+        .spacing(10);
+
+        let mut list = Column::new().spacing(8);
+        for sym in &filtered {
+            let marker = if sym.id == self.selected_symbol_id {
+                "› "
+            } else {
+                "  "
+            };
+            let title = if self.pt { sym.name_pt } else { sym.name_en };
+            list = list.push(
+                button(text(format!(
+                    "{marker}{title} · {} [{}]",
+                    sym.category,
+                    sym.source.license()
+                )))
+                .on_press(Msg::SymbolSelect(sym.id))
+                .width(Length::Fill),
+            );
+        }
+        if filtered.is_empty() {
+            list = list.push(text(self.t(
+                "No symbols match the current filter.",
+                "Nenhum símbolo corresponde ao filtro atual.",
+            )));
+        }
+
+        let mut detail = Column::new().spacing(10).width(Length::Fill);
+        if let Some(sym) = symbols::find_symbol(self.selected_symbol_id) {
+            let title = if self.pt { sym.name_pt } else { sym.name_en };
+            detail = detail.push(text(title).size(20)).push(text(format!(
+                "ID: {} · {} · {}",
+                sym.id,
+                sym.category,
+                sym.source.label()
+            )));
+            if let Some(rendered) = &self.symbol_preview {
+                detail = detail.push(
+                    container(image(rendered.handle.clone()).width(180).height(180)).padding(8),
+                );
+            } else {
+                detail = detail.push(text(self.t(
+                    "Rendering SVG preview via resvg…",
+                    "Renderizando prévia SVG via resvg…",
+                )));
+            }
+            detail = detail
+                .push(text(sym.source.attribution()).size(12))
+                .push(
+                    text(self.t(
+                        "Permissive clean-room SVG library; no symbols scraped from official ANSI/ISA PDFs.",
+                        "Biblioteca SVG permissiva; nenhum símbolo foi extraído de PDFs oficiais ANSI/ISA.",
+                    ))
+                    .size(12),
+                );
+        }
+
+        column![
+            text(self.t(
+                "Embedded permissive SVG symbol library curated from FUXA Shapes (MIT) and HMI Library (CC BY 4.0).",
+                "Biblioteca embutida de símbolos SVG permissivos curada de FUXA Shapes (MIT) e HMI Library (CC BY 4.0).",
+            )),
+            filters,
+            text_input(
+                self.t(
+                    "Search symbols by name, category or license",
+                    "Buscar símbolos por nome, categoria ou licença",
+                ),
+                &self.symbol_query,
+            )
+            .on_input(Msg::SymbolSearch),
+            row![
+                scrollable(list).width(Length::FillPortion(5)).height(360),
+                container(detail).width(Length::FillPortion(5)).padding(12),
+            ]
+            .spacing(16),
+        ]
+        .spacing(14)
+        .into()
+    }
+
+    fn view_settings(&self) -> Element<'_, Msg> {
+        let mut credits = column![
+            text("P&Id2HMI · Desktop (MIT)").size(20),
+            text(self.t(
+                "Language and theme are session settings. No telemetry or live plant connection.",
+                "Idioma e tema valem para a sessão. Sem telemetria ou conexão ao vivo com a planta.",
+            )),
+            text(self.t(
+                "About, Credits & Third-Party Licenses",
+                "Sobre, Créditos e Licenças de Terceiros",
+            ))
+            .size(18),
+        ]
+        .spacing(10);
+
+        for (name, license, note) in THIRD_PARTY_CREDITS {
+            credits = credits.push(
+                column![
+                    text(format!("{name} ({license})")).size(14),
+                    text(*note).size(12),
+                ]
+                .spacing(2),
+            );
+        }
+
+        credits
+            .push(
+                text(self.t(
+                    "Compliance: 100% MIT-compatible dependencies (MIT, Apache-2.0, BSD, ISC, CC BY 4.0, unmodified MPL-2.0). Zero GPL/AGPL linked crates.",
+                    "Conformidade: dependências 100% compatíveis com MIT (MIT, Apache-2.0, BSD, ISC, CC BY 4.0, MPL-2.0 sem edição). Zero crates GPL/AGPL linkados.",
+                ))
+                .size(12),
+            )
+            .into()
+    }
+
+    fn view_export(&self) -> Element<'_, Msg> {
+        let eligible = self
+            .project
+            .instruments
+            .iter()
+            .filter(|i| {
+                if self.accepted_only {
+                    i.decision == "accepted"
+                } else {
+                    i.decision != "rejected"
+                }
+            })
+            .count();
+
+        let mut target_list = Column::new().spacing(8);
+        for &target in ALL_TARGETS {
+            let marker = if target == self.export_target {
+                "●"
+            } else {
+                "○"
+            };
+            let label = if self.pt {
+                target.label_pt()
+            } else {
+                target.label_en()
+            };
+            target_list = target_list.push(
+                button(text(format!("{marker} {label}")))
+                    .on_press(Msg::ExportSelectTarget(target))
+                    .width(Length::Fill),
+            );
+        }
+
+        let action_label = if self.export_target.is_folder_bundle() {
+            self.t("Export bundle to folder…", "Exportar pacote para pasta…")
+        } else {
+            self.t("Export file…", "Exportar arquivo…")
+        };
+
+        column![
+            text(self.t(
+                "Choose a SCADA/HMI, DEXPI 2.0.1, report, or desktop JSON target. All serialization and file writes run off the UI thread.",
+                "Escolha o alvo SCADA/HMI, DEXPI 2.0.1, relatório ou JSON desktop. Toda serialização e gravação roda fora da thread principal da UI.",
+            )),
+            target_list,
+            text(self.export_target.technical_note(self.pt)).size(13),
+            row![
+                checkbox(self.accepted_only)
+                    .label(self.t("Accepted only", "Somente aceitos"))
+                    .on_toggle(Msg::Accepted),
+                checkbox(self.export_include_metadata)
+                    .label(self.t(
+                        "Include traceability metadata",
+                        "Incluir metadados de rastreabilidade"
+                    ))
+                    .on_toggle(Msg::ExportIncludeMetadata),
+            ]
+            .spacing(16),
+            text(format!(
+                "{}: {eligible} / {}",
+                self.t("Eligible instruments", "Instrumentos elegíveis"),
+                self.project.instruments.len()
+            )),
+            button(action_label).on_press_maybe((!self.busy).then_some(Msg::ExportRun)),
+        ]
+        .spacing(14)
         .into()
     }
 }
@@ -1074,23 +1348,6 @@ async fn open_and_parse(kind: Kind, catalog: Catalog) -> Result<Option<LoadedPay
     .await
     .map_err(|e| format!("File worker failed / Worker de arquivo interrompido: {e}"))?
     .map(Some)
-}
-async fn save_project_json(project: Project) -> Result<bool, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .set_file_name("pid2hmi-project.json")
-        .add_filter("JSON", &["json"])
-        .save_file()
-        .await
-    else {
-        return Ok(false);
-    };
-    let bytes = tokio::task::spawn_blocking(move || {
-        serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| format!("JSON save worker failed: {e}"))??;
-    file.write(&bytes).await.map_err(|e| e.to_string())?;
-    Ok(true)
 }
 fn main() -> iced::Result {
     iced::application(App::default, App::update, App::view)

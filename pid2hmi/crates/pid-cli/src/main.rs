@@ -64,8 +64,11 @@ fn main() -> Result<()> {
             let texto = match target.as_str() {
                 "jointjs" => JointJsExporter::default().export(&modelo)?,
                 "svg" => hmi_export_svg::SvgExporter.export(&modelo)?,
+                "intouch" => hmi_export_svg::InTouchSvgExporter.export(&modelo)?,
+                "fuxa" => hmi_export_fuxa::FuxaExporter.export(&modelo)?,
                 "rapidscada" => hmi_export_rapidscada::MimExporter.export(&modelo)?,
                 "pivision" => hmi_export_pivision::PiVisionExporter.export(&modelo)?,
+                "dexpi" => pid_dexpi::DexpiExporter::default().export(&modelo)?,
                 _ => anyhow::bail!("target nao suportado: {}", target),
             };
             std::fs::write(&output, texto)?;

@@ -1,0 +1,14 @@
+[package]
+name = "hmi-export-fuxa"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Exportador de widgets SVG dinamicos para FUXA (>= 1.3.6, MIT)"
+
+[dependencies]
+anyhow = { workspace = true }
+pid-model = { path = "../pid-model" }
+hmi-core = { path = "../hmi-core" }
+
+[dev-dependencies]
+pid-isa = { path = "../pid-isa" }

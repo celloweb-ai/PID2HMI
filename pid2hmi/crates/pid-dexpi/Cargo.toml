@@ -1,0 +1,15 @@
+[package]
+name = "pid-dexpi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Serializador clean-room em Rust para DEXPI 2.0.1 XML usando quick-xml (MIT)"
+
+[dependencies]
+anyhow = { workspace = true }
+quick-xml = { workspace = true }
+pid-model = { path = "../pid-model" }
+hmi-core = { path = "../hmi-core" }
+
+[dev-dependencies]
+pid-isa = { path = "../pid-isa" }

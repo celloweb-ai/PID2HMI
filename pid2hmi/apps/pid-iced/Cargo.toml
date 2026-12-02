@@ -35,5 +35,14 @@ serde_json = "1"
 csv = "1"
 pid-dxf = { path = "../../crates/pid-dxf" }
 pid-isa = { path = "../../crates/pid-isa" }
+pid-model = { path = "../../crates/pid-model" }
+pid-dexpi = { path = "../../crates/pid-dexpi" }
+pid-report = { path = "../../crates/pid-report" }
+hmi-core = { path = "../../crates/hmi-core" }
+hmi-export-fuxa = { path = "../../crates/hmi-export-fuxa" }
+hmi-export-pivision = { path = "../../crates/hmi-export-pivision" }
+hmi-export-rapidscada = { path = "../../crates/hmi-export-rapidscada" }
+hmi-export-svg = { path = "../../crates/hmi-export-svg" }
+hmi-export-jointjs = { path = "../../crates/hmi-export-jointjs" }
 pdf_oxide = "0.3.78"
 rstar = "0.14.0"

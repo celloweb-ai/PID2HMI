@@ -13,6 +13,8 @@ pid-report = { path = "../pid-report" }
 hmi-core = { path = "../hmi-core" }
 hmi-export-jointjs = { path = "../hmi-export-jointjs" }
 hmi-export-svg = { path = "../hmi-export-svg" }
+hmi-export-fuxa = { path = "../hmi-export-fuxa" }
 hmi-export-rapidscada = { path = "../hmi-export-rapidscada" }
 hmi-export-pivision = { path = "../hmi-export-pivision" }
+pid-dexpi = { path = "../pid-dexpi" }
 serde_json = { workspace = true }
