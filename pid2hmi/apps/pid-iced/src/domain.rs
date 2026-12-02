@@ -230,7 +230,8 @@ pub fn parse_cad_file(path: &std::path::Path) -> Result<Project, String> {
 }
 
 /// Lê DXF ASCII (com ou sem `BLOCKS`) a partir de texto em memória.
-pub fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
+#[cfg(test)]
+fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
     let limit = max_cad_bytes();
     if source.len() as u64 > limit {
         return Err(format!(
