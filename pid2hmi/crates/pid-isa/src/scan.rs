@@ -63,6 +63,10 @@ impl ScanOptions {
 const CANDIDATE: &str =
     r"\b([A-Z]{1,6}(?:/[A-Z]{1,6})*)[ \t]*-*[ \t]*(\d+[A-Z]?\d*(?:[ \t]*-+[ \t]*\d+[A-Z]?\d*)?)\b";
 
+#[allow(
+    clippy::expect_used,
+    reason = "regex literal constante validada pelo teste candidate_regex_compiles_for_both_modes"
+)]
 fn candidate_regex(ignore_case: bool) -> &'static Regex {
     static UPPER: OnceLock<Regex> = OnceLock::new();
     static ANY: OnceLock<Regex> = OnceLock::new();
@@ -316,5 +320,11 @@ mod tests {
     fn texto_sem_tags() {
         assert!(find_tags("").is_empty());
         assert!(find_tags("WATER CLARIFIER STORAGE TANK").is_empty());
+    }
+
+    #[test]
+    fn candidate_regex_compiles_for_both_modes() {
+        assert!(candidate_regex(false).is_match("FT-101"));
+        assert!(candidate_regex(true).is_match("ft-101"));
     }
 }
