@@ -1,0 +1,203 @@
+name: Apply domain enums (one-off)
+on:
+  push:
+    branches: [chore/windows-only]
+    paths: [.github/workflows/apply-domain-enums.yml]
+permissions:
+  contents: write
+concurrency:
+  group: apply-domain-enums
+  cancel-in-progress: false
+jobs:
+  migrate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Require expected base and triggering branch
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/chore/windows-only') { throw 'Wrong branch' }
+          $parent = git rev-parse HEAD^
+          if ($parent -ne 'fff35a037f9ab770fd2c0f5afa69b60b364177a2') { throw 'Base changed; review migration again' }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+      - name: Migrate domain, UI, mapping, PDF and persistence
+        shell: python
+        run: |
+          from pathlib import Path
+          import re
+          root = Path('pid2hmi/apps/pid-iced/src')
+          files = {n: (root / n).read_text(encoding='utf-8') for n in ('domain.rs', 'main.rs', 'mapping.rs', 'pdf.rs', 'project_file.rs')}
+          def replace(name, old, new):
+              assert old in files[name], (name, old)
+              files[name] = files[name].replace(old, new)
+          enums = '''
+          #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+          #[serde(rename_all = "snake_case")]
+          pub enum Decision { Pending, Accepted, Rejected }
+          impl std::fmt::Display for Decision {
+              fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                  f.write_str(match self {
+                      Self::Pending => "pending",
+                      Self::Accepted => "accepted",
+                      Self::Rejected => "rejected",
+                  })
+              }
+          }
+          #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+          #[serde(rename_all = "snake_case")]
+          pub enum MappingStatus { Active, Struck, Future }
+          impl std::fmt::Display for MappingStatus {
+              fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                  f.write_str(match self {
+                      Self::Active => "active",
+                      Self::Struck => "struck",
+                      Self::Future => "future",
+                  })
+              }
+          }
+          impl std::str::FromStr for MappingStatus {
+              type Err = String;
+              fn from_str(value: &str) -> Result<Self, Self::Err> {
+                  match value.trim().to_lowercase().as_str() {
+                      "active" | "ativo" => Ok(Self::Active),
+                      "struck" | "tachado / excluído" => Ok(Self::Struck),
+                      "future" | "future scope" | "future scope (tachado)" => Ok(Self::Future),
+                      _ => Err("Unknown status / Status desconhecido".into()),
+                  }
+              }
+          }
+          '''
+          replace('domain.rs', 'use std::collections::HashSet;', 'use std::collections::HashSet;\n' + enums)
+          replace('domain.rs', 'pub decision: String,', 'pub decision: Decision,')
+          replace('domain.rs', 'pub status: String,', 'pub status: MappingStatus,')
+          raw = '''
+          #[derive(Deserialize)]
+          struct RawMapping {
+              tag_no_norm: String,
+              function_tag_norm: String,
+              unit_canonical: String,
+              description: String,
+              status: String,
+          }
+          '''
+          replace('domain.rs', 'pub fn registry(', raw + '\npub fn registry(')
+          replace('domain.rs', 'reader.deserialize::<Mapping>()', 'reader.deserialize::<RawMapping>()')
+          s = files['domain.rs']
+          start = s.index('        m.status = match m.status.trim()')
+          end = s.index('        out.push(m);', start) + len('        out.push(m);')
+          files['domain.rs'] = s[:start] + '''        let status = m.status.parse::<MappingStatus>()?;
+                  out.push(Mapping {
+                      tag_no_norm: m.tag_no_norm,
+                      function_tag_norm: m.function_tag_norm,
+                      unit_canonical: m.unit_canonical,
+                      description: m.description,
+                      status,
+                  });''' + s[end:]
+          replace('main.rs', 'use domain::{Catalog, Mapping, Project};', 'use domain::{Catalog, Decision, Mapping, Project};')
+          replace('mapping.rs', 'use crate::domain::{Mapping, Project};', 'use crate::domain::{Decision, Mapping, MappingStatus, Project};')
+          replace('pdf.rs', 'use crate::domain::{Instrument, Project};', 'use crate::domain::{Decision, Instrument, Project};')
+          replace('project_file.rs', 'use crate::domain::Project;', 'use crate::domain::{Decision, Project};')
+          replace('main.rs', "Decision(&'static str)", 'Decision(Decision)')
+          replace('main.rs', 'if self.ready() && matches!(d, "accepted" | "rejected" | "pending") {', 'if self.ready() {')
+          replace('main.rs', 'i.decision = d.into();', 'i.decision = d;')
+          replace('main.rs', 'match i.decision.as_str() {', 'match i.decision {')
+          replace('main.rs', '"accepted" => self.t', 'Decision::Accepted => self.t')
+          replace('main.rs', '"rejected" => self.t', 'Decision::Rejected => self.t')
+          replace('main.rs', '_ => self.t("Pending", "Pendente")', 'Decision::Pending => self.t("Pending", "Pendente")')
+          for value in ('accepted', 'rejected', 'pending'):
+              replace('main.rs', f'Msg::Decision("{value}")', f'Msg::Decision(Decision::{value.title()})')
+          replace('project_file.rs', '            || !matches!(i.decision.as_str(), "pending" | "accepted" | "rejected")\n', '')
+          old_test = '''        let mut p = project();
+                  p.instruments[0].decision = "acceptted".into();
+                  assert!(encode(&p, SaveKind::Project).is_err());
+                  assert!(decode(&serde_json::to_string(&p).unwrap()).is_err());
+                  let text = encode(&project(), SaveKind::Project).unwrap();'''
+          new_test = '''        let p = project();
+                  let legacy = serde_json::to_string(&p).unwrap();
+                  assert!(decode(&legacy.replace("accepted", "acceptted")).is_err());
+                  let text = encode(&p, SaveKind::Project).unwrap();
+                  assert!(decode(&text.replace("accepted", "acceptted")).is_err());'''
+          replace('project_file.rs', old_test, new_test)
+          for name, s in files.items():
+              for value in ('pending', 'accepted', 'rejected'):
+                  variant = f'Decision::{value.title()}'
+                  s = re.sub(r'(decision:\s*|\.decision = )"' + value + r'"\.into\(\)', lambda m: m[1] + variant, s)
+                  s = re.sub(r'(\.decision == )"' + value + r'"', lambda m: m[1] + variant, s)
+                  s = re.sub(r'(assert_eq!\([^;\n]*\.decision, )"' + value + r'"', lambda m: m[1] + variant, s)
+              for value in ('active', 'struck', 'future'):
+                  variant = f'MappingStatus::{value.title()}'
+                  s = re.sub(r'(status:\s*|\.status = )"' + value + r'"\.into\(\)', lambda m: m[1] + variant, s)
+                  s = re.sub(r'(\.status == )"' + value + r'"', lambda m: m[1] + variant, s)
+              files[name] = s
+          files['domain.rs'] += '''
+          #[cfg(test)]
+          mod enum_tests {
+              use super::*;
+              #[test]
+              fn decisions_keep_json_wire_values() {
+                  for (value, decision) in [("pending", Decision::Pending), ("accepted", Decision::Accepted), ("rejected", Decision::Rejected)] {
+                      let json = serde_json::to_string(&decision).unwrap();
+                      assert_eq!(json, format!("\\\"{value}\\\""));
+                      assert_eq!(serde_json::from_str::<Decision>(&json).unwrap(), decision);
+                  }
+              }
+              #[test]
+              fn unknown_decisions_are_rejected() {
+                  for value in ["acceptted", "Accepted", ""] {
+                      let json = serde_json::to_string(value).unwrap();
+                      assert!(serde_json::from_str::<Decision>(&json).is_err());
+                  }
+              }
+              #[test]
+              fn csv_status_aliases_are_preserved() {
+                  for (value, expected) in [(" Active ", MappingStatus::Active), ("ATIVO", MappingStatus::Active), ("struck", MappingStatus::Struck), ("tachado / excluído", MappingStatus::Struck), ("future", MappingStatus::Future), ("future scope", MappingStatus::Future), ("future scope (tachado)", MappingStatus::Future)] {
+                      assert_eq!(value.parse::<MappingStatus>().unwrap(), expected);
+                      let csv = format!("tag_no_norm,function_tag_norm,unit_canonical,description,status\\nPIT-9001-41,PI-9001-41,barg,test,{value}\\n");
+                      assert_eq!(registry(&csv, &Catalog::default()).unwrap()[0].status, expected);
+                  }
+                  assert!("unknown".parse::<MappingStatus>().is_err());
+                  assert!(registry("tag_no_norm,function_tag_norm,unit_canonical,description,status\\nPIT-9001-41,PI-9001-41,barg,test,unknown\\n", &Catalog::default()).is_err());
+              }
+              #[test]
+              fn statuses_keep_canonical_json_values() {
+                  for (value, status) in [("active", MappingStatus::Active), ("struck", MappingStatus::Struck), ("future", MappingStatus::Future)] {
+                      let json = serde_json::to_string(&status).unwrap();
+                      assert_eq!(serde_json::from_str::<String>(&json).unwrap(), value);
+                      assert_eq!(serde_json::from_str::<MappingStatus>(&json).unwrap(), status);
+                  }
+                  assert!(serde_json::from_str::<MappingStatus>("\\\"unknown\\\"").is_err());
+              }
+          }
+          '''
+          for name, s in files.items():
+              assert not re.search(r'decision:\s*String|status:\s*MappingStatus.*status:', s)
+              assert not re.search(r'\.decision\.as_str\(|\.decision\s*==\s*"|(?:decision:\s*|\.decision = )"', s), name
+              (root / name).write_text(s, encoding='utf-8', newline='\n')
+      - name: Format migrated workspace
+        run: cargo fmt --manifest-path pid2hmi/apps/pid-iced/Cargo.toml --all
+      - name: Verify formatting
+        run: cargo fmt --manifest-path pid2hmi/apps/pid-iced/Cargo.toml --all -- --check
+      - name: Compile and test all Iced targets on Windows MSVC
+        run: cargo test --manifest-path pid2hmi/apps/pid-iced/Cargo.toml --workspace --all-targets --target x86_64-pc-windows-msvc
+      - name: Commit only validated migration to the same branch
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/chore/windows-only') { throw 'Wrong branch' }
+          $allowed = @('pid2hmi/apps/pid-iced/src/domain.rs', 'pid2hmi/apps/pid-iced/src/main.rs', 'pid2hmi/apps/pid-iced/src/mapping.rs', 'pid2hmi/apps/pid-iced/src/pdf.rs', 'pid2hmi/apps/pid-iced/src/project_file.rs')
+          $changed = @(git diff --name-only)
+          foreach ($file in $changed) { if ($file -notin $allowed) { throw "Unexpected file: $file" } }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- $allowed
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { throw 'No migration changes' }
+          git commit -m 'refactor(iced): use typed decisions and mapping statuses'
+          if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+          git push origin HEAD:refs/heads/chore/windows-only
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed; do not force' }
