@@ -106,7 +106,7 @@ fn trailing_digits(bytes: &[u8]) -> usize {
 /// O candidato que comeca em `start` segue um numero de linha? `last_end` e o fim da ultima
 /// tag aceita: um candidato colado nela (`PIT 3326-41 PI 3326-42`) nao conta como codigo.
 fn preceded_by_line_code(folded: &str, start: usize, last_end: Option<usize>) -> bool {
-    let before = folded[..start].trim_end_matches(|c| c == ' ' || c == '\t');
+    let before = folded[..start].trim_end_matches([' ', '\t']);
     if last_end == Some(before.len()) {
         return false;
     }
