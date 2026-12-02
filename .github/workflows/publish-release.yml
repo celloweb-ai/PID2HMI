@@ -1,0 +1,122 @@
+name: Publish Windows Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.3.0)'
+        required: true
+      title:
+        description: 'Release title'
+        required: true
+      target_sha:
+        description: 'Target commit SHA for the release tag'
+        required: true
+      portable_run_id:
+        description: 'GitHub Actions CI run ID containing the portable Windows .zip artifact'
+        required: true
+      installers_run_id:
+        description: 'GitHub Actions Windows installers run ID containing NSIS .exe and WiX .msi artifacts'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download and verify Windows release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PORTABLE_RUN_ID: ${{ inputs.portable_run_id }}
+          INSTALLERS_RUN_ID: ${{ inputs.installers_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p raw/portable raw/installers dist
+
+          gh run download "$PORTABLE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "pid2hmi-iced-windows-x64-*" \
+            -D raw/portable
+
+          gh run download "$INSTALLERS_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "pid2hmi-windows-x64-installers-*" \
+            -D raw/installers
+
+          find raw/portable -type f \( -name "*.zip" -o -name "*.sha256" \) -exec cp -v {} dist/ \;
+          find raw/installers -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.sha256" -o -name "INSTALLER.md" \) -exec cp -v {} dist/ \;
+
+          echo "=== Verifying SHA256 checksums ==="
+          (
+            cd dist
+            for chk in *.sha256; do
+              tr -d '\r' < "$chk" | sha256sum -c -
+            done
+          )
+          ls -lh dist/
+
+      - name: Publish GitHub Release with verified Windows assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TITLE: ${{ inputs.title }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+          PORTABLE_RUN_ID: ${{ inputs.portable_run_id }}
+          INSTALLERS_RUN_ID: ${{ inputs.installers_run_id }}
+        run: |
+          set -euo pipefail
+
+          EXE_FILE="$(basename "$(find dist -maxdepth 1 -name '*-setup.exe' | head -n 1)")"
+          MSI_FILE="$(basename "$(find dist -maxdepth 1 -name '*.msi' | head -n 1)")"
+          ZIP_FILE="$(basename "$(find dist -maxdepth 1 -name '*.zip' | head -n 1)")"
+
+          EXE_SHA="$(tr -d '\r' < "dist/${EXE_FILE}.sha256" | awk '{print $1}')"
+          MSI_SHA="$(tr -d '\r' < "dist/${MSI_FILE}.sha256" | awk '{print $1}')"
+          ZIP_SHA="$(tr -d '\r' < "dist/${ZIP_FILE}.sha256" | awk '{print $1}')"
+
+          EXE_SIZE="$(du -h "dist/${EXE_FILE}" | awk '{print $1}')"
+          MSI_SIZE="$(du -h "dist/${MSI_FILE}" | awk '{print $1}')"
+          ZIP_SIZE="$(du -h "dist/${ZIP_FILE}" | awk '{print $1}')"
+
+          cat > release-notes.md <<EOF
+          ## Pacotes Windows x64 verificados (\`${TARGET_SHA:0:7}\`)
+
+          | Formato | Arquivo | Tamanho | SHA256 |
+          |---|---|---|---|
+          | **Instalador NSIS (\`.exe\`)** | \`${EXE_FILE}\` | ${EXE_SIZE} | \`${EXE_SHA}\` |
+          | **Instalador Corporativo WiX (\`.msi\`)** | \`${MSI_FILE}\` | ${MSI_SIZE} | \`${MSI_SHA}\` |
+          | **Versão Portátil (\`.zip\`)** | \`${ZIP_FILE}\` | ${ZIP_SIZE} | \`${ZIP_SHA}\` |
+
+          ### Destaques da versão
+          - **Gerenciamento completo da Base de Tags via Excel (\`.xlsx\`)** (crate modular \`pid-tags\`, licença MIT): importação com mapeamento dinâmico de colunas (\`calamine\`), validação estrita de alarmes \`LL < L < H < HH\` e marcadores \`"X"\`, exportação e reimportação round-trip (\`rust_xlsxwriter\`), modelo padrão para download, CRUD manual, persistência local e auditoria.
+          - **Telas HMI Normalizadas (ISA-101 SVG)** geradas diretamente a partir da Base de Tags + sincronização de projetos DXF/PDF/OCR.
+          - **Qualidade CI**: \`cargo fmt\`, \`cargo build\`, \`cargo test\` e \`cargo clippy --workspace --all-targets -- -D warnings\` validados em Linux e Windows MSVC.
+
+          ### Origem dos artefatos
+          - Instaladores NSIS + WiX (smoke-test silencioso \`msiexec\` aprovado): Actions run \`${INSTALLERS_RUN_ID}\`
+          - Portátil Windows x64: Actions run \`${PORTABLE_RUN_ID}\`
+
+          > Binários compilados em \`windows-latest\` (\`x86_64-pc-windows-msvc\`) sem assinatura digital corporativa (uso para revisão de engenharia).
+          EOF
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-notes.md
+            gh release upload "$RELEASE_TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$TARGET_SHA" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-notes.md
+          fi
+
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '{url, assets: [.assets[] | {name, size}]}'
