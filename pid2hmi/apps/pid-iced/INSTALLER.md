@@ -1,38 +1,39 @@
-# Instalador Windows com cargo-bundle
+# Instaladores Windows com cargo-packager
 
-Este empacotamento e experimental. A configuracao nao comprova um build bem-sucedido: confira a primeira execucao do workflow antes de distribuir o MSI.
+Este guia documenta a geracao dos instaladores Windows (NSIS `.exe` e WiX `.msi`) do `pid-iced` usando `cargo-packager` `0.11.8` (licenca MIT/Apache-2.0), substituindo o `cargo-bundle` anterior.
 
 ## Geracao local
 
 Requisitos: Windows x64, Rust MSVC estavel e ferramentas C++/Windows SDK. Na pasta `pid2hmi/apps/pid-iced`, execute:
 
 ```powershell
-cargo install cargo-bundle --version 0.12.0 --locked
+cargo install cargo-packager --version 0.11.8 --locked
 cargo test --workspace --all-targets --target x86_64-pc-windows-msvc
 cargo build --release --bin pid-iced --target x86_64-pc-windows-msvc
-cargo bundle --release --bin pid-iced --target x86_64-pc-windows-msvc --format msi --binary-path target/x86_64-pc-windows-msvc/release/pid-iced.exe
+cargo packager --release --target x86_64-pc-windows-msvc --formats nsis,wix --out-dir target/packager --binaries-dir target/x86_64-pc-windows-msvc/release
 ```
 
-Procure o `.msi` em `target/x86_64-pc-windows-msvc/release/bundle/`. O identificador `io.github.celloweb-ai.pid2hmi` e estavel e nao deve ser alterado arbitrariamente entre versoes. A versao vem de `[package].version`.
+Os instaladores sao gerados em `target/packager/`. O identificador `io.github.celloweb-ai.pid2hmi` em `[package.metadata.packager]` e estavel e nao deve ser alterado arbitrariamente entre versoes. A versao vem de `[package].version`.
+
+Recursos adicionais e eventuais DLLs nativas (como `pdfium.dll` em fases futuras) devem ser declarados na lista `resources` de `[package.metadata.packager]` em `Cargo.toml`, sendo instalados ao lado do executavel `pid-iced.exe`.
+
+## Licenca e politicas
+
+- `cargo-packager 0.11.8` e distribuido sob MIT/Apache-2.0.
+- O empacotamento NSIS (`.exe`) e WiX v3 (`.msi`, MS-RL) nao utiliza `cargo-bundle --features windows-signing` (GPL) nem WiX v6/v7 (OSMF EULA).
+- Nenhuma assinatura digital comercial e aplicada nesta entrega.
 
 ## GitHub Actions
 
-O workflow `Windows MSI installer (experimental)` executa em pushes e pull requests para `main`, e tambem aceita disparo manual. Ele roda os testes do workspace Iced, compila em release, gera o MSI e verifica os codigos de saida de uma instalacao e desinstalacao silenciosas em um runner descartavel.
+O workflow `Windows installers (cargo-packager)` (`.github/workflows/installer-windows.yml`) e acionado manualmente via `workflow_dispatch`, com o parametro opcional `formats` (`nsis,wix`, `nsis` ou `wix`). Ele executa os testes do workspace Iced, compila o binario em release, empacota os instaladores com `cargo-packager 0.11.8`, gera checksums SHA-256 e realiza um smoke test de instalacao/desinstalacao silenciosa do `.msi` via `msiexec.exe`.
 
-Somente depois dessas etapas passarem, publica o MSI, seu checksum SHA-256 e este guia como artefato da execucao, com retencao de 14 dias. Os logs do Windows Installer sao enviados separadamente quando existirem, inclusive em caso de falha.
-
-Esse smoke test nao verifica a interface, atalhos, importacao PDF, atualizacao de versoes anteriores, todos os arquivos instalados ou compatibilidade em outra maquina. Ele tambem nao exige que os jobs do workflow CI separado tenham passado.
+Os artefatos e logs de diagnostico ficam disponiveis na execucao por 14 dias.
 
 ## Instalacao e limites
 
-Extraia o artefato baixado do Actions. Antes de executar o instalador, compare o resultado de `Get-FileHash -Algorithm SHA256` com o arquivo `.sha256`. O checksum verifica integridade, nao autentica o publicador.
+Extraia o artefato baixado do Actions e verifique a integridade com `Get-FileHash -Algorithm SHA256` comparando com o arquivo `.sha256` correspondente.
 
-Execute o `.msi` no Windows e acompanhe as instrucoes. A elevacao de privilegios pode ser solicitada. A primeira versao ainda precisa de validacao manual de instalacao, abertura, desinstalacao e atualizacao em uma maquina de teste.
-
-O instalador e o executavel nao possuem assinatura digital; o Windows pode exibir avisos de publicador desconhecido. Nao desative mecanismos de seguranca para contornar avisos.
-
-Poppler nao e incluido nem instalado automaticamente e o PATH nao e alterado para ele. Para importar PDF textual, instale `pdftotext` e suas DLLs conforme `PDF_IMPORT.md`. Nenhum PDF de engenharia e distribuido.
-
-O workflow existente `CI` e seu ZIP continuam separados e inalterados. Este workflow nao cria tags, nao publica GitHub Releases e nao inclui certificado de assinatura ou segredos.
-
-Referencia da ferramenta: https://docs.rs/crate/cargo-bundle/0.12.0
+- O instalador NSIS usa `installMode = "currentUser"` por padrao (sem exigir privilegios de administrador).
+- O instalador MSI pode solicitar elevacao de privilegios conforme a politica da maquina.
+- Poppler nao e incluido no instalador. Para importar PDF textual enquanto a extracao nativa da Fase 2 nao for concluida, instale `pdftotext` e suas DLLs conforme `PDF_IMPORT.md`.
+- Referencia: https://crates.io/crates/cargo-packager/0.11.8
