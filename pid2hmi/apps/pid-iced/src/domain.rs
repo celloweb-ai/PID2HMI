@@ -168,27 +168,32 @@ pub fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
         name: name.into(),
         instruments: vec![],
     };
-    let mut seen = HashSet::new();
     for entity in drawing.entities {
         if let Some(content) = entity.text_content() {
+            // A repeated tag in another entity is a separate reviewable occurrence.
+            let mut seen_in_entity = HashSet::new();
             for found in pid_isa::find_tags(&content) {
                 let tag = found.tag.full_code();
-                if seen.insert(tag.clone()) {
-                    if out.instruments.len() >= 2000 {
-                        return Err("Maximum 2000 candidates / Máximo de 2000 candidatas".into());
-                    }
-                    out.instruments.push(Instrument {
-                        tag,
-                        function: String::new(),
-                        unit: String::new(),
-                        decision: "pending".into(),
-                        layer: entity.layer.clone(),
-                        handle: entity.handle.clone(),
-                        x: entity.start_x,
-                        y: entity.start_y,
-                        pdf_sources: Vec::new(),
-                    });
+                if !seen_in_entity.insert(tag.clone()) {
+                    continue;
                 }
+                if out.instruments.len() >= 2000 {
+                    return Err(
+                        "Maximum 2000 candidate occurrences / Máximo de 2000 ocorrências candidatas"
+                            .into(),
+                    );
+                }
+                out.instruments.push(Instrument {
+                    tag,
+                    function: String::new(),
+                    unit: String::new(),
+                    decision: "pending".into(),
+                    layer: entity.layer.clone(),
+                    handle: entity.handle.clone(),
+                    x: entity.start_x,
+                    y: entity.start_y,
+                    pdf_sources: Vec::new(),
+                });
             }
         }
     }
@@ -200,6 +205,11 @@ pub fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn occurrence(handle: &str, layer: &str, x: usize, tag: &str) -> String {
+        format!("0\nTEXT\n5\n{handle}\n8\n{layer}\n10\n{x}\n20\n20\n1\n{tag}\n")
+    }
+
     #[test]
     fn units_preserve_reference() {
         let c = Catalog::default();
@@ -209,6 +219,7 @@ mod tests {
         assert!(c.normalize("BARG").is_none());
         assert_eq!(c.normalize("").unwrap(), "");
     }
+
     #[test]
     fn conflicting_alias_rejected() {
         let c = Catalog {
@@ -219,6 +230,7 @@ mod tests {
         };
         assert!(c.validate().is_err());
     }
+
     #[test]
     fn expansion_is_explicit() {
         let project = parse_dxf("demo", "0\nTEXT\n1\nPIT-9001-41\n0\nEOF\n").unwrap();
@@ -228,6 +240,7 @@ mod tests {
             .is_empty());
         assert_eq!(enrich(&project, &rows, true).instruments.len(), 2);
     }
+
     #[test]
     fn future_excluded() {
         let m = Mapping {
@@ -238,5 +251,53 @@ mod tests {
             status: "future".into(),
         };
         assert!(candidates("PIT-1", &[m]).is_empty());
+    }
+
+    #[test]
+    fn repeated_dxf_tags_preserve_entity_provenance() {
+        let source = occurrence("A1", "L1", 10, "PIT-9001-41")
+            + &occurrence("A2", "L2", 30, "PIT-9001-41")
+            + "0\nEOF\n";
+        let p = parse_dxf("repeated", &source).unwrap();
+        assert_eq!(p.instruments.len(), 2);
+        assert_eq!(p.instruments[0].tag, p.instruments[1].tag);
+        assert_eq!(p.instruments[0].handle, "A1");
+        assert_eq!(p.instruments[1].handle, "A2");
+        assert_eq!(p.instruments[0].layer, "L1");
+        assert_eq!(p.instruments[1].layer, "L2");
+        assert_eq!(p.instruments[0].x, Some(10.0));
+        assert_eq!(p.instruments[1].x, Some(30.0));
+        assert!(p.instruments.iter().all(|i| i.decision == "pending"));
+    }
+
+    #[test]
+    fn repeated_tag_mentions_within_one_entity_do_not_duplicate_rows() {
+        let source = occurrence("A1", "L1", 10, "PIT-9001-41 PIT-9001-41")
+            + "0\nEOF\n";
+        assert_eq!(parse_dxf("same-entity", &source).unwrap().instruments.len(), 1);
+    }
+
+    #[test]
+    fn occurrence_limit_applies_even_when_tags_are_identical() {
+        let source = (0..2001)
+            .map(|n| occurrence(&format!("{n:X}"), "L1", n, "PIT-9001-41"))
+            .collect::<String>()
+            + "0\nEOF\n";
+        assert!(source.len() < 2_000_000);
+        assert!(parse_dxf("too-many", &source).is_err());
+    }
+
+    #[test]
+    fn dxf_occurrences_survive_json_round_trip() {
+        let source = occurrence("A1", "L1", 10, "PIT-9001-41")
+            + &occurrence("A2", "L2", 30, "PIT-9001-41")
+            + "0\nEOF\n";
+        let p = parse_dxf("repeated", &source).unwrap();
+        let json = serde_json::to_string(&p).unwrap();
+        let restored: Project = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.instruments.len(), 2);
+        assert_eq!(restored.instruments[1].handle, "A2");
+        assert_eq!(restored.instruments[1].layer, "L2");
+        assert_eq!(restored.instruments[1].x, Some(30.0));
     }
 }
