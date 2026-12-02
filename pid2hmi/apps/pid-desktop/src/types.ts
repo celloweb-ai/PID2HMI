@@ -1,0 +1,295 @@
+export type AlarmLimit = { kind: "Value"; value: number } | { kind: "Configured" };
+
+export interface AlarmLimits {
+  ll: AlarmLimit | null;
+  l: AlarmLimit | null;
+  h: AlarmLimit | null;
+  hh: AlarmLimit | null;
+}
+
+export interface PdfSource {
+  page: number;
+  bbox: [number, number, number, number];
+  page_size: [number, number];
+  coordinates: string;
+  raw_text: string;
+  method: string;
+}
+
+export interface Instrument {
+  tag: string;
+  function: string;
+  unit: string;
+  description?: string;
+  alarms?: AlarmLimits | null;
+  assignment_source?: string;
+  decision: "accepted" | "rejected" | "pending" | string;
+  layer: string;
+  handle: string;
+  x: number | null;
+  y: number | null;
+  pdf_sources?: PdfSource[];
+}
+
+export interface Project {
+  name: string;
+  instruments: Instrument[];
+}
+
+export interface UnitEntry {
+  canonical: string;
+  aliases: string[];
+}
+
+export interface Catalog {
+  units: UnitEntry[];
+}
+
+export interface MappingRow {
+  tag_no_norm: string;
+  function_tag_norm: string;
+  unit_canonical: string;
+  description: string;
+  status: string;
+}
+
+export interface AutoAssignReport {
+  total: number;
+  from_tag_db: number;
+  from_registry: number;
+  from_isa_heuristic: number;
+  unresolved: number;
+  functions_assigned: number;
+  units_assigned: number;
+}
+
+export type UnitConflictKind =
+  | { kind: "unknown_or_non_canonical"; assigned: string; canonical: string | null }
+  | { kind: "registry_ambiguity"; units: string[] }
+  | { kind: "registry_mismatch"; assigned: string; registry_units: string[] }
+  | { kind: "missing_unit_on_accepted" };
+
+export interface UnitConflict {
+  index: number;
+  tag: string;
+  function: string;
+  kind: UnitConflictKind;
+}
+
+export interface OrphanTag {
+  index: number;
+  tag: string;
+  layer: string;
+  missing_in_registry: boolean;
+}
+
+export interface QualityReport {
+  total: number;
+  accepted: number;
+  rejected: number;
+  pending: number;
+  mapped: number;
+  registry_loaded: boolean;
+  orphans: OrphanTag[];
+  orphans_missing_in_registry: number;
+  unit_conflicts: UnitConflict[];
+}
+
+export interface PreviewItem {
+  index: number;
+  tag: string;
+  function: string;
+  unit: string;
+  description: string;
+  alarms_summary: string;
+  assignment_source: string;
+  decision: string;
+  layer: string;
+  x: number;
+  y: number;
+}
+
+export interface PreviewData {
+  width: number;
+  height: number;
+  layers: string[];
+  items: PreviewItem[];
+}
+
+export type TagStatus = "Active" | "Inactive" | "Struck" | "Future" | { Custom: string };
+
+export interface TagRecord {
+  tag: string;
+  description: string;
+  engineering_unit: string;
+  alarms: AlarmLimits;
+  updated_at: string;
+  origin: string;
+  status: TagStatus;
+  extra_columns: Record<string, string>;
+}
+
+export interface RowError {
+  row_number: number;
+  tag: string;
+  column: string;
+  message: string;
+}
+
+export interface AuditEntry {
+  timestamp: string;
+  user: string;
+  file_name: string;
+  sheet_name: string;
+  mode: "Merge" | "Replace";
+  inserted: number;
+  updated: number;
+  rejected: number;
+  errors: RowError[];
+}
+
+export interface ImportReport {
+  file_name: string;
+  sheet_name: string;
+  mode: "Merge" | "Replace";
+  inserted: number;
+  updated: number;
+  rejected: number;
+  total_tags_after: number;
+  errors: RowError[];
+}
+
+export interface AppSnapshot {
+  project: Project;
+  can_undo: boolean;
+  last_auto_assign: AutoAssignReport | null;
+  registry: MappingRow[];
+  catalog: Catalog;
+  auto_assign_on_import: boolean;
+  allow_isa_heuristic: boolean;
+  auto_accept_resolved: boolean;
+  expand_registry_multiple: boolean;
+  quality: QualityReport;
+  preview: PreviewData;
+  tag_records: TagRecord[];
+  tag_db_count: number;
+  last_tag_import: string | null;
+  audit_log: AuditEntry[];
+  last_import_report: ImportReport | null;
+  events: string[];
+  ocr_enabled: boolean;
+}
+
+export type SmartImportResult =
+  | { kind: "project_loaded"; snapshot: AppSnapshot; summary_pt: string; summary_en: string }
+  | { kind: "xlsx_auto_imported"; snapshot: AppSnapshot; summary_pt: string; summary_en: string }
+  | { kind: "xlsx_needs_mapping"; inspect: XlsxInspectDto }
+  | { kind: "reference_loaded"; snapshot: AppSnapshot; summary_pt: string; summary_en: string };
+
+export type ExportTarget =
+  | "fuxa_svg"
+  | "normalized_hmi_svg"
+  | "pi_vision_static"
+  | "pi_vision_custom_symbol"
+  | "in_touch_svg"
+  | "rapid_scada_scheme"
+  | "dexpi_xml"
+  | "joint_js_json"
+  | "conference_report"
+  | "project_json";
+
+export interface ExportTargetInfo {
+  id: ExportTarget;
+  label_en: string;
+  label_pt: string;
+  note_en: string;
+  note_pt: string;
+  is_directory: boolean;
+}
+
+export interface SymbolItemDto {
+  id: string;
+  name_en: string;
+  name_pt: string;
+  category: string;
+  source_label: string;
+  license: string;
+  attribution: string;
+  svg: string;
+}
+
+export interface CreditDto {
+  name: string;
+  license: string;
+  description: string;
+}
+
+export interface StaticMetadata {
+  export_targets: ExportTargetInfo[];
+  symbols: SymbolItemDto[];
+  credits: CreditDto[];
+}
+
+export interface ColumnMapping {
+  tag: string | null;
+  description: string | null;
+  unit: string | null;
+  ll: string | null;
+  l: string | null;
+  h: string | null;
+  hh: string | null;
+  status: string | null;
+  origin: string | null;
+  updated_at: string | null;
+}
+
+export interface SheetPreview {
+  sheet_names: string[];
+  selected_sheet: string;
+  header_row_number: number;
+  headers: string[];
+  sample_rows: string[][];
+  total_rows: number;
+  suggested_mapping: ColumnMapping;
+  needs_manual_mapping: boolean;
+}
+
+export interface XlsxInspectDto {
+  file_name: string;
+  preview: SheetPreview;
+}
+
+export interface UpsertTagInput {
+  original_tag: string | null;
+  tag: string;
+  description: string;
+  engineering_unit: string;
+  function_tag: string | null;
+  ll: string;
+  l: string;
+  h: string;
+  hh: string;
+  status: string;
+  extra_columns: Record<string, string>;
+}
+
+export interface UpdateInstrumentInput {
+  index: number;
+  function: string;
+  unit: string;
+  description: string;
+  decision: string;
+}
+
+export type ActiveNav = "import" | "review" | "preview" | "export" | "tags" | "tools";
+
+export function formatAlarmLimit(limit: AlarmLimit | null | undefined): string {
+  if (!limit) return "";
+  if (limit.kind === "Value") return String(limit.value);
+  return "X";
+}
+
+export function formatTagStatus(status: TagStatus): string {
+  if (typeof status === "string") return status;
+  return status.Custom;
+}
