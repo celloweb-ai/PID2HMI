@@ -1,0 +1,1385 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PID2HMI v0.4.1 — Tour Interativo das Telas</title>
+  <style>
+    :root {
+      --bg: #0b111e;
+      --sidebar: #0f1623;
+      --card: #141c2b;
+      --border: #253046;
+      --card-border: #1e293b;
+      --fg: #e2e8f0;
+      --muted: #94a3b8;
+      --primary: #0ea5e9;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f1f5f9;
+      --sidebar: #ffffff;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #475569;
+      --primary: #0284c7;
+      --primary-fg: #ffffff;
+      --success: #15803d;
+      --warning: #b45309;
+      --error: #dc2626;
+      --shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Layout Shell */
+    .app-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .top-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; }
+    .brand-sub { font-size: 12px; color: var(--muted); }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      padding: 2px 8px;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .stepper {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .mobile-nav {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      white-space: nowrap;
+      padding: 8px 12px;
+      background: var(--sidebar);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .body-shell {
+      display: flex;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .sidebar {
+      display: none;
+      width: 244px;
+      flex-shrink: 0;
+      flex-direction: column;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+    }
+
+    .sidebar-nav {
+      flex: 1;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .nav-section-title {
+      padding: 0 10px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .nav-list { display: flex; flex-direction: column; gap: 4px; }
+
+    .sidebar-footer {
+      border-top: 1px solid var(--border);
+      padding: 12px;
+    }
+
+    .safety-box {
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: var(--card);
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .main-root {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg);
+    }
+
+    @media (min-width: 820px) {
+      .sidebar { display: flex; }
+      .mobile-nav { display: none; }
+    }
+
+    /* Buttons & Controls */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, border-color 0.15s, background 0.15s;
+      white-space: nowrap;
+    }
+
+    .btn:hover { opacity: 0.88; }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+    }
+    .btn-card { background: var(--card); }
+    .btn-danger {
+      border-color: var(--error);
+      color: var(--error);
+      background: transparent;
+    }
+    .btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--muted);
+    }
+    .btn-ghost:hover {
+      background: var(--bg);
+      color: var(--fg);
+    }
+
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .seg-btn:hover { color: var(--fg); }
+    .seg-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .side-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 0;
+      background: transparent;
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .side-btn:hover { background: var(--card); }
+    .side-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-weight: 600;
+    }
+
+    .step-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    .side-btn.active .step-num {
+      background: var(--primary-fg);
+      color: var(--primary);
+      border-color: transparent;
+    }
+
+    .step-num.done {
+      border-color: var(--success);
+      color: var(--success);
+    }
+
+    .badge {
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      padding: 1px 7px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .badge-ok { border-color: var(--success); color: var(--success); }
+    .badge-warn { border-color: var(--warning); color: var(--warning); }
+    .badge-err { border-color: var(--error); color: var(--error); }
+    .side-btn.active .badge { border-color: var(--primary-fg); color: var(--primary-fg); }
+
+    /* Cards, Grids, Tables, Inputs */
+    .container { max-width: 1040px; margin: 0 auto; padding: 24px 20px; }
+    .container-wide { max-width: 1140px; margin: 0 auto; padding: 20px; }
+    .stack { display: flex; flex-direction: column; gap: 18px; }
+    .row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .dropzone {
+      background: var(--card);
+      border: 2px dashed var(--border);
+      border-radius: 16px;
+      padding: 40px 24px;
+      text-align: center;
+    }
+
+    .grid-3 { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 12px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 12px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (min-width: 680px) {
+      .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 18px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .split-review {
+      display: grid;
+      grid-template-columns: 1fr;
+    }
+    .split-preview {
+      display: grid;
+      grid-template-columns: 1fr;
+    }
+    @media (min-width: 1020px) {
+      .split-review { grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); }
+      .split-preview { grid-template-columns: minmax(0, 3fr) minmax(260px, 1fr); }
+    }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
+    th {
+      padding: 10px 14px;
+      color: var(--muted);
+      font-weight: 600;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: var(--card); }
+    tbody tr.selected { background: var(--card); font-weight: 600; }
+
+    .input, .textarea {
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      padding: 7px 10px;
+      font-size: 12px;
+      outline: none;
+    }
+    .input:focus, .textarea:focus { border-color: var(--primary); }
+
+    .inspector {
+      background: var(--card);
+      border-top: 1px solid var(--border);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    @media (min-width: 1020px) {
+      .inspector {
+        border-top: 0;
+        border-left: 1px solid var(--border);
+      }
+    }
+
+    .canvas-box {
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      overflow: auto;
+      padding: 8px;
+    }
+
+    .target-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+      background: var(--card);
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .target-card:hover { border-color: var(--border); }
+    .target-card.selected {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 1px var(--primary);
+    }
+
+    .kpi-value { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    .muted { color: var(--muted); }
+    .ok { color: var(--success); }
+    .warn { color: var(--warning); }
+    .err { color: var(--error); }
+    .prim { color: var(--primary); }
+
+    .toast {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 50;
+      max-width: 360px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      padding: 10px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: var(--shadow);
+      display: none;
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="top-header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2.2" />
+            <line x1="4.5" y1="12" x2="19.5" y2="12" stroke="currentColor" stroke-width="2" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <span class="brand-title">PID2HMI</span>
+            <span class="pill mono">v0.4.1</span>
+          </div>
+          <div class="brand-sub">ISA-5.1 · ISA-101 · Tauri v2 + Rust</div>
+        </div>
+      </div>
+
+      <nav aria-label="Fluxo principal" class="stepper" id="topStepper"></nav>
+
+      <div class="header-actions">
+        <button id="undoBtn" type="button" class="btn" style="display:none;">↶ Desfazer</button>
+        <span class="pill mono">Unidade_Destilacao_01</span>
+        <button id="themeBtn" type="button" class="btn" title="Alternar tema claro/escuro">☀ Tema</button>
+      </div>
+    </header>
+
+    <!-- Mobile Nav -->
+    <div class="mobile-nav" id="mobileNav"></div>
+
+    <!-- Body Shell -->
+    <div class="body-shell">
+      <aside class="sidebar">
+        <nav class="sidebar-nav">
+          <div>
+            <div class="nav-section-title">Fluxo de Trabalho</div>
+            <div class="nav-list" id="sidebarWorkflow"></div>
+          </div>
+          <div>
+            <div class="nav-section-title">Dados &amp; Engenharia</div>
+            <div class="nav-list" id="sidebarEngineering"></div>
+          </div>
+        </nav>
+        <div class="sidebar-footer">
+          <div class="safety-box">
+            <strong class="warn">⚠ Aviso:</strong>
+            Revisão de engenharia. Não é sistema de controle ao vivo.
+          </div>
+        </div>
+      </aside>
+
+      <main id="screenRoot" class="main-root"></main>
+    </div>
+
+    <div id="toast" class="toast"></div>
+  </div>
+
+  <script>
+    const initialInstruments = [
+      { tag: "PIT-101", fn: "PI", unit: "barg", desc: "Pressão de entrada do vaso separador V-101", source: "Base de Tags (Excel)", decision: "accepted", page: 1, x: 22, y: 31, alarms: { ll: "1.0", l: "2.0", h: "8.5", hh: "9.5" } },
+      { tag: "TIT-102", fn: "TI", unit: "degC", desc: "Temperatura topo da coluna de processo", source: "Base de Tags (Excel)", decision: "accepted", page: 1, x: 46, y: 24, alarms: { ll: "—", l: "45", h: "120", hh: "135" } },
+      { tag: "FIT-103", fn: "FI", unit: "m3/h", desc: "Vazão de carga na linha de alimentação", source: "Heurística ISA-5.1", decision: "accepted", page: 1, x: 69, y: 35, alarms: { ll: "—", l: "10", h: "85", hh: "—" } },
+      { tag: "LIT-104", fn: "LI", unit: "%", desc: "Nível de interface do separador V-101", source: "Base de Tags (Excel)", decision: "accepted", page: 1, x: 38, y: 63, alarms: { ll: "15", l: "25", h: "80", hh: "90" } },
+      { tag: "XV-105", fn: "XV", unit: "", desc: "Válvula de bloqueio de emergência (ESD)", source: "Heurística ISA-5.1", decision: "accepted", page: 1, x: 76, y: 68, alarms: { ll: "—", l: "—", h: "—", hh: "—" } },
+      { tag: "PDIT-106", fn: "PDI", unit: "kPa", desc: "Pressão diferencial no filtro de sucção", source: "Heurística ISA-5.1", decision: "pending", page: 2, x: 30, y: 40, alarms: { ll: "—", l: "—", h: "45", hh: "60" } },
+      { tag: "PT-107", fn: "", unit: "bar", desc: "Transmissor de pressão — verificar barg vs bar", source: "Ambiguidade de unidade", decision: "pending", page: 2, x: 64, y: 44, alarms: { ll: "—", l: "—", h: "—", hh: "—" } },
+      { tag: "FV-108", fn: "FCV", unit: "%", desc: "Válvula de controle de vazão de retorno", source: "Base de Tags (Excel)", decision: "accepted", page: 2, x: 52, y: 72, alarms: { ll: "—", l: "—", h: "—", hh: "—" } }
+    ];
+
+    const exportTargets = [
+      { id: "fuxa_svg", label: "FUXA HMI (.svg)", type: "Arquivo", note: "SVG interativo com grupos data-tag prontos para importar no FUXA SCADA." },
+      { id: "isa101_svg", label: "Tela Normalizada ISA-101 (.svg)", type: "Arquivo", note: "Layout de alta performance em tons neutros com destaque de alarme e unidade." },
+      { id: "pivision", label: "AVEVA PI Vision (pacote)", type: "Pasta", note: "Manifesto JSON + tabela de atributos AF pronta para mapeamento de display." },
+      { id: "intouch", label: "AVEVA InTouch (.csv)", type: "Arquivo", note: "Dicionário de tags compatível com DBLoad (IO Real / Discrete + limites)." },
+      { id: "rapidscada", label: "Rapid SCADA (pacote)", type: "Pasta", note: "Esquema .sch + canais de entrada estruturados para Rapid SCADA 6." },
+      { id: "dexpi", label: "DEXPI 2.0.1 Proteus (.xml)", type: "Arquivo", note: "Intercâmbio aberto de engenharia de processos com instrumentos e metadados." },
+      { id: "jointjs", label: "JointJS / Diagrama Web (.json)", type: "Arquivo", note: "Grafo JSON estruturado para visualização em portais web de engenharia." },
+      { id: "report_md", label: "Relatório de Engenharia (.md)", type: "Arquivo", note: "Resumo de cobertura ISA-5.1, pendências, conflitos de unidade e auditoria." },
+      { id: "project_json", label: "Projeto PID2HMI (.json)", type: "Arquivo", note: "Snapshot completo com decisões, posições, origem de mapeamento e alarmes." },
+      { id: "tags_csv", label: "Lista de Instrumentos (.csv)", type: "Arquivo", note: "Planilha limpa UTF-8 com Tag, Função HMI, Unidade, Descrição e Alarmes." }
+    ];
+
+    const builtInUnits = [
+      { canonical: "barg", qty: "Pressão manométrica", aliases: "bar(g), kgf/cm2g*" },
+      { canonical: "bar", qty: "Pressão absoluta/genérica", aliases: "bara (distinto de barg)" },
+      { canonical: "kPa", qty: "Pressão diferencial", aliases: "kPa(g), kPad" },
+      { canonical: "degC", qty: "Temperatura", aliases: "°C, C, celsius" },
+      { canonical: "m3/h", qty: "Vazão volumétrica", aliases: "m³/h, m3h" },
+      { canonical: "kg/h", qty: "Vazão mássica", aliases: "kgh, t/h" },
+      { canonical: "%", qty: "Nível / Abertura", aliases: "pct, percent" },
+      { canonical: "rpm", qty: "Velocidade rotação", aliases: "RPM, 1/min" },
+      { canonical: "pH", qty: "Analítica", aliases: "PH" },
+      { canonical: "mmH2O", qty: "Pressão baixa", aliases: "mmCA" }
+    ];
+
+    const hmiSymbols = [
+      { name: "Transmissor de Campo", code: "ISA-5.1", license: "MIT", svg: '<circle cx="24" cy="24" r="14" fill="none" stroke="currentColor" stroke-width="2"/><text x="24" y="28" text-anchor="middle" font-size="12" fill="currentColor">PT</text>' },
+      { name: "Indicador Painel HMI", code: "ISA-5.1", license: "MIT", svg: '<circle cx="24" cy="24" r="14" fill="none" stroke="currentColor" stroke-width="2"/><line x1="10" y1="24" x2="38" y2="24" stroke="currentColor" stroke-width="1.8"/><text x="24" y="21" text-anchor="middle" font-size="12" fill="currentColor">PI</text>' },
+      { name: "Controlador SDCD", code: "ISA-5.1", license: "MIT", svg: '<rect x="10" y="10" width="28" height="28" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="24" cy="24" r="11" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="13" y1="24" x2="35" y2="24" stroke="currentColor" stroke-width="1.6"/>' },
+      { name: "Válvula de Controle", code: "ISA-101", license: "Apache-2.0", svg: '<polygon points="10,16 24,24 10,32" fill="none" stroke="currentColor" stroke-width="2"/><polygon points="38,16 24,24 38,32" fill="none" stroke="currentColor" stroke-width="2"/><line x1="24" y1="24" x2="24" y2="11" stroke="currentColor" stroke-width="2"/><path d="M16,11 A8,6 0 0,1 32,11 Z" fill="none" stroke="currentColor" stroke-width="1.8"/>' },
+      { name: "Bomba Centrífuga", code: "ISA-101", license: "Apache-2.0", svg: '<circle cx="22" cy="26" r="11" fill="none" stroke="currentColor" stroke-width="2"/><path d="M22,15 L36,15 L36,21 L32,21" fill="none" stroke="currentColor" stroke-width="2"/><line x1="14" y1="37" x2="30" y2="37" stroke="currentColor" stroke-width="2"/>' },
+      { name: "Vaso Separador", code: "ISA-101", license: "Apache-2.0", svg: '<rect x="14" y="8" width="20" height="32" rx="10" fill="none" stroke="currentColor" stroke-width="2"/><line x1="8" y1="20" x2="14" y2="20" stroke="currentColor" stroke-width="1.8"/><line x1="34" y1="28" x2="40" y2="28" stroke="currentColor" stroke-width="1.8"/>' }
+    ];
+
+    const state = {
+      activeNav: "preview",
+      instruments: JSON.parse(JSON.stringify(initialInstruments)),
+      selectedIdx: 0,
+      reviewQuery: "",
+      reviewFilter: "all",
+      sourceKind: "cad",
+      viewMode: "overlay",
+      opacity: 88,
+      zoom: 100,
+      pdfPage: 1,
+      exportTarget: "fuxa_svg",
+      acceptedOnly: true,
+      includeMetadata: true,
+      tagQuery: "",
+      toolTab: "quality",
+      showAdvancedImport: false,
+      canUndo: false,
+      undoSnapshot: null
+    };
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove("show"), 2800);
+    }
+
+    function getCounts() {
+      const total = state.instruments.length;
+      const accepted = state.instruments.filter(i => i.decision === "accepted").length;
+      const pending = state.instruments.filter(i => i.decision === "pending").length;
+      const rejected = state.instruments.filter(i => i.decision === "rejected").length;
+      const mapped = state.instruments.filter(i => i.fn.trim() !== "").length;
+      const conflicts = state.instruments.filter(i => i.tag === "PT-107" && i.unit === "bar").length;
+      return { total, accepted, pending, rejected, mapped, conflicts };
+    }
+
+    function setNav(nav) {
+      state.activeNav = nav;
+      render();
+    }
+
+    document.getElementById("themeBtn").onclick = () => {
+      const html = document.documentElement;
+      const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      html.setAttribute("data-theme", next);
+      document.getElementById("themeBtn").textContent = next === "dark" ? "☀ Tema" : "☾ Tema";
+    };
+
+    function renderChrome() {
+      const c = getCounts();
+      const workflowMeta = [
+        { id: "import", num: "1", short: "Importar", full: "Importar P&ID", done: true },
+        { id: "review", num: "2", short: "Revisar", full: "Revisar Tags", badge: c.pending > 0 ? c.pending : c.accepted, badgeCls: c.pending > 0 ? "badge-warn" : "badge-ok", done: c.pending === 0 },
+        { id: "preview", num: "3", short: "Prévia HMI", full: "Prévia HMI", badge: c.total, badgeCls: "" },
+        { id: "export", num: "4", short: "Exportar", full: "Exportar", badge: c.accepted, badgeCls: "badge-ok" }
+      ];
+
+      document.getElementById("topStepper").innerHTML = workflowMeta.map((m, idx) => `
+        <button data-nav="${m.id}" type="button" class="btn ${state.activeNav === m.id ? "btn-primary" : "btn-ghost"}">
+          <span class="mono">${m.num}.</span> ${m.short}
+        </button>
+        ${idx < workflowMeta.length - 1 ? '<span class="muted">›</span>' : ""}
+      `).join("");
+
+      const allMobile = [
+        ...workflowMeta.map(m => ({ id: m.id, label: `${m.num}. ${m.short}` })),
+        { id: "tags", label: "Base Excel" },
+        { id: "tools", label: "Catálogos" }
+      ];
+      document.getElementById("mobileNav").innerHTML = allMobile.map(m => `
+        <button data-nav="${m.id}" type="button" class="btn ${state.activeNav === m.id ? "btn-primary" : "btn-ghost"}">${m.label}</button>
+      `).join("");
+
+      document.getElementById("sidebarWorkflow").innerHTML = workflowMeta.map(m => `
+        <button data-nav="${m.id}" type="button" class="side-btn ${state.activeNav === m.id ? "active" : ""}">
+          <span class="step-num mono ${m.done && state.activeNav !== m.id ? "done" : ""}">${m.done && state.activeNav !== m.id ? "✓" : m.num}</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;">${m.full}</span>
+          ${m.badge !== undefined ? `<span class="badge mono ${m.badgeCls}">${m.badge}</span>` : ""}
+        </button>
+      `).join("");
+
+      const engItems = [
+        { id: "tags", label: "Base de Tags (Excel)", badge: state.instruments.length, cls: "" },
+        { id: "tools", label: "Catálogos & Qualidade", badge: c.conflicts > 0 ? c.conflicts : null, cls: "badge-warn" }
+      ];
+      document.getElementById("sidebarEngineering").innerHTML = engItems.map(m => `
+        <button data-nav="${m.id}" type="button" class="side-btn ${state.activeNav === m.id ? "active" : ""}">
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;">${m.label}</span>
+          ${m.badge !== null ? `<span class="badge mono ${m.cls}">${m.badge}</span>` : ""}
+        </button>
+      `).join("");
+
+      document.querySelectorAll("[data-nav]").forEach(btn => {
+        btn.onclick = () => setNav(btn.dataset.nav);
+      });
+
+      const undoBtn = document.getElementById("undoBtn");
+      undoBtn.style.display = state.canUndo ? "inline-flex" : "none";
+      undoBtn.onclick = () => {
+        if (state.undoSnapshot) {
+          state.sourceKind = state.undoSnapshot.sourceKind;
+          state.canUndo = false;
+          state.undoSnapshot = null;
+          showToast("Última importação desfeita.");
+          render();
+        }
+      };
+    }
+
+    function renderImport(root) {
+      const c = getCounts();
+      root.innerHTML = `
+        <div class="container stack">
+          <div class="row-between">
+            <div>
+              <h1 style="margin:0;font-size:20px;">Comece com um arquivo</h1>
+              <p class="muted" style="margin:6px 0 0;">
+                Nenhuma configuração prévia necessária. O PID2HMI já traz as regras ISA-5.1 e o catálogo de 38 unidades industriais integrados.
+              </p>
+            </div>
+            <button id="backToReviewBtn" type="button" class="btn btn-card">Voltar ao projeto (${c.total} tags) →</button>
+          </div>
+
+          <div class="dropzone">
+            <div class="brand-icon" style="margin:0 auto;width:48px;height:48px;border-radius:14px;font-size:20px;font-weight:700;">↑</div>
+            <h2 style="margin:14px 0 6px;font-size:16px;">Arraste seu P&amp;ID ou planilha Excel aqui</h2>
+            <p class="muted" style="max-width:480px;margin:0 auto 20px;">
+              Aceita PDF, DXF, DWG, imagem escaneada (PNG/JPG/TIFF/BMP) ou lista de tags Excel (.xlsx). O formato é detectado automaticamente e abre direto na prévia visual.
+            </p>
+            <div class="row-wrap" style="justify-content:center;">
+              <button data-sim-load="cad" type="button" class="btn btn-primary">Abrir exemplo DXF (CAD Vetorial)</button>
+              <button data-sim-load="pdf" type="button" class="btn">Abrir exemplo PDF (2 páginas)</button>
+              <button data-sim-load="image" type="button" class="btn">Abrir exemplo Imagem (PNG)</button>
+            </div>
+            <div class="row-wrap muted" style="justify-content:center;margin-top:20px;gap:16px;">
+              <span><strong class="ok">✓</strong> ISA-5.1 automático</span>
+              <span><strong class="ok">✓</strong> 38 unidades embutidas</span>
+              <span><strong class="ok">✓</strong> Base Excel ativa (${c.total} tags)</span>
+              <span><strong class="ok">✓</strong> 100% local e offline</span>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="card">
+              <div style="font-weight:700;">⚡ Sem etapas intermediárias</div>
+              <p class="muted" style="margin:6px 0 0;">O desenho abre direto na prévia com funções HMI e unidades preenchidas. Há Desfazer em 1 clique no topo.</p>
+            </div>
+            <div class="card">
+              <div style="font-weight:700;">✦ Revisão só nas exceções</div>
+              <p class="muted" style="margin:6px 0 0;">Tags ISA-5.1 claros já entram prontos para prévia e exportação; apenas ambiguidades ficam em Para revisar.</p>
+            </div>
+            <div class="card">
+              <div style="font-weight:700;">▤ Excel opcional em 1 clique</div>
+              <p class="muted" style="margin:6px 0 0;">Arraste qualquer planilha (.xlsx) a qualquer momento para enriquecer alarmes (LL/L/H/HH) e descrições.</p>
+            </div>
+          </div>
+
+          <div class="card" style="padding:0;">
+            <button id="toggleAdvBtn" type="button" class="row-between" style="width:100%;border:0;background:transparent;padding:12px 16px;cursor:pointer;font-weight:600;">
+              <span>Preferências de importação (opcional)</span>
+              <span>${state.showAdvancedImport ? "▲" : "▼"}</span>
+            </button>
+            ${state.showAdvancedImport ? `
+              <div style="border-top:1px solid var(--card-border);padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+                <label class="row-wrap"><input type="checkbox" checked /> Atribuir função HMI e unidade automaticamente ao importar</label>
+                <label class="row-wrap"><input type="checkbox" checked /> Usar heurística padrão ISA-5.1 (PIT → PI [barg], TIT → TI [degC], FIT → FI [m3/h], LIT → LI [%])</label>
+                <label class="row-wrap"><input type="checkbox" checked /> Marcar automaticamente como Prontos os tags resolvidos sem conflito</label>
+              </div>
+            ` : ""}
+          </div>
+        </div>
+      `;
+
+      document.getElementById("backToReviewBtn").onclick = () => setNav("review");
+      document.getElementById("toggleAdvBtn").onclick = () => { state.showAdvancedImport = !state.showAdvancedImport; render(); };
+      root.querySelectorAll("[data-sim-load]").forEach(btn => {
+        btn.onclick = () => {
+          state.undoSnapshot = { sourceKind: state.sourceKind };
+          state.canUndo = true;
+          state.sourceKind = btn.dataset.simLoad;
+          state.pdfPage = 1;
+          state.activeNav = "preview";
+          const labels = { cad: "P&ID DXF vetorial", pdf: "P&ID PDF (2 páginas)", image: "Imagem P&ID PNG" };
+          showToast(`Carregado: ${labels[state.sourceKind]} — prévia visual aberta.`);
+          render();
+        };
+      });
+    }
+
+    function renderReview(root) {
+      const c = getCounts();
+      const q = state.reviewQuery.trim().toLowerCase();
+      const filtered = state.instruments
+        .map((inst, idx) => ({ inst, idx }))
+        .filter(({ inst }) => {
+          if (state.reviewFilter !== "all" && inst.decision !== state.reviewFilter) return false;
+          if (!q) return true;
+          return `${inst.tag} ${inst.fn} ${inst.unit} ${inst.desc} ${inst.source}`.toLowerCase().includes(q);
+        });
+
+      const activeIdx = state.selectedIdx < state.instruments.length ? state.selectedIdx : 0;
+      const activeInst = state.instruments[activeIdx];
+
+      const badgeFor = (d) => {
+        if (d === "accepted") return '<span class="badge badge-ok">Pronto</span>';
+        if (d === "pending") return '<span class="badge badge-warn">Para revisar</span>';
+        return '<span class="badge badge-err">Rejeitado</span>';
+      };
+
+      root.innerHTML = `
+        <div>
+          <div class="toolbar">
+            <div class="row-wrap">
+              <input id="reviewSearch" type="text" class="input" style="width:220px;" value="${escapeHtml(state.reviewQuery)}" placeholder="Buscar tag, função, unidade…" />
+              <div class="seg-group">
+                ${[
+                  ["all", `Todos (${c.total})`],
+                  ["pending", `Para revisar (${c.pending})`],
+                  ["accepted", `Prontos (${c.accepted})`],
+                  ["rejected", `Rejeitados (${c.rejected})`]
+                ].map(([k, lbl]) => `
+                  <button data-rfilter="${k}" type="button" class="seg-btn ${state.reviewFilter === k ? "active" : ""}">${lbl}</button>
+                `).join("")}
+              </div>
+            </div>
+            <div class="row-wrap">
+              <button id="approveAllBtn" type="button" class="btn">✓ Aprovar pendentes</button>
+              <button id="goPreviewBtn" type="button" class="btn btn-primary">Ver desenho →</button>
+            </div>
+          </div>
+
+          <div class="split-review">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tag P&amp;ID</th>
+                    <th>Função HMI</th>
+                    <th>Unidade</th>
+                    <th>Origem</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filtered.map(({ inst, idx }) => `
+                    <tr data-row="${idx}" class="${idx === activeIdx ? "selected" : ""}">
+                      <td class="mono" style="font-weight:700;">${escapeHtml(inst.tag)}</td>
+                      <td class="mono">${inst.fn ? escapeHtml(inst.fn) : '<span class="warn">(vazio)</span>'}</td>
+                      <td class="mono">${escapeHtml(inst.unit || "—")}</td>
+                      <td class="muted">${escapeHtml(inst.source)}</td>
+                      <td>${badgeFor(inst.decision)}</td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="inspector">
+              <div class="row-between" style="border-bottom:1px solid var(--card-border);padding-bottom:12px;">
+                <div>
+                  <div class="mono" style="font-size:16px;font-weight:700;">${escapeHtml(activeInst.tag)}</div>
+                  <div class="muted">Origem: ${escapeHtml(activeInst.source)}</div>
+                </div>
+                ${badgeFor(activeInst.decision)}
+              </div>
+
+              <label>
+                <div class="muted" style="margin-bottom:4px;font-weight:600;">Função HMI</div>
+                <input id="editFn" type="text" class="input mono" value="${escapeHtml(activeInst.fn)}" placeholder="Ex.: PI, TI, FI, LI" />
+              </label>
+
+              <label>
+                <div class="muted" style="margin-bottom:4px;font-weight:600;">Unidade de Engenharia</div>
+                <input id="editUnit" type="text" class="input mono" value="${escapeHtml(activeInst.unit)}" placeholder="Ex.: barg, degC, m3/h, %" />
+              </label>
+
+              <label>
+                <div class="muted" style="margin-bottom:4px;font-weight:600;">Descrição do Instrumento</div>
+                <textarea id="editDesc" rows="2" class="textarea">${escapeHtml(activeInst.desc)}</textarea>
+              </label>
+
+              <div class="card" style="background:var(--bg);padding:12px;">
+                <div class="muted" style="font-weight:600;margin-bottom:8px;">Limites de Alarme (Base Excel)</div>
+                <div class="grid-4 mono" style="text-align:center;gap:6px;">
+                  <div class="card" style="padding:6px;"><div class="muted">LL</div><strong>${escapeHtml(activeInst.alarms.ll)}</strong></div>
+                  <div class="card" style="padding:6px;"><div class="muted">L</div><strong>${escapeHtml(activeInst.alarms.l)}</strong></div>
+                  <div class="card" style="padding:6px;"><div class="muted">H</div><strong>${escapeHtml(activeInst.alarms.h)}</strong></div>
+                  <div class="card" style="padding:6px;"><div class="muted">HH</div><strong>${escapeHtml(activeInst.alarms.hh)}</strong></div>
+                </div>
+              </div>
+
+              <div class="row-wrap">
+                <button id="saveAcceptBtn" type="button" class="btn btn-primary" style="flex:1;">✓ Salvar &amp; Pronto</button>
+                <button id="rejectBtn" type="button" class="btn btn-danger">✕ Rejeitar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("reviewSearch").oninput = (e) => { state.reviewQuery = e.target.value; render(); };
+      root.querySelectorAll("[data-rfilter]").forEach(b => { b.onclick = () => { state.reviewFilter = b.dataset.rfilter; render(); }; });
+      root.querySelectorAll("[data-row]").forEach(r => { r.onclick = () => { state.selectedIdx = Number(r.dataset.row); render(); }; });
+      document.getElementById("goPreviewBtn").onclick = () => setNav("preview");
+      document.getElementById("approveAllBtn").onclick = () => {
+        state.instruments.forEach(i => {
+          if (i.decision === "pending") {
+            if (!i.fn) i.fn = "PI";
+            if (i.unit === "bar") i.unit = "barg";
+            i.decision = "accepted";
+          }
+        });
+        showToast("Todos os tags pendentes foram normalizados e marcados como Prontos.");
+        render();
+      };
+      document.getElementById("saveAcceptBtn").onclick = () => {
+        const inst = state.instruments[activeIdx];
+        inst.fn = document.getElementById("editFn").value.trim();
+        inst.unit = document.getElementById("editUnit").value.trim();
+        inst.desc = document.getElementById("editDesc").value.trim();
+        inst.decision = "accepted";
+        inst.source = "Revisão manual";
+        showToast(`${inst.tag} salvo (${inst.fn || "—"} [${inst.unit || "—"}]).`);
+        render();
+      };
+      document.getElementById("rejectBtn").onclick = () => {
+        state.instruments[activeIdx].decision = "rejected";
+        showToast(`${state.instruments[activeIdx].tag} marcado como Rejeitado.`);
+        render();
+      };
+    }
+
+    function renderPreview(root) {
+      const visibleItems = state.sourceKind === "pdf"
+        ? state.instruments.map((inst, idx) => ({ inst, idx })).filter(({ inst }) => inst.page === state.pdfPage)
+        : state.instruments.map((inst, idx) => ({ inst, idx })).filter(({ inst }) => inst.page === 1);
+
+      const sel = state.instruments[state.selectedIdx] || (visibleItems[0] && visibleItems[0].inst);
+      const sourceTitle = {
+        cad: "planta_separacao_v101.dxf (Vetorial CAD)",
+        pdf: `PID_Processo_RevC.pdf (PDF Offline · Pág. ${state.pdfPage}/2)`,
+        image: "scan_pid_unidade01.png (Imagem 2480×1754)"
+      }[state.sourceKind];
+
+      const bgOpacity = state.opacity / 100;
+      const showSource = state.viewMode !== "hmi";
+      const showTags = state.viewMode !== "source";
+
+      const cadBackdrop = `
+        <g opacity="${bgOpacity}" stroke="currentColor" fill="none">
+          <polyline points="60,240 260,240 260,180 350,180" stroke-width="2.6" />
+          <polyline points="420,180 620,180 620,310 740,310" stroke-width="2.6" />
+          <polyline points="385,350 385,430 680,430" stroke-width="2.4" />
+          <rect x="345" y="160" width="80" height="190" rx="38" stroke-width="2.8" />
+          <line x1="348" y1="275" x2="422" y2="275" stroke-dasharray="6 4" stroke-width="1.4" />
+          <text x="385" y="255" text-anchor="middle" font-size="13" fill="currentColor" stroke="none" class="mono">V-101</text>
+          <circle cx="525" cy="430" r="24" stroke-width="2.4" />
+          <line x1="505" y1="454" x2="545" y2="454" stroke-width="2" />
+          <text x="525" y="434" text-anchor="middle" font-size="12" fill="currentColor" stroke="none" class="mono">P-101</text>
+          <circle cx="170" cy="240" r="26" stroke-width="2.2" />
+          <polyline points="152,240 164,228 176,252 188,240" stroke-width="1.8" />
+          <text x="170" y="284" text-anchor="middle" font-size="12" fill="currentColor" stroke="none" class="mono">E-101</text>
+          <rect x="24" y="24" width="792" height="472" stroke-width="1.2" opacity="0.5" />
+          <rect x="596" y="446" width="220" height="50" stroke-width="1.2" opacity="0.65" />
+          <text x="608" y="467" font-size="12" fill="currentColor" stroke="none" class="mono">LAYER: PIPING / EQUIP / INSTR</text>
+          <text x="608" y="485" font-size="12" fill="currentColor" stroke="none" class="mono">ESCALA 1:1 · DXF VETORIAL</text>
+        </g>
+      `;
+
+      const pdfBackdrop = `
+        <g opacity="${bgOpacity}">
+          <rect x="28" y="22" width="784" height="476" rx="4" fill="var(--card)" stroke="var(--border)" stroke-width="2" />
+          <rect x="40" y="34" width="760" height="452" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.45" />
+          ${state.pdfPage === 1 ? `
+            <g stroke="currentColor" fill="none" opacity="0.8">
+              <line x1="70" y1="210" x2="340" y2="210" stroke-width="2.5" />
+              <rect x="340" y="140" width="90" height="205" rx="40" stroke-width="2.5" />
+              <line x1="430" y1="190" x2="730" y2="190" stroke-width="2.5" />
+              <line x1="430" y1="315" x2="730" y2="315" stroke-width="2.5" />
+              <text x="385" y="245" text-anchor="middle" font-size="13" fill="currentColor" stroke="none" class="mono">SEPARADOR V-101</text>
+            </g>
+          ` : `
+            <g stroke="currentColor" fill="none" opacity="0.8">
+              <line x1="80" y1="220" x2="720" y2="220" stroke-width="2.5" />
+              <rect x="215" y="185" width="70" height="70" rx="6" stroke-width="2.4" />
+              <line x1="230" y1="185" x2="270" y2="255" stroke-dasharray="5 4" stroke-width="1.6" />
+              <text x="250" y="278" text-anchor="middle" font-size="12" fill="currentColor" stroke="none" class="mono">FILTRO F-102</text>
+              <line x1="430" y1="220" x2="430" y2="380" stroke-width="2.2" />
+              <line x1="430" y1="380" x2="660" y2="380" stroke-width="2.2" />
+              <text x="580" y="195" font-size="12" fill="currentColor" stroke="none" class="mono">LINHA DE RETORNO 4"-CS-108</text>
+            </g>
+          `}
+          <rect x="570" y="438" width="218" height="38" fill="none" stroke="currentColor" opacity="0.5" />
+          <text x="582" y="462" font-size="12" fill="currentColor" class="mono">PDF OFFLINE · FOLHA ${state.pdfPage} DE 2</text>
+        </g>
+      `;
+
+      const imageBackdrop = `
+        <g opacity="${bgOpacity}">
+          <rect x="30" y="24" width="780" height="472" rx="6" fill="var(--card)" stroke="var(--border)" stroke-width="2" />
+          <g stroke="currentColor" fill="none" opacity="0.72" stroke-linecap="round">
+            <path d="M80,250 L290,250 L290,190 L355,190" stroke-width="3" />
+            <rect x="355" y="155" width="76" height="190" rx="34" stroke-width="3" />
+            <path d="M431,195 L690,195 L690,340" stroke-width="3" />
+            <path d="M393,345 L393,415 L690,415" stroke-width="2.6" />
+            <text x="72" y="60" font-size="12" fill="currentColor" stroke="none" class="mono">SCAN PNG 300 DPI · PRÉVIA RASTER DIRETA (SEM OCR OBRIGATÓRIO)</text>
+          </g>
+        </g>
+      `;
+
+      const backdropSvg = state.sourceKind === "cad" ? cadBackdrop : state.sourceKind === "pdf" ? pdfBackdrop : imageBackdrop;
+
+      root.innerHTML = `
+        <div>
+          <div class="toolbar">
+            <div class="row-wrap">
+              <div class="seg-group">
+                ${[
+                  ["cad", "DXF / DWG"],
+                  ["pdf", "PDF (2 págs)"],
+                  ["image", "Imagem PNG"]
+                ].map(([k, lbl]) => `
+                  <button data-src="${k}" type="button" class="seg-btn ${state.sourceKind === k ? "active" : ""}">${lbl}</button>
+                `).join("")}
+              </div>
+
+              <div class="seg-group">
+                ${[
+                  ["overlay", "Original + Tags"],
+                  ["source", "Somente Original"],
+                  ["hmi", "Somente HMI"]
+                ].map(([k, lbl]) => `
+                  <button data-vmode="${k}" type="button" class="seg-btn ${state.viewMode === k ? "active" : ""}">${lbl}</button>
+                `).join("")}
+              </div>
+            </div>
+
+            <div class="row-wrap">
+              <label class="row-wrap muted">
+                <span>Fundo</span>
+                <input id="opacitySlider" type="range" min="15" max="100" value="${state.opacity}" style="width:92px;" />
+                <span class="mono" style="width:36px;text-align:right;color:var(--fg);">${state.opacity}%</span>
+              </label>
+
+              ${state.sourceKind === "pdf" ? `
+                <div class="seg-group">
+                  <button id="prevPage" type="button" class="seg-btn" ${state.pdfPage <= 1 ? 'style="opacity:0.4"' : ""}>←</button>
+                  <span class="mono" style="padding:0 6px;">Pág. ${state.pdfPage}/2</span>
+                  <button id="nextPage" type="button" class="seg-btn" ${state.pdfPage >= 2 ? 'style="opacity:0.4"' : ""}>→</button>
+                </div>
+              ` : ""}
+
+              <div class="seg-group">
+                <button id="zoomOut" type="button" class="seg-btn">−</button>
+                <span class="mono" style="padding:0 6px;">${state.zoom}%</span>
+                <button id="zoomIn" type="button" class="seg-btn">+</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="split-preview">
+            <div style="padding:16px;min-width:0;">
+              <div class="row-between muted" style="margin-bottom:8px;">
+                <span class="mono" style="color:var(--fg);font-weight:600;">${sourceTitle}</span>
+                <span>Clique em qualquer tag/bolha no desenho para inspecionar</span>
+              </div>
+
+              <div class="canvas-box">
+                <svg viewBox="0 0 840 520" style="width:${state.zoom}%;min-width:620px;display:block;margin:0 auto;height:auto;">
+                  ${showSource ? backdropSvg : `
+                    <g opacity="0.22" stroke="currentColor" stroke-dasharray="4 4">
+                      <line x1="40" y1="260" x2="800" y2="260" />
+                      <line x1="420" y1="30" x2="420" y2="490" />
+                    </g>
+                  `}
+
+                  ${showTags ? visibleItems.map(({ inst, idx }) => {
+                    const cx = Math.round((inst.x / 100) * 840);
+                    const cy = Math.round((inst.y / 100) * 520);
+                    const isSel = idx === state.selectedIdx;
+                    const strokeVar = inst.decision === "accepted" ? "var(--success)" : inst.decision === "pending" ? "var(--warning)" : "var(--error)";
+                    const pill = inst.fn ? `${inst.fn}${inst.unit ? " [" + inst.unit + "]" : ""}` : "Revisar";
+                    const parts = inst.tag.split("-");
+                    return `
+                      <g data-tag-pick="${idx}" style="cursor:pointer;">
+                        ${state.sourceKind === "pdf" ? `
+                          <rect x="${cx - 42}" y="${cy - 22}" width="84" height="44" rx="6" fill="none" stroke="${strokeVar}" stroke-width="${isSel ? 3 : 2}" stroke-dasharray="${isSel ? "" : "4 3"}" />
+                        ` : `
+                          <circle cx="${cx}" cy="${cy}" r="${isSel ? 26 : 22}" fill="var(--card)" stroke="${strokeVar}" stroke-width="${isSel ? 3.2 : 2.2}" />
+                          <line x1="${cx - 18}" y1="${cy}" x2="${cx + 18}" y2="${cy}" stroke="${strokeVar}" stroke-width="1.4" opacity="0.7" />
+                        `}
+                        <text x="${cx}" y="${cy - 3}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--fg)" class="mono">${escapeHtml(parts[0])}</text>
+                        <text x="${cx}" y="${cy + 13}" text-anchor="middle" font-size="12" fill="var(--muted)" class="mono">${escapeHtml(parts[1] || "")}</text>
+                        <rect x="${cx - 46}" y="${cy + 27}" width="92" height="20" rx="10" fill="var(--card)" stroke="${strokeVar}" stroke-width="1.4" />
+                        <text x="${cx}" y="${cy + 41}" text-anchor="middle" font-size="12" font-weight="600" fill="${strokeVar}" class="mono">${escapeHtml(pill)}</text>
+                      </g>
+                    `;
+                  }).join("") : ""}
+                </svg>
+              </div>
+            </div>
+
+            <div class="inspector">
+              <div class="nav-section-title" style="padding:0;">Inspetor de Tag</div>
+              ${sel ? `
+                <div class="card" style="background:var(--bg);padding:12px;">
+                  <div class="mono" style="font-size:16px;font-weight:700;">${escapeHtml(sel.tag)}</div>
+                  <div class="muted" style="margin-top:4px;">${escapeHtml(sel.desc)}</div>
+                </div>
+                <div class="grid-2">
+                  <div class="card" style="background:var(--bg);padding:10px;">
+                    <div class="muted">Função HMI</div>
+                    <div class="mono" style="font-weight:700;margin-top:2px;">${escapeHtml(sel.fn || "(pendente)")}</div>
+                  </div>
+                  <div class="card" style="background:var(--bg);padding:10px;">
+                    <div class="muted">Unidade</div>
+                    <div class="mono" style="font-weight:700;margin-top:2px;">${escapeHtml(sel.unit || "—")}</div>
+                  </div>
+                </div>
+                <div class="card" style="background:var(--bg);padding:10px;">
+                  <div class="muted">Origem da Atribuição</div>
+                  <div style="font-weight:600;margin-top:2px;">${escapeHtml(sel.source)}</div>
+                </div>
+                <button id="editSelectedInReview" type="button" class="btn">✎ Editar na Revisão</button>
+                <button id="goExportFromPreview" type="button" class="btn btn-primary">Ir para Exportar →</button>
+              ` : ""}
+            </div>
+          </div>
+        </div>
+      `;
+
+      root.querySelectorAll("[data-src]").forEach(b => { b.onclick = () => { state.sourceKind = b.dataset.src; state.pdfPage = 1; render(); }; });
+      root.querySelectorAll("[data-vmode]").forEach(b => { b.onclick = () => { state.viewMode = b.dataset.vmode; render(); }; });
+      document.getElementById("opacitySlider").oninput = (e) => { state.opacity = Number(e.target.value); render(); };
+      document.getElementById("zoomOut").onclick = () => { state.zoom = Math.max(70, state.zoom - 15); render(); };
+      document.getElementById("zoomIn").onclick = () => { state.zoom = Math.min(160, state.zoom + 15); render(); };
+      const prevBtn = document.getElementById("prevPage");
+      const nextBtn = document.getElementById("nextPage");
+      if (prevBtn) prevBtn.onclick = () => { if (state.pdfPage > 1) { state.pdfPage--; render(); } };
+      if (nextBtn) nextBtn.onclick = () => { if (state.pdfPage < 2) { state.pdfPage++; render(); } };
+      root.querySelectorAll("[data-tag-pick]").forEach(g => { g.onclick = () => { state.selectedIdx = Number(g.dataset.tagPick); render(); }; });
+      const editBtn = document.getElementById("editSelectedInReview");
+      if (editBtn) editBtn.onclick = () => setNav("review");
+      const expBtn = document.getElementById("goExportFromPreview");
+      if (expBtn) expBtn.onclick = () => setNav("export");
+    }
+
+    function renderExport(root) {
+      const c = getCounts();
+      const exportCount = state.acceptedOnly ? c.accepted : c.total;
+      const activeTarget = exportTargets.find(t => t.id === state.exportTarget) || exportTargets[0];
+
+      root.innerHTML = `
+        <div class="container-wide stack">
+          <div class="row-between">
+            <div>
+              <h1 style="margin:0;font-size:20px;">4. Exportar Tela HMI e Relatórios</h1>
+              <p class="muted" style="margin:6px 0 0;">Escolha o formato de destino compatível com o seu supervisório SCADA/HMI ou relatório de engenharia.</p>
+            </div>
+            <button id="runExportBtn" type="button" class="btn btn-primary">↓ Exportar ${escapeHtml(activeTarget.label)} (${exportCount} tags)</button>
+          </div>
+
+          <div class="grid-3">
+            <div class="card">
+              <div class="muted">Tags prontos (Aceitos)</div>
+              <div class="kpi-value mono ok">${c.accepted} <span class="muted" style="font-size:13px;font-weight:400;">/ ${c.total}</span></div>
+            </div>
+            <div class="card">
+              <div class="muted">Tags com Função HMI</div>
+              <div class="kpi-value mono prim">${c.mapped} <span class="muted" style="font-size:13px;font-weight:400;">/ ${c.total}</span></div>
+            </div>
+            <div class="card row-between">
+              <div>
+                <div class="muted">Alertas de Qualidade</div>
+                <div class="kpi-value mono ${c.conflicts ? "warn" : "ok"}">${c.conflicts}</div>
+              </div>
+              ${c.conflicts ? '<button id="goQualityBtn" type="button" class="btn">Ver auditoria</button>' : ""}
+            </div>
+          </div>
+
+          <div class="card row-wrap" style="gap:20px;">
+            <label class="row-wrap" style="cursor:pointer;font-weight:600;">
+              <input id="chkAcceptedOnly" type="checkbox" ${state.acceptedOnly ? "checked" : ""} /> Exportar somente tags aceitos
+            </label>
+            <label class="row-wrap" style="cursor:pointer;font-weight:600;">
+              <input id="chkMeta" type="checkbox" ${state.includeMetadata ? "checked" : ""} /> Incluir metadados de rastreabilidade
+            </label>
+          </div>
+
+          <div class="grid-2">
+            ${exportTargets.map(t => {
+              const sel = t.id === state.exportTarget;
+              return `
+                <button data-target="${t.id}" type="button" class="target-card ${sel ? "selected" : ""}">
+                  <span class="pill" style="${sel ? "background:var(--primary);color:var(--primary-fg);border-color:var(--primary);" : ""}">${t.type}</span>
+                  <div>
+                    <div style="font-weight:700;">${escapeHtml(t.label)}</div>
+                    <div class="muted" style="margin-top:4px;">${escapeHtml(t.note)}</div>
+                  </div>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      `;
+
+      root.querySelectorAll("[data-target]").forEach(b => { b.onclick = () => { state.exportTarget = b.dataset.target; render(); }; });
+      document.getElementById("chkAcceptedOnly").onchange = (e) => { state.acceptedOnly = e.target.checked; render(); };
+      document.getElementById("chkMeta").onchange = (e) => { state.includeMetadata = e.target.checked; render(); };
+      document.getElementById("runExportBtn").onclick = () => showToast(`Exportado: ${activeTarget.label} (${exportCount} tags).`);
+      const qBtn = document.getElementById("goQualityBtn");
+      if (qBtn) qBtn.onclick = () => { state.toolTab = "quality"; setNav("tools"); };
+    }
+
+    function renderTags(root) {
+      const q = state.tagQuery.trim().toLowerCase();
+      const rows = state.instruments.filter(i => !q || `${i.tag} ${i.fn} ${i.unit} ${i.desc}`.toLowerCase().includes(q));
+
+      root.innerHTML = `
+        <div class="container-wide stack">
+          <div class="row-between">
+            <div>
+              <h1 style="margin:0;font-size:20px;">Base de Tags (Excel .xlsx)</h1>
+              <p class="muted" style="margin:6px 0 0;">Importação automática em 1 clique para enriquecer funções HMI, unidades e limites de alarme (LL / L / H / HH).</p>
+            </div>
+            <div class="row-wrap">
+              <button id="simEnrich" type="button" class="btn btn-card">✦ Enriquecer Projeto</button>
+              <button id="simGenScreen" type="button" class="btn btn-primary">Gerar Tela HMI →</button>
+            </div>
+          </div>
+
+          <div class="card row-between">
+            <input id="tagDbSearch" type="text" class="input" style="width:260px;" value="${escapeHtml(state.tagQuery)}" placeholder="Filtrar tag, descrição ou unidade…" />
+            <span class="mono muted">${rows.length} registros ativos</span>
+          </div>
+
+          <div class="card table-wrap" style="padding:0;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tag</th>
+                  <th>Function Tag</th>
+                  <th>Unidade</th>
+                  <th>Descrição</th>
+                  <th style="text-align:center;">LL</th>
+                  <th style="text-align:center;">L</th>
+                  <th style="text-align:center;">H</th>
+                  <th style="text-align:center;">HH</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.map(r => `
+                  <tr>
+                    <td class="mono" style="font-weight:700;">${escapeHtml(r.tag)}</td>
+                    <td class="mono">${escapeHtml(r.fn || "—")}</td>
+                    <td class="mono">${escapeHtml(r.unit || "—")}</td>
+                    <td class="muted">${escapeHtml(r.desc)}</td>
+                    <td class="mono" style="text-align:center;">${escapeHtml(r.alarms.ll)}</td>
+                    <td class="mono" style="text-align:center;">${escapeHtml(r.alarms.l)}</td>
+                    <td class="mono" style="text-align:center;">${escapeHtml(r.alarms.h)}</td>
+                    <td class="mono" style="text-align:center;">${escapeHtml(r.alarms.hh)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      document.getElementById("tagDbSearch").oninput = (e) => { state.tagQuery = e.target.value; render(); };
+      document.getElementById("simEnrich").onclick = () => showToast("Projeto enriquecido com descrições e limites LL/L/H/HH da base Excel.");
+      document.getElementById("simGenScreen").onclick = () => { state.viewMode = "hmi"; setNav("preview"); };
+    }
+
+    function renderTools(root) {
+      const c = getCounts();
+      const tabs = [
+        { id: "quality", label: `Qualidade (${c.conflicts})` },
+        { id: "symbols", label: `Símbolos (${hmiSymbols.length})` },
+        { id: "units", label: "Unidades (38 embutidas)" },
+        { id: "about", label: "Atividade & Sobre" }
+      ];
+
+      let content = "";
+      if (state.toolTab === "quality") {
+        content = `
+          <div class="grid-4">
+            <div class="card"><div class="muted">Total</div><div class="kpi-value mono">${c.total}</div></div>
+            <div class="card"><div class="muted">Aceitos</div><div class="kpi-value mono ok">${c.accepted}</div></div>
+            <div class="card"><div class="muted">Pendentes</div><div class="kpi-value mono warn">${c.pending}</div></div>
+            <div class="card"><div class="muted">Conflitos Unidade</div><div class="kpi-value mono ${c.conflicts ? "warn" : "ok"}">${c.conflicts}</div></div>
+          </div>
+          <div class="card">
+            <h2 style="margin:0 0 10px;font-size:15px;">Auditoria de Unidades (bar ≠ barg)</h2>
+            ${c.conflicts ? `
+              <div class="row-between" style="border:1px solid var(--warning);border-radius:8px;padding:12px;background:var(--bg);">
+                <div><strong class="mono">PT-107</strong>: unidade <span class="mono">bar</span> detectada sem confirmação manométrica (<span class="mono">barg</span>).</div>
+                <button id="inspectConflictBtn" type="button" class="btn btn-primary">Inspecionar tag</button>
+              </div>
+            ` : '<div class="ok">✓ Nenhum conflito de unidade detectado.</div>'}
+          </div>
+        `;
+      } else if (state.toolTab === "symbols") {
+        content = `
+          <div class="grid-3">
+            ${hmiSymbols.map(s => `
+              <div class="card" style="text-align:center;">
+                <svg width="48" height="48" viewBox="0 0 48 48">${s.svg}</svg>
+                <div style="font-weight:700;margin-top:8px;">${escapeHtml(s.name)}</div>
+                <div class="mono muted" style="margin-top:4px;">${s.code} · ${s.license}</div>
+              </div>
+            `).join("")}
+          </div>
+        `;
+      } else if (state.toolTab === "units") {
+        content = `
+          <div class="card table-wrap" style="padding:0;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Unidade Canônica</th>
+                  <th>Grandeza</th>
+                  <th>Aliases / Regra</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${builtInUnits.map(u => `
+                  <tr>
+                    <td class="mono" style="font-weight:700;">${escapeHtml(u.canonical)}</td>
+                    <td>${escapeHtml(u.qty)}</td>
+                    <td class="mono muted">${escapeHtml(u.aliases)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        `;
+      } else {
+        content = `
+          <div class="card stack" style="gap:8px;">
+            <div style="font-size:15px;font-weight:700;">PID2HMI Desktop v0.4.1 (MIT)</div>
+            <p class="muted" style="margin:0;">Interface desktop Tauri v2 + React + Tailwind CSS com motor 100% Rust para extração e conversão de P&amp;ID (DXF/DWG, PDF offline, Imagens e Excel) em telas HMI normalizadas.</p>
+            <div class="mono muted">Distribuição Windows x64: Instalador NSIS (.exe) · Pacote WiX (.msi) · Versão Portátil (.zip)</div>
+          </div>
+        `;
+      }
+
+      root.innerHTML = `
+        <div>
+          <div class="toolbar">
+            <div class="seg-group">
+              ${tabs.map(t => `<button data-ttab="${t.id}" type="button" class="seg-btn ${state.toolTab === t.id ? "active" : ""}">${t.label}</button>`).join("")}
+            </div>
+          </div>
+          <div class="container stack">${content}</div>
+        </div>
+      `;
+
+      root.querySelectorAll("[data-ttab]").forEach(b => { b.onclick = () => { state.toolTab = b.dataset.ttab; render(); }; });
+      const icBtn = document.getElementById("inspectConflictBtn");
+      if (icBtn) icBtn.onclick = () => {
+        state.selectedIdx = state.instruments.findIndex(i => i.tag === "PT-107");
+        setNav("review");
+      };
+    }
+
+    function render() {
+      renderChrome();
+      const root = document.getElementById("screenRoot");
+      if (state.activeNav === "import") renderImport(root);
+      else if (state.activeNav === "review") renderReview(root);
+      else if (state.activeNav === "preview") renderPreview(root);
+      else if (state.activeNav === "export") renderExport(root);
+      else if (state.activeNav === "tags") renderTags(root);
+      else renderTools(root);
+    }
+
+    render();
+  </script>
+</body>
+</html>
