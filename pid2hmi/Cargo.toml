@@ -11,6 +11,7 @@ members = [
   "crates/pid-model",
   "crates/hmi-core",
   "crates/hmi-export-svg",
+  "crates/hmi-export-fuxa",
   "crates/hmi-export-rapidscada",
   "crates/hmi-export-jointjs",
   "crates/hmi-export-pivision",
