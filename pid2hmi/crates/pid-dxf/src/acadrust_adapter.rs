@@ -18,10 +18,9 @@ const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF";
 
 /// Verifica se os bytes correspondem a um arquivo DWG binário nativo (`AC10xx`).
 pub fn is_dwg_bytes(bytes: &[u8]) -> bool {
-    bytes.len() >= 6
-        && &bytes[..4] == DWG_MAGIC_PREFIX
-        && bytes[4].is_ascii_digit()
-        && bytes[5].is_ascii_digit()
+    bytes.starts_with(DWG_MAGIC_PREFIX)
+        && bytes.get(4).is_some_and(u8::is_ascii_digit)
+        && bytes.get(5).is_some_and(u8::is_ascii_digit)
 }
 
 /// Verifica se os bytes correspondem a um DXF binário.
@@ -115,7 +114,7 @@ fn has_dxf_section_structure(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().take(64).collect();
     lines
         .windows(2)
-        .any(|w| w[0].trim() == "0" && w[1].trim().eq_ignore_ascii_case("SECTION"))
+        .any(|w| matches!(w, [a, b] if a.trim() == "0" && b.trim().eq_ignore_ascii_case("SECTION")))
 }
 
 fn convert_document(doc: &CadDocument) -> Drawing {
@@ -255,11 +254,14 @@ fn emit_entity(
             let n = poly.vertices.len();
             if n >= 2 {
                 for pair in poly.vertices.windows(2) {
+                    let [a, b] = pair else {
+                        continue;
+                    };
                     let mut e = DxfEntity::new("LINE", &layer, &handle);
-                    e.start_x = Some(pair[0].location.x);
-                    e.start_y = Some(pair[0].location.y);
-                    e.end_x = Some(pair[1].location.x);
-                    e.end_y = Some(pair[1].location.y);
+                    e.start_x = Some(a.location.x);
+                    e.start_y = Some(a.location.y);
+                    e.end_x = Some(b.location.x);
+                    e.end_y = Some(b.location.y);
                     drawing.add_entity(e);
                 }
                 if poly.is_closed {
