@@ -1,6 +1,5 @@
 //! Modelo intermediario de engenharia para P&ID.
 
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub mod instrument;
