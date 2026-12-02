@@ -26,11 +26,11 @@ pub trait Exporter {
     fn target_name(&self) -> &str;
 
     /// Retorna os instrumentos filtrados conforme as opcoes.
-    fn filtered_instruments(
+    fn filtered_instruments<'a>(
         &self,
-        model: &PidModel,
+        model: &'a PidModel,
         options: &ExportOptions,
-    ) -> Vec<&pid_model::Instrument> {
+    ) -> Vec<&'a pid_model::Instrument> {
         model
             .instruments
             .iter()
