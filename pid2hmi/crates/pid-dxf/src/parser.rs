@@ -21,9 +21,7 @@ pub fn parse_dxf(content: &str) -> Result<Drawing> {
     let mut drawing = Drawing::new();
 
     let mut i = 0;
-    while i < pairs.len() {
-        let pair = &pairs[i];
-
+    while let Some(pair) = pairs.get(i) {
         if pair.code == 0 {
             let entity_type = pair.value.as_str();
 
@@ -54,14 +52,12 @@ pub fn parse_dxf(content: &str) -> Result<Drawing> {
 }
 
 fn parse_pairs(content: &str) -> Result<Vec<DxfPair>> {
-    let lines: Vec<&str> = content.lines().collect();
+    let mut lines = content.lines();
     let mut pairs = Vec::new();
-    let mut i = 0;
 
-    while i < lines.len() {
-        let code_line = lines[i].trim();
+    while let Some(line) = lines.next() {
+        let code_line = line.trim();
         if code_line.is_empty() {
-            i += 1;
             continue;
         }
 
@@ -69,13 +65,11 @@ fn parse_pairs(content: &str) -> Result<Vec<DxfPair>> {
             .parse()
             .map_err(|_| DxfError::UnexpectedGroupCode(0))?;
 
-        i += 1;
-        if i >= lines.len() {
-            return Err(DxfError::UnexpectedEof);
-        }
-
-        let value = lines[i].trim().to_string();
-        i += 1;
+        let value = lines
+            .next()
+            .ok_or(DxfError::UnexpectedEof)?
+            .trim()
+            .to_string();
 
         pairs.push(DxfPair { code, value });
     }
@@ -84,15 +78,12 @@ fn parse_pairs(content: &str) -> Result<Vec<DxfPair>> {
 }
 
 fn parse_entity(pairs: &[DxfPair], index: usize) -> Result<DxfEntity> {
-    let type_pair = &pairs[index];
+    let type_pair = pairs.get(index).ok_or(DxfError::UnexpectedEof)?;
     let entity_type = type_pair.value.clone();
-    let mut index = index + 1;
 
     let mut entity = DxfEntity::new(&entity_type, "0", "");
 
-    while index < pairs.len() {
-        let pair = &pairs[index];
-
+    for pair in pairs.get(index + 1..).unwrap_or_default() {
         if pair.code == 0 {
             break;
         }
@@ -133,15 +124,11 @@ fn parse_entity(pairs: &[DxfPair], index: usize) -> Result<DxfEntity> {
                 "TEXT" | "MTEXT" => entity.set_attribute("text", &pair.value),
                 _ => {}
             },
-            3 => {
-                if entity.r#type == "MTEXT" {
-                    entity.set_attribute("text_chunk", &pair.value);
-                }
+            3 if entity.r#type == "MTEXT" => {
+                entity.set_attribute("text_chunk", &pair.value);
             }
             _ => {}
         }
-
-        index += 1;
     }
 
     Ok(entity)

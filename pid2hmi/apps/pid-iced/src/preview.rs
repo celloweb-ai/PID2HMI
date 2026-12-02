@@ -476,7 +476,7 @@ pub fn rasterize_svg(svg: &str, max_dim: u32) -> Result<RenderedSvg, String> {
     let src_w = size.width().max(1.0);
     let src_h = size.height().max(1.0);
     let cap = max_dim.max(64) as f32;
-    let scale = (cap / src_w.max(src_h)).min(2.0).max(0.25);
+    let scale = (cap / src_w.max(src_h)).clamp(0.25, 2.0);
     let target_w = ((src_w * scale).round() as u32).max(1);
     let target_h = ((src_h * scale).round() as u32).max(1);
 
@@ -511,17 +511,16 @@ pub async fn rasterize_svg_async(
 /// Converte pixels RGBA pré-multiplicados (`tiny-skia`) em RGBA reto esperado por `iced::image::Handle`.
 fn unpremultiply_rgba(premul: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(premul.len());
-    for px in premul.chunks_exact(4) {
-        let a = px[3];
+    for &[pr, pg, pb, a] in premul.as_chunks::<4>().0 {
         if a == 0 {
             out.extend_from_slice(&[0, 0, 0, 0]);
         } else if a == 255 {
-            out.extend_from_slice(px);
+            out.extend_from_slice(&[pr, pg, pb, a]);
         } else {
             let a_u16 = u16::from(a);
-            let r = ((u16::from(px[0]) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
-            let g = ((u16::from(px[1]) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
-            let b = ((u16::from(px[2]) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
+            let r = ((u16::from(pr) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
+            let g = ((u16::from(pg) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
+            let b = ((u16::from(pb) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
             out.extend_from_slice(&[r, g, b, a]);
         }
     }

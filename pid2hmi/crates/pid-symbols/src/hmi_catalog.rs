@@ -46,9 +46,18 @@ pub struct HmiCatalog {
 }
 
 impl HmiCatalog {
+    /// Versao falivel do catalogo embutido no binario.
+    pub fn try_embedded() -> Result<Self, Error> {
+        Self::from_yaml_str(EMBEDDED)
+    }
+
     /// Catalogo embutido no binario.
+    #[allow(
+        clippy::expect_used,
+        reason = "YAML embutido validado pelo teste embedded_catalog_always_parses"
+    )]
     pub fn embedded() -> Self {
-        Self::from_yaml_str(EMBEDDED).expect("catalogo HMI embutido invalido")
+        Self::try_embedded().expect("catalogo HMI embutido invalido")
     }
 
     pub fn from_yaml_str(text: &str) -> Result<Self, Error> {
@@ -112,31 +121,36 @@ impl HmiCatalog {
 
     /// Largura em pixels de um tipo de linha (main_process, utility_non_main, instrument_signal).
     pub fn line_width_px(&self, kind: &str) -> Option<u64> {
-        self.tokens["lines"][kind]["width_px"].as_u64()
+        self.tokens
+            .get("lines")?
+            .get(kind)?
+            .get("width_px")?
+            .as_u64()
     }
 
     /// Cor RGB de um token (ex: "alarm_urgent").
     pub fn color_rgb(&self, name: &str) -> Option<[u8; 3]> {
-        let seq = self.tokens["colors_rgb"][name].as_sequence()?;
-        if seq.len() != 3 {
+        let seq = self.tokens.get("colors_rgb")?.get(name)?.as_sequence()?;
+        let [r, g, b] = seq.as_slice() else {
             return None;
-        }
-        let mut out = [0u8; 3];
-        for (i, v) in seq.iter().enumerate() {
-            out[i] = u8::try_from(v.as_u64()?).ok()?;
-        }
-        Some(out)
+        };
+        Some([
+            u8::try_from(r.as_u64()?).ok()?,
+            u8::try_from(g.as_u64()?).ok()?,
+            u8::try_from(b.as_u64()?).ok()?,
+        ])
     }
 
     /// Significado de uma abreviatura do DDS (MOS, MSUO, ASUO, SUO).
     pub fn abbreviation(&self, key: &str) -> Option<&str> {
-        self.tokens["abbreviations"][key].as_str()
+        self.tokens.get("abbreviations")?.get(key)?.as_str()
     }
 
     /// Elementos que o DDS manda omitir da HMI, salvo necessidade.
     pub fn omit_unless_needed(&self) -> Vec<&str> {
-        self.tokens["omit_unless_needed"]
-            .as_sequence()
+        self.tokens
+            .get("omit_unless_needed")
+            .and_then(|v| v.as_sequence())
             .map(|s| s.iter().filter_map(|v| v.as_str()).collect())
             .unwrap_or_default()
     }
@@ -254,5 +268,12 @@ mod tests {
         assert!(c.color_rgb("inexistente").is_none());
         assert_eq!(c.abbreviation("MOS"), Some("Maintenance Override Switch"));
         assert_eq!(c.omit_unless_needed().len(), 4);
+    }
+
+    #[test]
+    fn embedded_catalog_always_parses() {
+        let parsed = HmiCatalog::try_embedded().expect("catalogo embutido deve fazer parse");
+        assert!(!parsed.is_empty());
+        assert_eq!(parsed.len(), HmiCatalog::embedded().len());
     }
 }

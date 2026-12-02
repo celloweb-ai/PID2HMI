@@ -222,6 +222,8 @@ pub fn extract_project_from_pages(
     };
     let mut seen = HashMap::new();
     let mut total_words = 0usize;
+    let mut total_paths_all = 0usize;
+    let mut short_paths_all = 0usize;
     let mut outlined_pages = Vec::new();
     let mut scanned_pages = Vec::new();
 
@@ -230,9 +232,11 @@ pub fn extract_project_from_pages(
         if !size[0].is_finite() || !size[1].is_finite() || size[0] <= 0.0 || size[1] <= 0.0 {
             return Err("PDF: invalid page size / tamanho de página inválido".into());
         }
+        total_paths_all += page.total_paths;
+        short_paths_all += page.short_paths;
         match page.ocr_reason {
             Some(OcrReason::OutlinedVectorText { short_paths }) => {
-                outlined_pages.push((page_no + 1, short_paths));
+                outlined_pages.push((page_no + 1, short_paths, page.total_paths));
             }
             Some(OcrReason::ScannedOrImagePage) => {
                 scanned_pages.push(page_no + 1);
@@ -345,15 +349,20 @@ pub fn extract_project_from_pages(
     }
 
     if p.instruments.is_empty() {
-        if let Some((pg, count)) = outlined_pages.first() {
+        if let Some((pg, count, total)) = outlined_pages.first() {
             return Err(format!(
-                "PDF requires OCR: page {pg} has {count} short vector paths and no extractable text (traced/outlined text) / PDF exige OCR: página {pg} possui {count} caminhos vetoriais curtos e zero texto extraído (texto traçado)"
+                "PDF requires OCR: page {pg} has {count} short vector paths ({total} total) and no extractable text (traced/outlined text) / PDF exige OCR: página {pg} possui {count} caminhos vetoriais curtos ({total} no total) e zero texto extraído (texto traçado)"
             ));
         }
         if !scanned_pages.is_empty() {
             return Err(format!(
                 "PDF requires OCR: scanned/image page(s) {:?} detected / PDF exige OCR: página(s) escaneada(s) {:?} detectada(s)",
                 scanned_pages, scanned_pages
+            ));
+        }
+        if total_paths_all > 0 {
+            return Err(format!(
+                "PDF: no supported text tags extracted ({total_paths_all} vector paths, {short_paths_all} short) / nenhuma tag textual suportada extraída ({total_paths_all} caminhos vetoriais, {short_paths_all} curtos)"
             ));
         }
         return Err(

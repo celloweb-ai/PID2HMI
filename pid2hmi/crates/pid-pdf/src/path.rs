@@ -79,11 +79,14 @@ fn line(p: (f64, f64), q: (f64, f64)) -> PdfEntityKind {
 }
 
 fn flush(sub: &[PathSeg], matrix: &Affine, out: &mut PathResult) {
-    if sub.len() < 2 {
+    let Some((first, rest)) = sub.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
         return;
     }
 
-    let start = match sub[0] {
+    let start = match *first {
         PathSeg::MoveTo(x, y) => matrix.apply(x, y),
         _ => {
             out.skipped_subpaths += 1;
@@ -101,7 +104,7 @@ fn flush(sub: &[PathSeg], matrix: &Affine, out: &mut PathResult) {
 
     let mut prev = start;
     let mut closed = false;
-    for seg in &sub[1..] {
+    for seg in rest {
         match *seg {
             PathSeg::LineTo(x, y) => {
                 let p = matrix.apply(x, y);

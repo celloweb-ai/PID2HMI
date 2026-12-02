@@ -103,11 +103,15 @@ impl JointJsExporter {
             });
 
             if options.include_metadata {
-                data["symbol"] = json!(inst.symbol);
-                data["confidence"] = json!(inst.confidence);
-                data["origin"] = json!(inst.origin);
-                data["decision"] =
-                    json!(format!("{:?}", inst.decision.unwrap_or(Decision::Pendente)));
+                if let Some(obj) = data.as_object_mut() {
+                    obj.insert("symbol".into(), json!(inst.symbol));
+                    obj.insert("confidence".into(), json!(inst.confidence));
+                    obj.insert("origin".into(), json!(inst.origin));
+                    obj.insert(
+                        "decision".into(),
+                        json!(format!("{:?}", inst.decision.unwrap_or(Decision::Pendente))),
+                    );
+                }
             }
 
             cells.push(json!({

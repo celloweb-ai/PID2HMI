@@ -160,8 +160,8 @@ pub fn extract_pid_tags_from_spans(
             }
         }
 
-        if matches.len() == 1 {
-            let n = matches[0];
+        if let [n] = matches.as_slice() {
+            let n = *n;
             let combined = format!("{}-{}", l.text.trim(), n.text.trim());
             if let Ok(tag) = parse_tag(&combined) {
                 record(OcrTagCandidate {

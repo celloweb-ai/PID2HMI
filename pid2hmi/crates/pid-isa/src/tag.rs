@@ -91,6 +91,10 @@ impl IsaTag {
     }
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "regex literal constante validada pelo teste tag_regexes_compile"
+)]
 fn tag_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -99,6 +103,10 @@ fn tag_regex() -> &'static Regex {
     })
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "regex literal constante validada pelo teste tag_regexes_compile"
+)]
 fn suffix_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -106,6 +114,10 @@ fn suffix_regex() -> &'static Regex {
     })
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "regex literal constante validada pelo teste tag_regexes_compile"
+)]
 fn separator_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"\s*-+\s*|\s+").expect("regex de separador invalida"))
@@ -157,7 +169,7 @@ pub fn diagnose_tag(normalized: &str) -> TagErrorKind {
     let bytes = normalized.as_bytes();
     if bytes
         .windows(2)
-        .any(|w| w[0] == b'-' && w[1].is_ascii_uppercase())
+        .any(|w| matches!(w, [b'-', c] if c.is_ascii_uppercase()))
     {
         return TagErrorKind::MultipleWords;
     }
@@ -382,5 +394,12 @@ mod tests {
             Err(IsaError::Parse { input, .. }) => assert_eq!(input, "LG/LIT 3326-17"),
             outro => panic!("resultado inesperado: {:?}", outro),
         }
+    }
+
+    #[test]
+    fn tag_regexes_compile() {
+        assert!(tag_regex().is_match("FT-101"));
+        assert!(suffix_regex().is_match("3326A1-41"));
+        assert!(separator_regex().is_match(" -- "));
     }
 }

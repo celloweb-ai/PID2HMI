@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use hmi_core::{ExportOptions, Exporter};
-use pid_model::{Decision, PidModel};
+use pid_model::PidModel;
 
 pub struct SvgExporter;
 
@@ -202,7 +202,7 @@ impl Exporter for InTouchSvgExporter {
 mod tests {
     use super::*;
     use pid_isa::parse_tag;
-    use pid_model::Instrument;
+    use pid_model::{Decision, Instrument};
 
     fn inst(tag: &str, x: f64, y: f64) -> Instrument {
         Instrument {

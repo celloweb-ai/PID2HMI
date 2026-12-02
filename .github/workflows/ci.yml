@@ -33,6 +33,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ matrix.workspace }}
@@ -46,6 +48,11 @@ jobs:
         run: |
           set -o pipefail
           CARGO_TERM_COLOR=never cargo test --workspace --all-targets 2>&1 | tee .ci-logs/test.log
+      - name: Clippy
+        shell: bash
+        run: |
+          set -o pipefail
+          CARGO_TERM_COLOR=never cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee .ci-logs/clippy.log
       - name: Upload Linux diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -80,7 +87,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable-x86_64-pc-windows-msvc
-          components: rustfmt
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ matrix.workspace }}
@@ -107,6 +114,13 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $env:CARGO_TERM_COLOR = 'never'
           cargo test --workspace --all-targets --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath '.ci-logs/test.log'
+          $code = $LASTEXITCODE
+          exit $code
+      - name: Clippy on Windows MSVC
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:CARGO_TERM_COLOR = 'never'
+          cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings 2>&1 | Tee-Object -FilePath '.ci-logs/clippy.log'
           $code = $LASTEXITCODE
           exit $code
       - name: Build Iced release executable

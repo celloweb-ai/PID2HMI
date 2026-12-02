@@ -216,7 +216,9 @@ impl PidGraph {
                 if j <= i {
                     continue;
                 }
-                let pipe_b = &pipes[j];
+                let Some(pipe_b) = pipes.get(j) else {
+                    continue;
+                };
                 let line_b = to_geo_line(&pipe_b.segment);
 
                 match line_intersection(line_a, line_b) {
@@ -307,12 +309,15 @@ impl PidGraph {
             }
 
             for pair in dedup.windows(2) {
-                let a = resolve_vertex(pair[0].1, &pipe.layer, &mut pid_graph);
-                let b = resolve_vertex(pair[1].1, &pipe.layer, &mut pid_graph);
+                let [(_, p0), (_, p1)] = pair else {
+                    continue;
+                };
+                let a = resolve_vertex(*p0, &pipe.layer, &mut pid_graph);
+                let b = resolve_vertex(*p1, &pipe.layer, &mut pid_graph);
                 if a == b {
                     continue;
                 }
-                let length = pair[0].1.distance_to(&pair[1].1);
+                let length = p0.distance_to(p1);
                 if pid_graph.graph.find_edge(a, b).is_none() {
                     pid_graph.add_pipe_edge(
                         a,

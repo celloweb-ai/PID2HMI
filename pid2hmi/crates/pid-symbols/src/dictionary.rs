@@ -39,8 +39,13 @@ impl SymbolDictionary {
 
     /// Adiciona ou substitui (mesmo id) uma definicao.
     pub fn add(&mut self, def: SymbolDef) {
-        if let Some(&i) = self.by_id.get(&def.id) {
-            self.symbols[i] = def;
+        if let Some(slot) = self
+            .by_id
+            .get(&def.id)
+            .copied()
+            .and_then(|i| self.symbols.get_mut(i))
+        {
+            *slot = def;
         } else {
             self.by_id.insert(def.id.clone(), self.symbols.len());
             self.symbols.push(def);
@@ -48,7 +53,7 @@ impl SymbolDictionary {
     }
 
     pub fn find_by_id(&self, id: &str) -> Option<&SymbolDef> {
-        self.by_id.get(id).map(|&i| &self.symbols[i])
+        self.by_id.get(id).and_then(|&i| self.symbols.get(i))
     }
 
     pub fn find_by_name(&self, name: &str) -> Option<&SymbolDef> {
