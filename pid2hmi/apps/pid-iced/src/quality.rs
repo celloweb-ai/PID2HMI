@@ -204,6 +204,8 @@ mod tests {
             tag: tag.into(),
             function: function.into(),
             unit: unit.into(),
+            description: String::new(),
+            alarms: None,
             decision: decision.into(),
             layer: "INSTRUMENTS".into(),
             handle: "1A".into(),

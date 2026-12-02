@@ -132,6 +132,8 @@ fn emit(
             tag,
             function: String::new(),
             unit: String::new(),
+            description: String::new(),
+            alarms: None,
             decision: "pending".into(),
             layer: format!("PDF page {} — pt, top-left", s.page),
             handle: String::new(),

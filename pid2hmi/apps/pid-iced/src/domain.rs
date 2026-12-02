@@ -6,6 +6,10 @@ pub struct Instrument {
     pub tag: String,
     pub function: String,
     pub unit: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarms: Option<pid_tags::AlarmLimits>,
     pub decision: String,
     pub layer: String,
     pub handle: String,
@@ -192,6 +196,8 @@ fn drawing_to_project(name: &str, drawing: pid_dxf::Drawing) -> Result<Project, 
                         tag,
                         function: String::new(),
                         unit: String::new(),
+                        description: String::new(),
+                        alarms: None,
                         decision: "pending".into(),
                         layer: entity.layer.clone(),
                         handle: entity.handle.clone(),
@@ -207,6 +213,86 @@ fn drawing_to_project(name: &str, drawing: pid_dxf::Drawing) -> Result<Project, 
         return Err("No candidate tags / Nenhuma tag candidata".into());
     }
     Ok(out)
+}
+
+/// Enriquece os instrumentos de um `Project` com dados da base de tags (`pid_tags::TagDatabase`):
+/// preenche descrição, unidade de engenharia, limites de alarme (LL, L, H, HH) e `Function Tag`
+/// quando disponíveis, retornando `(projeto_enriquecido, quantidade_atualizada)`.
+pub fn enrich_from_tag_database(project: &Project, db: &pid_tags::TagDatabase) -> (Project, usize) {
+    let mut out = project.clone();
+    let mut matched = 0usize;
+    for inst in &mut out.instruments {
+        let rec = db.get(&inst.tag).or_else(|| {
+            if !inst.function.is_empty() {
+                db.get(&inst.function)
+            } else {
+                None
+            }
+        });
+        if let Some(tag_rec) = rec {
+            matched += 1;
+            if !tag_rec.description.is_empty() {
+                inst.description = tag_rec.description.clone();
+            }
+            if !tag_rec.engineering_unit.is_empty() {
+                inst.unit = tag_rec.engineering_unit.clone();
+            }
+            if inst.function.is_empty() {
+                if let Some(ft) = tag_rec.function_tag() {
+                    inst.function = ft.to_string();
+                }
+            }
+            if tag_rec.alarms.has_any() {
+                inst.alarms = Some(tag_rec.alarms.clone());
+            }
+        }
+    }
+    (out, matched)
+}
+
+/// Gera um `Project` normalizado diretamente a partir de registros da base de tags
+/// sem necessidade de cadastro manual de cada tag.
+pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) -> Project {
+    let cols = ((records.len() as f64).sqrt().ceil() as usize).max(1);
+    let instruments = records
+        .iter()
+        .enumerate()
+        .map(|(idx, rec)| {
+            let col = idx % cols;
+            let row = idx / cols;
+            let layer = rec
+                .extra_columns
+                .get("Seção")
+                .or_else(|| rec.extra_columns.get("Secao"))
+                .or_else(|| rec.extra_columns.get("Section"))
+                .cloned()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "TAG_DB".to_string());
+            let decision = match rec.status {
+                pid_tags::TagStatus::Active => "accepted",
+                pid_tags::TagStatus::Struck => "rejected",
+                _ => "pending",
+            }
+            .to_string();
+            Instrument {
+                tag: rec.tag.clone(),
+                function: rec.function_tag().unwrap_or_default().to_string(),
+                unit: rec.engineering_unit.clone(),
+                description: rec.description.clone(),
+                alarms: rec.alarms.has_any().then(|| rec.alarms.clone()),
+                decision,
+                layer,
+                handle: format!("tagdb-{}", idx + 1),
+                x: Some(col as f64 * 120.0 + 60.0),
+                y: Some(row as f64 * 110.0 + 60.0),
+                pdf_sources: Vec::new(),
+            }
+        })
+        .collect();
+    Project {
+        name: name.to_string(),
+        instruments,
+    }
 }
 
 /// Lê um arquivo DXF (ASCII/Binário) ou DWG do disco via `memmap2` + `acadrust`,
@@ -292,5 +378,45 @@ mod tests {
         let project = parse_dxf("with_blocks.dxf", dxf).expect("BLOCKS deve ser aceito");
         assert_eq!(project.instruments.len(), 1);
         assert_eq!(project.instruments[0].tag, "FT-101");
+    }
+
+    #[test]
+    fn tag_database_enriches_project_and_generates_normalized_project() {
+        let mut db = pid_tags::TagDatabase::new();
+        let mut rec = pid_tags::TagRecord::new(
+            "FT-101",
+            "Vazão principal da unidade",
+            "m3/hr",
+            pid_tags::AlarmLimits {
+                ll: Some(pid_tags::AlarmLimit::Value(10.0)),
+                l: Some(pid_tags::AlarmLimit::Value(20.0)),
+                h: Some(pid_tags::AlarmLimit::Value(80.0)),
+                hh: Some(pid_tags::AlarmLimit::Value(95.0)),
+            },
+            "manual",
+            pid_tags::TagStatus::Active,
+        );
+        rec.extra_columns
+            .insert("Function Tag".into(), "FI-101".into());
+        rec.extra_columns.insert("Seção".into(), "Topside".into());
+        db.upsert_validated(rec);
+
+        let dxf = "0\nTEXT\n1\nFT-101\n0\nEOF\n";
+        let base = parse_dxf("demo.dxf", dxf).unwrap();
+        let (enriched, count) = enrich_from_tag_database(&base, &db);
+        assert_eq!(count, 1);
+        assert_eq!(enriched.instruments[0].unit, "m3/hr");
+        assert_eq!(enriched.instruments[0].function, "FI-101");
+        assert_eq!(
+            enriched.instruments[0].description,
+            "Vazão principal da unidade"
+        );
+        assert!(enriched.instruments[0].alarms.is_some());
+
+        let recs: Vec<&pid_tags::TagRecord> = db.iter().collect();
+        let generated = project_from_tag_records("Auto Screen", &recs);
+        assert_eq!(generated.instruments.len(), 1);
+        assert_eq!(generated.instruments[0].layer, "Topside");
+        assert_eq!(generated.instruments[0].decision, "accepted");
     }
 }
