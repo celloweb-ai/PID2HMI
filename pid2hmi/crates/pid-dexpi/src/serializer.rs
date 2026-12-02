@@ -10,7 +10,7 @@ use std::io::Cursor;
 /// Versão alvo da especificação DEXPI suportada pelo serializador.
 pub const DEXPI_SPEC_VERSION: &str = "2.0.1";
 const PROTEUS_SCHEMA_VERSION: &str = "4.1.1";
-const ORIGINATING_SYSTEM: &str = "P&Id2HMI";
+const ORIGINATING_SYSTEM: &str = "PID2HMI";
 
 pub struct DexpiExporter {
     pub project_name: String,
@@ -19,7 +19,7 @@ pub struct DexpiExporter {
 impl Default for DexpiExporter {
     fn default() -> Self {
         Self {
-            project_name: "P&Id2HMI Diagram".to_string(),
+            project_name: "PID2HMI Diagram".to_string(),
         }
     }
 }
@@ -303,7 +303,7 @@ mod tests {
         .expect("dexpi xml");
 
         assert!(xml.contains("DexpiVersion=\"2.0.1\""));
-        assert!(xml.contains("OriginatingSystem=\"P&amp;Id2HMI\""));
+        assert!(xml.contains("OriginatingSystem=\"PID2HMI\""));
         assert!(xml.contains("Name=\"FPSO &amp; Topsides\""));
         assert!(xml.contains("TagName=\"FT-101\""));
         assert!(!xml.contains("PT-202"));

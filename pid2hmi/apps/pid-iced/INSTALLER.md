@@ -1,6 +1,6 @@
-# Instaladores Windows do P&Id2HMI com cargo-packager
+# Instaladores Windows do PID2HMI com cargo-packager
 
-Este guia documenta a geracao dos instaladores Windows (NSIS `.exe` e WiX `.msi`) do **P&Id2HMI** (`pid-iced`) usando `cargo-packager` `0.11.8` (licenca MIT/Apache-2.0), substituindo o `cargo-bundle` anterior.
+Este guia documenta a geracao dos instaladores Windows (NSIS `.exe` e WiX `.msi`) do **PID2HMI** (`pid-iced`) usando `cargo-packager` `0.11.8` (licenca MIT/Apache-2.0), substituindo o `cargo-bundle` anterior.
 
 ## Geracao local
 
@@ -13,7 +13,7 @@ cargo build --release --bin pid-iced --target x86_64-pc-windows-msvc
 cargo packager --release --target x86_64-pc-windows-msvc --formats nsis,wix --out-dir target/packager --binaries-dir target/x86_64-pc-windows-msvc/release
 ```
 
-Os instaladores sao gerados em `target/packager/`. O identificador `io.github.celloweb-ai.pid2hmi` em `[package.metadata.packager]` e estavel e nao deve ser alterado arbitrariamente entre versoes. O campo `productName` permanece como `PId2HMI` (sem `&`) porque o `cargo-packager 0.11.8` renderiza templates WiX XML com `handlebars::no_escape` e caminhos Windows sem `&` evitam quebras em scripts `cmd.exe`. A versao vem de `[package].version`.
+Os instaladores sao gerados em `target/packager/`. O identificador `io.github.celloweb-ai.pid2hmi` e o `productName = "PID2HMI"` em `[package.metadata.packager]` sao estaveis e nao devem ser alterados arbitrariamente entre versoes. A versao vem de `[package].version`.
 
 Recursos adicionais e eventuais DLLs nativas (como `pdfium.dll`, se adotado no futuro) devem ser declarados na lista `resources` de `[package.metadata.packager]` em `Cargo.toml`, sendo instalados ao lado do executavel `pid-iced.exe`.
 

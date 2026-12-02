@@ -3,13 +3,10 @@ name = "pid-iced"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Editor desktop P&Id2HMI para conversao e revisao de diagramas P&ID"
+description = "Editor desktop PID2HMI para conversao e revisao de diagramas P&ID"
 
 [package.metadata.packager]
-# Nome de exibicao do app: P&Id2HMI. Mantido sem '&' em productName porque o
-# cargo-packager 0.11.8 renderiza main.wxs/locale.wxl com handlebars::no_escape
-# (WiX XML rejeita '&' nao escapado) e evita '&' em caminhos de instalacao Windows.
-productName = "PId2HMI"
+productName = "PID2HMI"
 identifier = "io.github.celloweb-ai.pid2hmi"
 publisher = "celloweb-ai"
 licenseFile = "../../../LICENSE"

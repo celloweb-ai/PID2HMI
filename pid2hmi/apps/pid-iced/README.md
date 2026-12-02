@@ -1,4 +1,4 @@
-# P&Id2HMI Desktop — Iced (regenerado)
+# PID2HMI Desktop — Iced (regenerado)
 
 Pacote regenerado em 2026-12-01 a partir do histórico da conversa. Não é uma reprodução byte a byte do ZIP anterior. Código-fonte não compilado, não executado, testes Rust não executados. Sem binário ou Cargo.lock validado.
 

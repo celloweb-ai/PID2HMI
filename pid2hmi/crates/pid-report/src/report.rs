@@ -28,7 +28,7 @@ impl ConferenceReport {
     /// Gera um resumo textual completo de conferencia e rastreabilidade.
     pub fn to_summary_text(&self, project_name: &str, matrix: &TraceabilityMatrix) -> String {
         let mut out = format!(
-            "P&Id2HMI — Relatorio de Conferencia e Rastreabilidade\n\
+            "PID2HMI — Relatorio de Conferencia e Rastreabilidade\n\
              =====================================================\n\
              Projeto         : {project_name}\n\
              Total de tags   : {}\n\

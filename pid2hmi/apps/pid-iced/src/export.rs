@@ -1,4 +1,4 @@
-//! Ponte de exportação do desktop `P&Id2HMI` para os exportadores reais do workspace:
+//! Ponte de exportação do desktop `PID2HMI` para os exportadores reais do workspace:
 //! - FUXA (`hmi-export-fuxa`, MIT, compatível com FUXA >= 1.3.6)
 //! - AVEVA PI Vision (`hmi-export-pivision`: fundo estático ≤ 2 MB + tags e pacote Custom Symbol AngularJS)
 //! - AVEVA InTouch Industrial Graphics (`hmi-export-svg::InTouchSvgExporter`)
@@ -60,7 +60,7 @@ impl ExportTarget {
             Self::DexpiXml => "DEXPI 2.0.1 XML (Clean-Room quick-xml)",
             Self::JointJsJson => "JointJS Diagram JSON",
             Self::ConferenceReport => "Conference & Traceability Report (CSV + TXT)",
-            Self::ProjectJson => "P&Id2HMI Desktop Project JSON",
+            Self::ProjectJson => "PID2HMI Desktop Project JSON",
         }
     }
 
@@ -74,7 +74,7 @@ impl ExportTarget {
             Self::DexpiXml => "DEXPI 2.0.1 XML (Clean-Room quick-xml)",
             Self::JointJsJson => "JointJS Diagrama JSON",
             Self::ConferenceReport => "Relatório de Conferência e Rastreabilidade (CSV + TXT)",
-            Self::ProjectJson => "Projeto Desktop P&Id2HMI (JSON)",
+            Self::ProjectJson => "Projeto Desktop PID2HMI (JSON)",
         }
     }
 
@@ -148,10 +148,10 @@ impl ExportTarget {
             }
             Self::ProjectJson => {
                 if pt {
-                    "Salva o DTO JSON nativo do desktop P&Id2HMI para backup do estado em memória."
+                    "Salva o DTO JSON nativo do desktop PID2HMI para backup do estado em memória."
                         .to_string()
                 } else {
-                    "Saves the P&Id2HMI desktop JSON DTO to back up the current in-memory project state."
+                    "Saves the PID2HMI desktop JSON DTO to back up the current in-memory project state."
                         .to_string()
                 }
             }
@@ -399,7 +399,7 @@ pub fn build_artifacts(
             let matrix = TraceabilityMatrix::from_model_for_target(&model, "hmi");
             let report = ConferenceReport::new(total, mapped);
             let project_label = if project.name.trim().is_empty() {
-                "P&Id2HMI"
+                "PID2HMI"
             } else {
                 project.name.as_str()
             };

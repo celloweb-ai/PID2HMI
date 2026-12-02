@@ -57,7 +57,7 @@ jobs:
               doc.build(S)
           
           S.append(Paragraph('Especificacao de Software', ParagraphStyle('t', parent=ss['Title'], fontSize=20, alignment=1)))
-          S.append(Paragraph('P&amp;Id2HMI - Conversor de P&amp;ID DXF (ISA-5.1) para telas de SDCD/SCADA, em Rust', ParagraphStyle('st', parent=B, fontSize=12, alignment=1)))
+          S.append(Paragraph('PID2HMI - Conversor de P&amp;ID DXF (ISA-5.1) para telas de SDCD/SCADA, em Rust', ParagraphStyle('st', parent=B, fontSize=12, alignment=1)))
           S.append(Paragraph('Versao 0.1 | Data: 01/12/2026 | Linguagem: Rust', B))
           h1('1. Objetivo e escopo')
           p('Converter um P&amp;ID vetorial (DXF) que siga a simbologia ISA-5.1 em um modelo intermediario de engenharia rastreavel e em telas de SDCD/SCADA para a plataforma alvo.')

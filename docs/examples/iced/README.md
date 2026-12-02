@@ -1,4 +1,4 @@
-# P&Id2HMI — exemplos visuais Iced
+# PID2HMI — exemplos visuais Iced
 
 Entrega regenerada em 2026-12-01; não é idêntica aos ZIPs anteriores. 52 mockups PNG lossless: 13 telas × 2 idiomas × 2 temas. Resolução 1440 × 960, RGB. Há também contact-sheet.png com as 13 telas em en-US/light.
 
