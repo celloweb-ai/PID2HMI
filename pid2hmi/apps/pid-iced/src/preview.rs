@@ -511,17 +511,16 @@ pub async fn rasterize_svg_async(
 /// Converte pixels RGBA pré-multiplicados (`tiny-skia`) em RGBA reto esperado por `iced::image::Handle`.
 fn unpremultiply_rgba(premul: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(premul.len());
-    for px in premul.chunks_exact(4) {
-        let a = px[3];
+    for &[pr, pg, pb, a] in premul.as_chunks::<4>().0 {
         if a == 0 {
             out.extend_from_slice(&[0, 0, 0, 0]);
         } else if a == 255 {
-            out.extend_from_slice(px);
+            out.extend_from_slice(&[pr, pg, pb, a]);
         } else {
             let a_u16 = u16::from(a);
-            let r = ((u16::from(px[0]) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
-            let g = ((u16::from(px[1]) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
-            let b = ((u16::from(px[2]) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
+            let r = ((u16::from(pr) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
+            let g = ((u16::from(pg) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
+            let b = ((u16::from(pb) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
             out.extend_from_slice(&[r, g, b, a]);
         }
     }
