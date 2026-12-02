@@ -12,7 +12,10 @@ permissions:
 
 jobs:
   generate-pdfs:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,41 +24,40 @@ jobs:
       - name: Install ReportLab
         run: python -m pip install reportlab
       - name: Generate PDFs
-        shell: bash
+        shell: python
         run: |
-          python - <<'PY'
           from reportlab.lib.pagesizes import A4
           from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
           from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
           from reportlab.lib import colors
           from reportlab.lib.units import cm
-          
+
           ss = getSampleStyleSheet()
           H1 = ParagraphStyle('h1', parent=ss['Heading1'], fontSize=14, spaceBefore=10, textColor=colors.HexColor('#12355b'))
           B = ParagraphStyle('b', parent=ss['BodyText'], fontSize=9.5, leading=13)
           C = ParagraphStyle('c', parent=B, fontSize=8, leading=10)
           S = []
-          
+
           def h1(t):
               S.extend([Paragraph(t, H1), Spacer(1, 4)])
-          
+
           def p(t):
               S.extend([Paragraph(t, B), Spacer(1, 4)])
-          
+
           def bl(items):
               for item in items:
                   S.extend([Paragraph('&bull; ' + item, B), Spacer(1, 2)])
-          
+
           def tbl(rows, widths=None):
               data = [[Paragraph(str(c), C) for c in r] for r in rows]
               t = Table(data, colWidths=widths, repeatRows=1)
               t.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#d9e2ef')), ('GRID', (0, 0), (-1, -1), 0.4, colors.grey), ('VALIGN', (0, 0), (-1, -1), 'TOP')]))
               S.extend([t, Spacer(1, 6)])
-          
+
           def build(filename):
               doc = SimpleDocTemplate(filename, pagesize=A4, leftMargin=1.8*cm, rightMargin=1.8*cm, topMargin=1.8*cm, bottomMargin=1.8*cm)
               doc.build(S)
-          
+
           S.append(Paragraph('Especificacao de Software', ParagraphStyle('t', parent=ss['Title'], fontSize=20, alignment=1)))
           S.append(Paragraph('PID2HMI - Conversor de P&amp;ID DXF (ISA-5.1) para telas de SDCD/SCADA, em Rust', ParagraphStyle('st', parent=B, fontSize=12, alignment=1)))
           S.append(Paragraph('Versao 0.1 | Data: 01/12/2026 | Linguagem: Rust', B))
@@ -67,7 +69,7 @@ jobs:
           h1('3. Correcoes ISA-5.1')
           bl(['Barras no circulo indicam montagem/localizacao, nao funcao.', 'Funcao vem das letras da tag (FT, FIC, etc).', 'Losango e triangulo nao tem significados fixos na ISA-5.1.', 'Legenda do projeto prevalece sobre dicionario generico.'])
           build('Especificacao_PID2HMI_v0.1.pdf')
-          
+
           S = []
           S.append(Paragraph('Relatorio de Conferencia de Tags - P&amp;ID DXF', ParagraphStyle('rt', parent=ss['Title'], fontSize=18, alignment=1)))
           S.append(Spacer(1, 8))
@@ -76,11 +78,21 @@ jobs:
           tbl([['Metrica', 'Valor', 'Status'], ['Total de tags identificadas', '2', 'Exemplo'], ['Tags mapeadas', '2', 'Exemplo'], ['Cobertura (%)', '100,00%', 'Exemplo']], [6*cm, 3*cm, 6*cm])
           tbl([['Tag', 'Handle DXF', 'Camada', 'X', 'Y', 'Confianca', 'Status'], ['FT-101', '&lt;handle&gt;', 'INSTRUMENTS', '150,0', '200,0', '0,80', 'Mapeado'], ['FIC-201', '&lt;handle&gt;', 'INSTRUMENTS', '400,0', '200,0', '0,80', 'Mapeado']], [2*cm, 2.5*cm, 2*cm, 1.5*cm, 1.5*cm, 1.8*cm, 2.2*cm])
           build('Relatorio_Conferencia_Tags_PID.pdf')
-          PY
       - name: Verify generated PDFs
+        shell: python
         run: |
-          test -s Especificacao_PID2HMI_v0.1.pdf
-          test -s Relatorio_Conferencia_Tags_PID.pdf
+          from pathlib import Path
+
+          for filename in (
+              'Especificacao_PID2HMI_v0.1.pdf',
+              'Relatorio_Conferencia_Tags_PID.pdf',
+          ):
+              path = Path(filename)
+              if not path.is_file() or path.stat().st_size == 0:
+                  raise RuntimeError(f'Missing or empty PDF: {filename}')
+              with path.open('rb') as pdf:
+                  if pdf.read(5) != b'%PDF-':
+                      raise RuntimeError(f'Invalid PDF header: {filename}')
       - name: Upload PDFs as artifacts
         uses: actions/upload-artifact@v4
         with:
