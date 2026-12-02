@@ -124,10 +124,8 @@ fn parse_entity(pairs: &[DxfPair], index: usize) -> Result<DxfEntity> {
                 "TEXT" | "MTEXT" => entity.set_attribute("text", &pair.value),
                 _ => {}
             },
-            3 => {
-                if entity.r#type == "MTEXT" {
-                    entity.set_attribute("text_chunk", &pair.value);
-                }
+            3 if entity.r#type == "MTEXT" => {
+                entity.set_attribute("text_chunk", &pair.value);
             }
             _ => {}
         }
