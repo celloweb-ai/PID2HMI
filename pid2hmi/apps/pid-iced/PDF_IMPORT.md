@@ -13,8 +13,10 @@ A importação de PDF no **P&Id2HMI** (`pid-iced`) utiliza a biblioteca pura em 
 - Associação espacial de tags divididas em duas linhas dentro da bolha (ex.: `PIT` acima de `3326-41`) com descarte conservador de casos ambíguos e preservação de tags compostas para revisão humana.
 - Execução assíncrona fora da thread principal da UI (`tokio::task::spawn_blocking`).
 
-## Limites conhecidos
+## OCR para P&IDs escaneados (`oar-ocr 0.11.1`, Apache-2.0)
 
-- OCR para PDFs escaneados ou texto traçado está previsto para a Fase 3 (`oar-ocr`).
+- Suporte opcional habilitado via feature flag `--features ocr` (no `pid-iced`) ou `--features oar-ocr` (no crate `pid-ocr`).
+- Pipeline configurado para **PP-OCRv5** (`PP-OCRv5_mobile_det.onnx`, `PP-OCRv5_mobile_rec.onnx`, `ppocrv5_dict.txt`) combinado com **PP-LCNet_x1_0_textline_ori** (`PP-LCNet_x1_0_textline_ori.onnx`) para leitura de tags rotacionados em **90°/270°**.
+- Defina `PID2HMI_OCR_MODELS_DIR` apontando para o diretório contendo os arquivos ONNX e o dicionário.
 - Tags extraídas permanecem no estado `pending` para conferência de engenharia; função HMI e unidade nunca são inferidas automaticamente.
-- Referência da biblioteca: https://crates.io/crates/pdf_oxide/0.3.78
+- Referências: https://crates.io/crates/pdf_oxide/0.3.78 · https://crates.io/crates/oar-ocr/0.11.1

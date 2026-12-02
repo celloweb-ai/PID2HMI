@@ -94,6 +94,11 @@ pub const THIRD_PARTY_CREDITS: &[(&str, &str, &str)] = &[
         "Serialização clean-room de documentos XML DEXPI 2.0.1.",
     ),
     (
+        "oar-ocr",
+        "Apache-2.0",
+        "OCR opcional para P&IDs escaneados (PP-OCRv5 + PP-LCNet_x1_0_textline_ori para tags rotacionados em 90°/270°).",
+    ),
+    (
         "iced",
         "MIT",
         "Interface gráfica desktop multiplataforma em Rust.",

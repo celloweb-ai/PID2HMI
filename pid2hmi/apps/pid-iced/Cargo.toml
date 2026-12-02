@@ -25,6 +25,11 @@ installMode = "currentUser"
 
 [workspace]
 
+[features]
+default = []
+# Habilita OCR nativo via oar-ocr (Apache-2.0) com PP-OCRv5 + PP-LCNet_x1_0_textline_ori.
+ocr = ["pid-ocr/oar-ocr"]
+
 [dependencies]
 iced = { version = "0.14", features = ["tokio", "canvas", "image-without-codecs"] }
 rfd = "0.15"
@@ -37,6 +42,7 @@ pid-dxf = { path = "../../crates/pid-dxf" }
 pid-isa = { path = "../../crates/pid-isa" }
 pid-model = { path = "../../crates/pid-model" }
 pid-dexpi = { path = "../../crates/pid-dexpi" }
+pid-ocr = { path = "../../crates/pid-ocr" }
 pid-report = { path = "../../crates/pid-report" }
 hmi-core = { path = "../../crates/hmi-core" }
 hmi-export-fuxa = { path = "../../crates/hmi-export-fuxa" }

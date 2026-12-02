@@ -1,0 +1,19 @@
+[package]
+name = "pid-ocr"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "OCR para P&IDs escaneados com oar-ocr (Apache-2.0), PP-OCRv5 e PP-LCNet_x1_0_textline_ori (tags 90/270 graus)"
+
+[features]
+default = []
+# Habilita inferencia ONNX Runtime nativa via oar-ocr (Apache-2.0) com download de binarios ort-sys.
+oar-ocr = ["dep:oar-ocr"]
+# Habilita tambem o download automatico dos checkpoints PP-OCRv5 / PP-LCNet em $OAR_HOME.
+oar-ocr-auto-download = ["oar-ocr", "oar-ocr/auto-download"]
+
+[dependencies]
+anyhow = { workspace = true }
+pid-isa = { path = "../pid-isa" }
+serde = { workspace = true }
+oar-ocr = { version = "0.11.1", optional = true }
