@@ -1,6 +1,6 @@
 //! Matriz de rastreabilidade tag -> simbolo -> tela.
 
-use pid_model::{Instrument, PidModel};
+use pid_model::PidModel;
 
 /// Entrada da matriz de rastreabilidade.
 pub struct TraceEntry {
@@ -37,5 +37,27 @@ impl TraceabilityMatrix {
             matrix.add(&inst.full_code(), &inst.symbol, "pivision");
         }
         matrix
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pid_model::Instrument;
+
+    #[test]
+    fn from_model_populates_entries() {
+        let mut model = PidModel::new();
+        model
+            .add_instrument(Instrument {
+                symbol: "S26".into(),
+                ..Instrument::default()
+            })
+            .expect("instrumento unico");
+
+        let matrix = TraceabilityMatrix::from_model(&model);
+        assert_eq!(matrix.entries.len(), 1);
+        assert_eq!(matrix.entries[0].symbol, "S26");
+        assert_eq!(matrix.entries[0].target, "pivision");
     }
 }
