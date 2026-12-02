@@ -523,46 +523,6 @@ pub fn parse_units_catalog(source: &str) -> Result<Catalog, String> {
     Ok(catalog)
 }
 
-fn drawing_to_project(name: &str, drawing: pid_dxf::Drawing) -> Result<Project, String> {
-    let mut out = Project {
-        name: name.into(),
-        instruments: vec![],
-    };
-    let mut seen = HashSet::new();
-    for entity in drawing.entities {
-        if let Some(content) = entity.text_content() {
-            for found in pid_isa::find_tags(&content) {
-                let tag = found.tag.full_code();
-                if seen.insert(tag.clone()) {
-                    if out.instruments.len() >= MAX_CANDIDATES {
-                        return Err(format!(
-                            "Maximum {MAX_CANDIDATES} candidates / Máximo de {MAX_CANDIDATES} candidatas"
-                        ));
-                    }
-                    out.instruments.push(Instrument {
-                        tag,
-                        function: String::new(),
-                        unit: String::new(),
-                        description: String::new(),
-                        alarms: None,
-                        assignment_source: String::new(),
-                        decision: "pending".into(),
-                        layer: entity.layer.clone(),
-                        handle: entity.handle.clone(),
-                        x: entity.start_x,
-                        y: entity.start_y,
-                        pdf_sources: Vec::new(),
-                    });
-                }
-            }
-        }
-    }
-    if out.instruments.is_empty() {
-        return Err("No candidate tags / Nenhuma tag candidata".into());
-    }
-    Ok(out)
-}
-
 /// Enriquece os instrumentos de um `Project` com dados da base de tags (`pid_tags::TagDatabase`):
 /// preenche descrição, unidade de engenharia, limites de alarme (LL, L, H, HH) e `Function Tag`
 /// quando disponíveis, retornando `(projeto_enriquecido, quantidade_atualizada)`.
@@ -645,9 +605,55 @@ pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) ->
     }
 }
 
-/// Lê um arquivo DXF (ASCII/Binário) ou DWG do disco via `memmap2` + `acadrust`,
-/// resolvendo `BLOCKS`, `INSERT` e `ATTRIB` com limite configurável.
-pub fn parse_cad_file(path: &std::path::Path) -> Result<Project, String> {
+fn drawing_to_project_inner(
+    name: &str,
+    drawing: &pid_dxf::Drawing,
+    require_tags: bool,
+) -> Result<Project, String> {
+    let mut out = Project {
+        name: name.into(),
+        instruments: vec![],
+    };
+    let mut seen = HashSet::new();
+    for entity in &drawing.entities {
+        if let Some(content) = entity.text_content() {
+            for found in pid_isa::find_tags(&content) {
+                let tag = found.tag.full_code();
+                if seen.insert(tag.clone()) {
+                    if out.instruments.len() >= MAX_CANDIDATES {
+                        return Err(format!(
+                            "Maximum {MAX_CANDIDATES} candidates / Máximo de {MAX_CANDIDATES} candidatas"
+                        ));
+                    }
+                    out.instruments.push(Instrument {
+                        tag,
+                        function: String::new(),
+                        unit: String::new(),
+                        description: String::new(),
+                        alarms: None,
+                        assignment_source: String::new(),
+                        decision: "pending".into(),
+                        layer: entity.layer.clone(),
+                        handle: entity.handle.clone(),
+                        x: entity.start_x,
+                        y: entity.start_y,
+                        pdf_sources: Vec::new(),
+                    });
+                }
+            }
+        }
+    }
+    if require_tags && out.instruments.is_empty() {
+        return Err("No candidate tags / Nenhuma tag candidata".into());
+    }
+    Ok(out)
+}
+
+/// Lê um arquivo DXF (ASCII/Binário) ou DWG do disco retornando o projeto e a geometria CAD completa
+/// para renderização fiel do desenho original na prévia.
+pub fn parse_cad_file_with_drawing(
+    path: &std::path::Path,
+) -> Result<(Project, pid_dxf::Drawing), String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let limit = max_cad_bytes();
     if meta.len() > limit {
@@ -662,7 +668,19 @@ pub fn parse_cad_file(path: &std::path::Path) -> Result<Project, String> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "drawing.dxf".to_string());
     let drawing = pid_dxf::parse_cad_file(path).map_err(|e| e.to_string())?;
-    drawing_to_project(&name, drawing)
+    let project = drawing_to_project_inner(&name, &drawing, false)?;
+    Ok((project, drawing))
+}
+
+/// Lê um arquivo DXF (ASCII/Binário) ou DWG do disco via `memmap2` + `acadrust`,
+/// resolvendo `BLOCKS`, `INSERT` e `ATTRIB` com limite configurável.
+#[allow(dead_code)]
+pub fn parse_cad_file(path: &std::path::Path) -> Result<Project, String> {
+    let (project, _) = parse_cad_file_with_drawing(path)?;
+    if project.instruments.is_empty() {
+        return Err("No candidate tags / Nenhuma tag candidata".into());
+    }
+    Ok(project)
 }
 
 /// Lê DXF ASCII (com ou sem `BLOCKS`) a partir de texto em memória.
@@ -677,7 +695,7 @@ fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
         ));
     }
     let drawing = pid_dxf::parse_dxf(source).map_err(|e| e.to_string())?;
-    drawing_to_project(name, drawing)
+    drawing_to_project_inner(name, &drawing, true)
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ use pid_tags::{
     ColumnMapping, ImportAuditEntry, ImportMode, ImportOptions, ImportReport, RowError,
     SheetPreview, TagDatabase, TagRecord, TagStatus, ValidationConfig,
 };
-use preview::PreviewData;
+use preview::{PreviewData, SourceBackdrop, SourcePreviewPayload};
 use quality::QualityReport;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -120,6 +120,9 @@ pub enum SmartImportResult {
 struct BackendState {
     project: Project,
     previous_project: Option<Project>,
+    source_backdrop: SourceBackdrop,
+    previous_backdrop: Option<SourceBackdrop>,
+    source_revision: u64,
     last_auto_assign: Option<AutoAssignReport>,
     registry: Vec<Mapping>,
     catalog: Catalog,
@@ -141,6 +144,9 @@ impl BackendState {
         Self {
             project: Project::default(),
             previous_project: None,
+            source_backdrop: SourceBackdrop::default(),
+            previous_backdrop: None,
+            source_revision: 0,
             last_auto_assign: None,
             registry: Vec::new(),
             catalog: Catalog::default(),
@@ -172,12 +178,21 @@ impl BackendState {
         }
     }
 
-    /// Aplica atribuição automática e carrega imediatamente no projeto, preservando Undo.
-    fn load_imported_project(&mut self, raw: Project) -> Option<AutoAssignReport> {
-        if !self.project.instruments.is_empty() {
+    /// Aplica atribuição automática e carrega imediatamente o projeto + prévia do arquivo fonte.
+    fn load_imported_project(
+        &mut self,
+        raw: Project,
+        backdrop: SourceBackdrop,
+    ) -> Option<AutoAssignReport> {
+        if !self.project.instruments.is_empty()
+            || !matches!(self.source_backdrop.payload, SourcePreviewPayload::None)
+        {
             self.previous_project = Some(self.project.clone());
+            self.previous_backdrop = Some(self.source_backdrop.clone());
         }
-        if self.auto_assign_on_import {
+        self.source_backdrop = backdrop;
+        self.source_revision = self.source_revision.saturating_add(1);
+        if self.auto_assign_on_import && !raw.instruments.is_empty() {
             let options = self.auto_assign_options();
             let (assigned, report) = domain::auto_assign_hmi_and_units(
                 &raw,
@@ -198,7 +213,7 @@ impl BackendState {
 
     fn snapshot(&self) -> AppSnapshot {
         let quality = QualityReport::compute(&self.project, &self.registry, &self.catalog);
-        let preview = preview::build_preview_data(&self.project);
+        let preview = preview::build_preview_data(&self.project, &self.source_backdrop);
         let tag_records: Vec<TagRecord> = self.tag_db.iter().cloned().collect();
         let audit_log = self.tag_db.audit_log.clone();
         let last_tag_import = self.tag_db.last_import_at.clone();
@@ -206,6 +221,7 @@ impl BackendState {
         AppSnapshot {
             project: self.project.clone(),
             can_undo: self.previous_project.is_some(),
+            source_revision: self.source_revision,
             last_auto_assign: self.last_auto_assign.clone(),
             registry: self.registry.clone(),
             catalog: self.catalog.clone(),
@@ -244,6 +260,7 @@ impl Default for ManagedState {
 pub struct AppSnapshot {
     pub project: Project,
     pub can_undo: bool,
+    pub source_revision: u64,
     pub last_auto_assign: Option<AutoAssignReport>,
     pub registry: Vec<Mapping>,
     pub catalog: Catalog,
@@ -419,16 +436,28 @@ async fn set_auto_assign_settings(
     Ok(s.snapshot())
 }
 
+#[tauri::command]
+async fn get_source_preview(
+    state: tauri::State<'_, ManagedState>,
+) -> Result<SourcePreviewPayload, String> {
+    Ok(state.0.read().await.source_backdrop.payload.clone())
+}
+
 async fn finish_pid_import(
     parsed: Project,
+    backdrop: SourceBackdrop,
     kind_label: &str,
+    notice_pt: Option<String>,
+    notice_en: Option<String>,
     state: &tauri::State<'_, ManagedState>,
 ) -> Result<SmartImportResult, String> {
     let name = parsed.name.clone();
     let mut s = state.0.write().await;
-    let report = s.load_imported_project(parsed);
+    let report = s.load_imported_project(parsed, backdrop);
     let snap = s.snapshot();
-    let (summary_pt, summary_en) = if let Some(r) = report {
+    let (summary_pt, summary_en) = if let (Some(pt), Some(en)) = (notice_pt, notice_en) {
+        (pt, en)
+    } else if let Some(r) = report {
         (
             format!(
                 "{name}: {} prontos, {} para revisar ({} unidades atribuídas).",
@@ -577,24 +606,92 @@ async fn import_any_path_inner(
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "document".to_string());
+
     match ext.as_str() {
         "dxf" | "dwg" => {
-            let parsed = tokio::task::spawn_blocking(move || domain::parse_cad_file(&path))
-                .await
-                .map_err(|e| format!("CAD worker failed: {e}"))??;
-            finish_pid_import(parsed, "CAD", state).await
+            let (parsed, backdrop) = tokio::task::spawn_blocking(move || {
+                let (proj, drawing) = domain::parse_cad_file_with_drawing(&path)?;
+                let backdrop = preview::build_cad_source_preview(&proj.name, &drawing);
+                Ok::<_, String>((proj, backdrop))
+            })
+            .await
+            .map_err(|e| format!("CAD worker failed: {e}"))??;
+            let (n_pt, n_en) = if parsed.instruments.is_empty() {
+                (
+                    Some(format!(
+                        "Desenho CAD '{file_name}' aberto na prévia (nenhuma tag ISA textual encontrada)."
+                    )),
+                    Some(format!(
+                        "CAD drawing '{file_name}' opened in preview (no textual ISA tags found)."
+                    )),
+                )
+            } else {
+                (None, None)
+            };
+            finish_pid_import(parsed, backdrop, "CAD", n_pt, n_en, state).await
         }
         "pdf" => {
-            let parsed = tokio::task::spawn_blocking(move || pdf::import(&path))
-                .await
-                .map_err(|e| format!("PDF worker failed: {e}"))??;
-            finish_pid_import(parsed, "PDF", state).await
+            let fname_clone = file_name.clone();
+            let (parsed, backdrop, notice) = tokio::task::spawn_blocking(move || {
+                let backdrop = preview::build_pdf_source_preview(&path)?;
+                match pdf::import(&path) {
+                    Ok(proj) => Ok::<_, String>((proj, backdrop, None)),
+                    Err(err) => {
+                        let empty = Project {
+                            name: fname_clone,
+                            instruments: Vec::new(),
+                        };
+                        Ok((empty, backdrop, Some(err)))
+                    }
+                }
+            })
+            .await
+            .map_err(|e| format!("PDF worker failed: {e}"))??;
+            let (n_pt, n_en) = match notice {
+                Some(reason) => (
+                    Some(format!("PDF '{file_name}' aberto na prévia · {reason}")),
+                    Some(format!("PDF '{file_name}' opened in preview · {reason}")),
+                ),
+                None => (None, None),
+            };
+            finish_pid_import(parsed, backdrop, "PDF", n_pt, n_en, state).await
         }
         "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
-            let parsed = tokio::task::spawn_blocking(move || ocr::import_scanned_image(&path))
-                .await
-                .map_err(|e| format!("OCR worker failed: {e}"))??;
-            finish_pid_import(parsed, "OCR", state).await
+            let fname_clone = file_name.clone();
+            let (parsed, backdrop, notice) = tokio::task::spawn_blocking(move || {
+                let backdrop = preview::build_image_source_preview(&path)?;
+                match ocr::import_scanned_image(&path) {
+                    Ok(proj) => Ok::<_, String>((proj, backdrop, None)),
+                    Err(_) => {
+                        let empty = Project {
+                            name: fname_clone,
+                            instruments: Vec::new(),
+                        };
+                        let note = if pid_ocr::ocr_backend_enabled() {
+                            "Imagem carregada na prévia · configure PID2HMI_OCR_MODELS_DIR para extração automática por OCR."
+                        } else {
+                            "Imagem carregada na prévia (extração automática OCR opcional não ativada nesta compilação)."
+                        };
+                        Ok((empty, backdrop, Some(note.to_string())))
+                    }
+                }
+            })
+            .await
+            .map_err(|e| format!("Image worker failed: {e}"))??;
+            let (n_pt, n_en) = match notice {
+                Some(msg) => (
+                    Some(msg),
+                    Some(format!(
+                        "Image '{file_name}' loaded in preview (optional OCR extraction unavailable)."
+                    )),
+                ),
+                None => (None, None),
+            };
+            finish_pid_import(parsed, backdrop, "Imagem", n_pt, n_en, state).await
         }
         "xlsx" => import_xlsx_smart_inner(path, false, state).await,
         "csv" => {
@@ -655,6 +752,10 @@ async fn undo_last_import(state: tauri::State<'_, ManagedState>) -> Result<AppSn
     let mut s = state.0.write().await;
     if let Some(prev) = s.previous_project.take() {
         s.project = prev;
+        if let Some(prev_bg) = s.previous_backdrop.take() {
+            s.source_backdrop = prev_bg;
+            s.source_revision = s.source_revision.saturating_add(1);
+        }
         s.last_auto_assign = None;
         s.log("Última alteração de projeto desfeita.");
     }
@@ -1106,8 +1207,11 @@ async fn generate_screen_from_tags(
     };
     if !s.project.instruments.is_empty() {
         s.previous_project = Some(s.project.clone());
+        s.previous_backdrop = Some(s.source_backdrop.clone());
     }
     s.project = proj;
+    s.source_backdrop = SourceBackdrop::default();
+    s.source_revision = s.source_revision.saturating_add(1);
     s.last_auto_assign = None;
     s.log(format!(
         "Tela normalizada gerada a partir da Base de Tags ({count} instrumentos)."
@@ -1121,6 +1225,7 @@ pub fn run() {
         .manage(ManagedState::new())
         .invoke_handler(tauri::generate_handler![
             get_state,
+            get_source_preview,
             get_static_metadata,
             set_project_name,
             set_auto_assign_settings,

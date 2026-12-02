@@ -4,6 +4,7 @@ import type {
   ColumnMapping,
   ExportTarget,
   SmartImportResult,
+  SourcePreviewPayload,
   StaticMetadata,
   UpdateInstrumentInput,
   UpsertTagInput,
@@ -31,6 +32,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 
 export const api = {
   getState: () => call<AppSnapshot>("get_state"),
+  getSourcePreview: () => call<SourcePreviewPayload>("get_source_preview"),
   getStaticMetadata: () => call<StaticMetadata>("get_static_metadata"),
   setProjectName: (name: string) => call<AppSnapshot>("set_project_name", { name }),
   setAutoAssignSettings: (
