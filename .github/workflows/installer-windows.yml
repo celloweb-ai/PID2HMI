@@ -1,10 +1,7 @@
-name: Windows MSI installer (experimental)
+name: Windows MSI installer (experimental, manual)
 
+# Keep experimental packaging off push/PR until it is validated independently.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,12 +10,25 @@ permissions:
 jobs:
   windows-installer:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
         working-directory: pid2hmi/apps/pid-iced
     steps:
+      - name: Initialize diagnostic files before build or checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:RUNNER_TEMP 'pid2hmi-installer-logs'
+          New-Item -ItemType Directory -Force -Path $logs | Out-Null
+          @(
+            "Repository: $env:GITHUB_REPOSITORY"
+            "Commit: $env:GITHUB_SHA"
+            "Run: $env:GITHUB_RUN_ID / attempt $env:GITHUB_RUN_ATTEMPT"
+            "Runner: $env:RUNNER_OS / $env:RUNNER_ARCH"
+            'Experimental manual packaging. Poppler is not bundled.'
+          ) | Set-Content -LiteralPath (Join-Path $logs 'environment.log') -Encoding utf8
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -27,45 +37,50 @@ jobs:
         with:
           workspaces: pid2hmi/apps/pid-iced
           key: windows-msi
-      - name: Test Iced workspace on Windows
-        run: cargo test --workspace --all-targets --target x86_64-pc-windows-msvc
-      - name: Build release executable
-        run: cargo build --release --bin pid-iced --target x86_64-pc-windows-msvc
-      - name: Install pinned cargo-bundle
-        run: cargo install cargo-bundle --version 0.12.0 --locked
-      - name: Build experimental MSI
-        run: cargo bundle --release --bin pid-iced --target x86_64-pc-windows-msvc --format msi --binary-path target/x86_64-pc-windows-msvc/release/pid-iced.exe
-      - name: Stage MSI and checksum
+      - name: Test, build, package and smoke-test with persistent diagnostics
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = @(Get-ChildItem -LiteralPath 'target/x86_64-pc-windows-msvc/release/bundle' -Recurse -File -Filter '*.msi')
-          if ($files.Count -ne 1) { throw "Expected exactly one MSI, found $($files.Count)." }
-          $dist = Join-Path $env:RUNNER_TEMP 'pid2hmi-installer'
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          $name = "pid2hmi-windows-x64-$($env:GITHUB_SHA.Substring(0, 7)).msi"
-          $msi = Join-Path $dist $name
-          Copy-Item -LiteralPath $files[0].FullName -Destination $msi
-          $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $name" | Set-Content -LiteralPath "$msi.sha256" -Encoding ascii
-      - name: Smoke test MSI install and uninstall
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dist = Join-Path $env:RUNNER_TEMP 'pid2hmi-installer'
+          $PSNativeCommandUseErrorActionPreference = $false
           $logs = Join-Path $env:RUNNER_TEMP 'pid2hmi-installer-logs'
-          New-Item -ItemType Directory -Force -Path $logs | Out-Null
-          $msi = (Get-ChildItem -LiteralPath $dist -File -Filter '*.msi' | Select-Object -First 1).FullName
-          $installLog = Join-Path $logs 'install.log'
-          $uninstallLog = Join-Path $logs 'uninstall.log'
-          $installed = $false
+          $dist = Join-Path $env:RUNNER_TEMP 'pid2hmi-installer'
+          New-Item -ItemType Directory -Force -Path $logs, $dist | Out-Null
+          Start-Transcript -LiteralPath (Join-Path $logs 'pipeline.log') -Append
+          function Invoke-LoggedCargo {
+            param([string]$LogName, [string[]]$CargoArgs)
+            & cargo @CargoArgs 2>&1 | Tee-Object -FilePath (Join-Path $logs $LogName)
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { throw "cargo failed (exit $code); see $LogName" }
+          }
           try {
-            $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$installLog`"" -Wait -PassThru
-            if ($process.ExitCode -notin @(0, 3010)) { throw "MSI installation failed: $($process.ExitCode)" }
-            $installed = $true
-          } finally {
-            if ($installed) {
-              $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x `"$msi`" /qn /norestart /l*v `"$uninstallLog`"" -Wait -PassThru
-              if ($process.ExitCode -notin @(0, 3010)) { throw "MSI uninstallation failed: $($process.ExitCode)" }
+            Invoke-LoggedCargo -LogName 'test.log' -CargoArgs @('test', '--workspace', '--all-targets', '--target', 'x86_64-pc-windows-msvc')
+            Invoke-LoggedCargo -LogName 'build.log' -CargoArgs @('build', '--release', '--bin', 'pid-iced', '--target', 'x86_64-pc-windows-msvc')
+            Invoke-LoggedCargo -LogName 'cargo-bundle-install.log' -CargoArgs @('install', 'cargo-bundle', '--version', '0.12.0', '--locked')
+            Invoke-LoggedCargo -LogName 'bundle.log' -CargoArgs @('bundle', '--release', '--bin', 'pid-iced', '--target', 'x86_64-pc-windows-msvc', '--format', 'msi', '--binary-path', 'target/x86_64-pc-windows-msvc/release/pid-iced.exe')
+            $files = @(Get-ChildItem -LiteralPath 'target/x86_64-pc-windows-msvc/release/bundle' -Recurse -File -Filter '*.msi')
+            if ($files.Count -ne 1) { throw "Expected exactly one MSI, found $($files.Count)." }
+            $name = "pid2hmi-windows-x64-$($env:GITHUB_SHA.Substring(0, 7)).msi"
+            $msi = Join-Path $dist $name
+            Copy-Item -LiteralPath $files[0].FullName -Destination $msi
+            $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name" | Set-Content -LiteralPath "$msi.sha256" -Encoding ascii
+            $installLog = Join-Path $logs 'install.log'
+            $uninstallLog = Join-Path $logs 'uninstall.log'
+            $installed = $false
+            try {
+              $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$installLog`"" -Wait -PassThru
+              if ($process.ExitCode -notin @(0, 3010)) { throw "MSI installation failed: $($process.ExitCode)" }
+              $installed = $true
+            } finally {
+              if ($installed) {
+                $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x `"$msi`" /qn /norestart /l*v `"$uninstallLog`"" -Wait -PassThru
+                if ($process.ExitCode -notin @(0, 3010)) { throw "MSI uninstallation failed: $($process.ExitCode)" }
+              }
             }
+          } catch {
+            $_ | Out-String | Add-Content -LiteralPath (Join-Path $logs 'failure.log')
+            throw
+          } finally {
+            Stop-Transcript
           }
       - name: Upload tested installer
         uses: actions/upload-artifact@v4
@@ -78,11 +93,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Upload Windows Installer diagnostic logs
+      - name: Upload diagnostics even when an earlier step fails
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pid2hmi-msi-logs-${{ github.sha }}
           path: ${{ runner.temp }}/pid2hmi-installer-logs/*.log
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14

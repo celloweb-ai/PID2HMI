@@ -10,4 +10,6 @@ pdfium = ["dep:pdfium-render"]
 
 [dependencies]
 thiserror = { workspace = true }
-pdfium-render = { version = "0.9", optional = true, default-features = false }
+# Select a Pdfium API explicitly when disabling the dependency's default features.
+# The runtime PDFium shared library must match the selected API.
+pdfium-render = { version = "0.9", optional = true, default-features = false, features = ["pdfium_latest"] }
