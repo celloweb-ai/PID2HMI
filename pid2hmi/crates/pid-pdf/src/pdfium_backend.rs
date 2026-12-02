@@ -5,7 +5,8 @@
 //! Objetos `XObjectForm` (blocos achatados) NAO sao percorridos.
 
 use pdfium_render::prelude::{
-    PdfPageObject, PdfPageObjectCommon, PdfPageObjectsCommon, PdfPathSegmentType, Pdfium,
+    PdfPageObject, PdfPageObjectCommon, PdfPageObjectsCommon, PdfPathSegmentType, PdfPathSegments,
+    Pdfium,
 };
 
 use crate::classify::classify_page;

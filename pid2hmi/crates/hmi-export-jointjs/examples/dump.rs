@@ -19,7 +19,8 @@ fn main() -> anyhow::Result<()> {
             x,
             y,
             layer: "INSTRUMENTS".into(),
-        });
+            ..Instrument::default()
+        })?;
     }
     println!("{}", JointJsExporter::default().export(&m)?);
     Ok(())
