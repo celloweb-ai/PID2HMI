@@ -5,6 +5,7 @@ mod pdf;
 mod preview;
 mod quality;
 mod symbols;
+mod tags_ui;
 
 use domain::{Catalog, Mapping, Project};
 use export::{ExportTarget, ALL_TARGETS};
@@ -16,6 +17,9 @@ use preview::{PreviewCanvas, PreviewEvent, PreviewLayout, PreviewState, Rendered
 use quality::{QualityReport, UnitConflictKind};
 use std::sync::Arc;
 use symbols::{SymbolFilter, THIRD_PARTY_CREDITS};
+use tags_ui::{
+    FeedbackKind, PendingConfirmation, PendingXlsxImport, TagFormState, TagMsg, TagsUiState,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Page {
@@ -23,6 +27,7 @@ enum Page {
     Projects,
     Import,
     Review,
+    TagDatabase,
     Registry,
     Units,
     Symbols,
@@ -33,11 +38,12 @@ enum Page {
     Activity,
     Settings,
 }
-const PAGES: [(Page, &str, &str); 13] = [
+const PAGES: [(Page, &str, &str); 14] = [
     (Page::Overview, "Overview", "Visão geral"),
     (Page::Projects, "Projects", "Projetos"),
     (Page::Import, "Import DXF / PDF", "Importar DXF / PDF"),
     (Page::Review, "Review", "Revisão"),
+    (Page::TagDatabase, "Tag database", "Base de Tags"),
     (Page::Registry, "HMI registry", "Registro HMI"),
     (Page::Units, "Unit catalog", "Catálogo de unidades"),
     (Page::Symbols, "Symbols", "Símbolos"),
@@ -98,6 +104,7 @@ enum Msg {
     SymbolSearch(String),
     SymbolSelect(&'static str),
     SymbolPreviewRendered(u64, Result<RenderedSvg, String>),
+    Tags(TagMsg),
 }
 struct App {
     page: Page,
@@ -123,6 +130,7 @@ struct App {
     selected_symbol_id: &'static str,
     symbol_preview: Option<RenderedSvg>,
     symbol_preview_rev: u64,
+    tags_ui: TagsUiState,
 }
 impl Default for App {
     fn default() -> Self {
@@ -150,6 +158,7 @@ impl Default for App {
             selected_symbol_id: "fuxa-centrifugal-pump",
             symbol_preview: None,
             symbol_preview_rev: 0,
+            tags_ui: TagsUiState::default(),
         }
     }
 }
@@ -488,8 +497,413 @@ impl App {
                     }
                 }
             }
+            Msg::Tags(tag_msg) => return self.update_tags(tag_msg),
         }
         Task::none()
+    }
+
+    fn update_tags(&mut self, msg: TagMsg) -> Task<Msg> {
+        match msg {
+            TagMsg::SearchTag(s) => {
+                self.tags_ui.search_tag = s;
+                self.tags_ui.page_index = 0;
+            }
+            TagMsg::FilterDesc(s) => {
+                self.tags_ui.filter_desc = s;
+                self.tags_ui.page_index = 0;
+            }
+            TagMsg::FilterUnit(s) => {
+                self.tags_ui.filter_unit = s;
+                self.tags_ui.page_index = 0;
+            }
+            TagMsg::FilterStatus(st) => {
+                self.tags_ui.filter_status = st;
+                self.tags_ui.page_index = 0;
+            }
+            TagMsg::ClearFilters => {
+                self.tags_ui.search_tag.clear();
+                self.tags_ui.filter_desc.clear();
+                self.tags_ui.filter_unit.clear();
+                self.tags_ui.filter_status = tags_ui::TagStatusFilter::All;
+                self.tags_ui.page_index = 0;
+            }
+            TagMsg::SortBy(col) => {
+                if self.tags_ui.sort_col == col {
+                    self.tags_ui.sort_asc = !self.tags_ui.sort_asc;
+                } else {
+                    self.tags_ui.sort_col = col;
+                    self.tags_ui.sort_asc = true;
+                }
+            }
+            TagMsg::PrevPage => {
+                self.tags_ui.page_index = self.tags_ui.page_index.saturating_sub(1);
+            }
+            TagMsg::NextPage => {
+                self.tags_ui.page_index = self.tags_ui.page_index.saturating_add(1);
+            }
+            TagMsg::OpenImportXlsx => {
+                if self.busy {
+                    return Task::none();
+                }
+                self.busy = true;
+                return Task::perform(tags_ui::choose_and_inspect_xlsx(), |r| {
+                    Msg::Tags(TagMsg::ImportInspected(r.map(|opt| opt.map(Box::new))))
+                });
+            }
+            TagMsg::ImportInspected(res) => {
+                self.busy = false;
+                match res {
+                    Ok(Some(inspected)) => {
+                        let inspected = *inspected;
+                        let mapping = inspected.preview.suggested_mapping.clone();
+                        let needs = inspected.preview.needs_manual_mapping;
+                        let rows = inspected.preview.total_rows;
+                        let sheet = inspected.preview.selected_sheet.clone();
+                        let fname = inspected.file_name.clone();
+                        self.tags_ui.pending_import = Some(PendingXlsxImport {
+                            file_name: inspected.file_name,
+                            bytes: inspected.bytes,
+                            preview: inspected.preview,
+                            mapping,
+                            mode: pid_tags::ImportMode::Merge,
+                        });
+                        self.tags_ui.confirm_action = None;
+                        let note = if needs {
+                            format!("Planilha '{fname}' (aba '{sheet}', {rows} linhas) carregada. Revise o mapeamento de colunas antes de importar.")
+                        } else {
+                            format!("Planilha '{fname}' (aba '{sheet}', {rows} linhas) pronta para importação.")
+                        };
+                        self.tags_ui.feedback = Some((
+                            if needs {
+                                FeedbackKind::Warning
+                            } else {
+                                FeedbackKind::Success
+                            },
+                            note.clone(),
+                        ));
+                        self.log(note);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.tags_ui.feedback = Some((FeedbackKind::Error, e.clone()));
+                        self.log(e);
+                    }
+                }
+            }
+            TagMsg::SelectImportSheet(sheet_name) => {
+                if self.busy {
+                    return Task::none();
+                }
+                if let Some(pending) = &self.tags_ui.pending_import {
+                    self.busy = true;
+                    let bytes = Arc::clone(&pending.bytes);
+                    return Task::perform(tags_ui::reinspect_sheet(bytes, sheet_name), |r| {
+                        Msg::Tags(TagMsg::SheetReinspected(r.map(Box::new)))
+                    });
+                }
+            }
+            TagMsg::SheetReinspected(res) => {
+                self.busy = false;
+                match res {
+                    Ok(preview) => {
+                        let preview = *preview;
+                        if let Some(pending) = &mut self.tags_ui.pending_import {
+                            pending.mapping = preview.suggested_mapping.clone();
+                            pending.preview = preview;
+                        }
+                    }
+                    Err(e) => {
+                        self.tags_ui.feedback = Some((FeedbackKind::Error, e.clone()));
+                        self.log(e);
+                    }
+                }
+            }
+            TagMsg::CycleFieldMapping(field) => {
+                self.tags_ui.cycle_mapping(field);
+            }
+            TagMsg::SetImportMode(mode) => {
+                if let Some(pending) = &mut self.tags_ui.pending_import {
+                    pending.mode = mode;
+                }
+            }
+            TagMsg::CancelPendingImport => {
+                self.tags_ui.pending_import = None;
+                self.tags_ui.confirm_action = None;
+            }
+            TagMsg::RequestExecuteImport => {
+                if self.busy {
+                    return Task::none();
+                }
+                let Some(pending) = &self.tags_ui.pending_import else {
+                    return Task::none();
+                };
+                if pending.mode == pid_tags::ImportMode::Replace && !self.tags_ui.db.is_empty() {
+                    self.tags_ui.confirm_action = Some(PendingConfirmation::ReplaceDatabase);
+                    return Task::none();
+                }
+                return self.launch_pending_xlsx_import();
+            }
+            TagMsg::ImportFinished(res) => {
+                self.busy = false;
+                match res {
+                    Ok(completed) => {
+                        let completed = *completed;
+                        let summary = format!(
+                            "Importação concluída ({}): {} incluídos, {} atualizados, {} rejeitados. Total na base: {}.",
+                            completed.report.sheet_name,
+                            completed.report.inserted,
+                            completed.report.updated,
+                            completed.report.rejected,
+                            completed.report.total_tags_after
+                        );
+                        let kind =
+                            if completed.report.rejected > 0 || completed.save_warning.is_some() {
+                                FeedbackKind::Warning
+                            } else {
+                                FeedbackKind::Success
+                            };
+                        let full_msg = match completed.save_warning {
+                            Some(w) => format!("{summary} ({w})"),
+                            None => summary,
+                        };
+                        self.tags_ui.db = completed.db;
+                        self.tags_ui.last_report = Some(completed.report);
+                        self.tags_ui.pending_import = None;
+                        self.tags_ui.confirm_action = None;
+                        self.tags_ui.page_index = 0;
+                        self.tags_ui.feedback = Some((kind, full_msg.clone()));
+                        self.log(full_msg);
+                    }
+                    Err(e) => {
+                        self.tags_ui.feedback = Some((FeedbackKind::Error, e.clone()));
+                        self.log(e);
+                    }
+                }
+            }
+            TagMsg::ExportXlsx => {
+                if self.busy {
+                    return Task::none();
+                }
+                self.busy = true;
+                let snapshot = self.tags_ui.db.clone();
+                return Task::perform(tags_ui::choose_and_export_xlsx(snapshot), |r| {
+                    Msg::Tags(TagMsg::ExportXlsxFinished(r))
+                });
+            }
+            TagMsg::ExportXlsxFinished(res) => {
+                self.busy = false;
+                match res {
+                    Ok(Some(msg)) => {
+                        self.tags_ui.feedback = Some((FeedbackKind::Success, msg.clone()));
+                        self.log(msg);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.tags_ui.feedback = Some((FeedbackKind::Error, e.clone()));
+                        self.log(e);
+                    }
+                }
+            }
+            TagMsg::DownloadTemplate => {
+                if self.busy {
+                    return Task::none();
+                }
+                self.busy = true;
+                return Task::perform(tags_ui::choose_and_save_template_xlsx(), |r| {
+                    Msg::Tags(TagMsg::TemplateFinished(r))
+                });
+            }
+            TagMsg::TemplateFinished(res) => {
+                self.busy = false;
+                match res {
+                    Ok(Some(msg)) => {
+                        self.tags_ui.feedback = Some((FeedbackKind::Success, msg.clone()));
+                        self.log(msg);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.tags_ui.feedback = Some((FeedbackKind::Error, e.clone()));
+                        self.log(e);
+                    }
+                }
+            }
+            TagMsg::OpenNewForm => {
+                self.tags_ui.form = Some(TagFormState::empty());
+            }
+            TagMsg::OpenEditForm(tag) => {
+                if let Some(rec) = self.tags_ui.db.get(&tag) {
+                    self.tags_ui.form = Some(TagFormState::from_record(rec));
+                }
+            }
+            TagMsg::FormTag(s) => {
+                if let Some(f) = &mut self.tags_ui.form {
+                    f.tag = s;
+                }
+            }
+            TagMsg::FormDesc(s) => {
+                if let Some(f) = &mut self.tags_ui.form {
+                    f.description = s;
+                }
+            }
+            TagMsg::FormUnit(s) => {
+                if let Some(f) = &mut self.tags_ui.form {
+                    f.unit = s;
+                }
+            }
+            TagMsg::FormLl(s) => {
+                if let Some(f) = &mut self.tags_ui.form {
+                    f.ll = s;
+                }
+            }
+            TagMsg::FormL(s) => {
+                if let Some(f) = &mut self.tags_ui.form {
+                    f.l = s;
+                }
+            }
+            TagMsg::FormH(s) => {
+                if let Some(f) = &mut self.tags_ui.form {
+                    f.h = s;
+                }
+            }
+            TagMsg::FormHh(s) => {
+                if let Some(f) = &mut self.tags_ui.form {
+                    f.hh = s;
+                }
+            }
+            TagMsg::FormCycleStatus => {
+                if let Some(f) = &mut self.tags_ui.form {
+                    f.status = match f.status {
+                        pid_tags::TagStatus::Active => pid_tags::TagStatus::Inactive,
+                        pid_tags::TagStatus::Inactive => pid_tags::TagStatus::Struck,
+                        pid_tags::TagStatus::Struck => pid_tags::TagStatus::Future,
+                        pid_tags::TagStatus::Future | pid_tags::TagStatus::Custom(_) => {
+                            pid_tags::TagStatus::Active
+                        }
+                    };
+                }
+            }
+            TagMsg::SaveForm => match self.tags_ui.commit_manual_form() {
+                Ok(msg) => {
+                    self.log(msg);
+                    return Task::perform(
+                        tags_ui::persist_db_async(
+                            self.tags_ui.db.clone(),
+                            self.tags_ui.db_path.clone(),
+                        ),
+                        |r| Msg::Tags(TagMsg::Persisted(r)),
+                    );
+                }
+                Err(err) => {
+                    self.log(err);
+                }
+            },
+            TagMsg::CancelForm => {
+                self.tags_ui.form = None;
+            }
+            TagMsg::RequestDeleteTag(tag) => {
+                self.tags_ui.confirm_action = Some(PendingConfirmation::DeleteTag(tag));
+            }
+            TagMsg::CancelCriticalAction => {
+                self.tags_ui.confirm_action = None;
+            }
+            TagMsg::ConfirmCriticalAction => {
+                let Some(action) = self.tags_ui.confirm_action.take() else {
+                    return Task::none();
+                };
+                match action {
+                    PendingConfirmation::DeleteTag(tag) => match self.tags_ui.db.remove(&tag) {
+                        Ok(_) => {
+                            let msg = format!("Tag '{tag}' removido da base.");
+                            self.tags_ui.feedback = Some((FeedbackKind::Success, msg.clone()));
+                            self.log(msg);
+                            return Task::perform(
+                                tags_ui::persist_db_async(
+                                    self.tags_ui.db.clone(),
+                                    self.tags_ui.db_path.clone(),
+                                ),
+                                |r| Msg::Tags(TagMsg::Persisted(r)),
+                            );
+                        }
+                        Err(e) => {
+                            let msg = e.to_string();
+                            self.tags_ui.feedback = Some((FeedbackKind::Error, msg.clone()));
+                            self.log(msg);
+                        }
+                    },
+                    PendingConfirmation::ReplaceDatabase => {
+                        return self.launch_pending_xlsx_import();
+                    }
+                }
+            }
+            TagMsg::ToggleErrors => {
+                self.tags_ui.show_errors = !self.tags_ui.show_errors;
+            }
+            TagMsg::ToggleAudit => {
+                self.tags_ui.show_audit = !self.tags_ui.show_audit;
+            }
+            TagMsg::Persisted(res) => {
+                if let Err(e) = res {
+                    let msg = format!("Aviso de persistência local: {e}");
+                    self.tags_ui.feedback = Some((FeedbackKind::Warning, msg.clone()));
+                    self.log(msg);
+                }
+            }
+            TagMsg::GenerateNormalizedScreen => {
+                let filtered = self.tags_ui.filtered_sorted_records();
+                if filtered.is_empty() {
+                    return Task::none();
+                }
+                let selected: Vec<&pid_tags::TagRecord> = filtered.into_iter().take(200).collect();
+                let count = selected.len();
+                let proj =
+                    domain::project_from_tag_records("Tela Normalizada (Base de Tags)", &selected);
+                self.project = proj;
+                self.selected = None;
+                self.preview.reset_view();
+                self.export_target = ExportTarget::NormalizedHmiSvg;
+                self.page = Page::Preview;
+                let msg = format!(
+                    "Tela HMI normalizada gerada a partir de {count} tags da base (pronta para prévia e exportação)."
+                );
+                self.tags_ui.feedback = Some((FeedbackKind::Success, msg.clone()));
+                self.log(msg);
+                return self.refresh_preview();
+            }
+            TagMsg::SyncActiveProject => {
+                let (enriched, matched) =
+                    domain::enrich_from_tag_database(&self.project, &self.tags_ui.db);
+                self.project = enriched;
+                let msg = format!(
+                    "Projeto sincronizado com a Base de Tags: {matched} instrumentos atualizados com descrição, unidade e limites de alarme."
+                );
+                self.tags_ui.feedback = Some((FeedbackKind::Success, msg.clone()));
+                self.log(msg);
+                return self.refresh_preview();
+            }
+        }
+        Task::none()
+    }
+
+    fn launch_pending_xlsx_import(&mut self) -> Task<Msg> {
+        let Some(pending) = &self.tags_ui.pending_import else {
+            return Task::none();
+        };
+        self.busy = true;
+        let db = self.tags_ui.db.clone();
+        let db_path = self.tags_ui.db_path.clone();
+        let bytes = Arc::clone(&pending.bytes);
+        let file_name = pending.file_name.clone();
+        let options = pid_tags::ImportOptions {
+            sheet_name: Some(pending.preview.selected_sheet.clone()),
+            mapping: Some(pending.mapping.clone()),
+            mode: pending.mode,
+            validation: pid_tags::ValidationConfig::default(),
+            user: None,
+        };
+        Task::perform(
+            tags_ui::execute_import_xlsx(db, db_path, bytes, file_name, options),
+            |r| Msg::Tags(TagMsg::ImportFinished(r.map(Box::new))),
+        )
     }
     fn table(&self) -> Element<'_, Msg> {
         let mut table = column![row![
@@ -1020,6 +1434,20 @@ impl App {
                             ]
                             .spacing(10),
                         );
+                    if !i.description.is_empty() {
+                        c = c.push(text(format!(
+                            "{}: {}",
+                            self.t("Description", "Descrição"),
+                            i.description
+                        )));
+                    }
+                    if let Some(alarms) = i.alarms.as_ref().filter(|a| a.has_any()) {
+                        c = c.push(text(format!(
+                            "{}: {}",
+                            self.t("Alarm limits", "Limites de alarme"),
+                            alarms.summary()
+                        )));
+                    }
                     for s in &i.pdf_sources {
                         c = c.push(text(format!(
                             "PDF · p.{} · {} · bbox {:?} · {} · {}",
@@ -1033,6 +1461,13 @@ impl App {
                 }
                 c.into()
             }
+            Page::TagDatabase => tags_ui::view_tags_page(
+                &self.tags_ui,
+                self.pt,
+                self.busy,
+                !self.project.instruments.is_empty(),
+            )
+            .map(Msg::Tags),
             Page::Registry => {
                 let mut c = column![
                     button(self.t("Load registry CSV", "Carregar CSV do registro"))

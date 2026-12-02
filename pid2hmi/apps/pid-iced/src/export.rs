@@ -27,6 +27,7 @@ use std::path::PathBuf;
 pub enum ExportTarget {
     #[default]
     FuxaSvg,
+    NormalizedHmiSvg,
     PiVisionStatic,
     PiVisionCustomSymbol,
     InTouchSvg,
@@ -39,6 +40,7 @@ pub enum ExportTarget {
 
 pub const ALL_TARGETS: &[ExportTarget] = &[
     ExportTarget::FuxaSvg,
+    ExportTarget::NormalizedHmiSvg,
     ExportTarget::PiVisionStatic,
     ExportTarget::PiVisionCustomSymbol,
     ExportTarget::InTouchSvg,
@@ -53,6 +55,7 @@ impl ExportTarget {
     pub const fn label_en(self) -> &'static str {
         match self {
             Self::FuxaSvg => "FUXA Dynamic SVG Widget (MIT, >= 1.3.6)",
+            Self::NormalizedHmiSvg => "Normalized HMI Screen (ISA-101 Faceplates SVG)",
             Self::PiVisionStatic => "AVEVA PI Vision — Static SVG (<= 2 MB) + Tag List",
             Self::PiVisionCustomSymbol => "AVEVA PI Vision — Custom Symbol (AngularJS + HTML)",
             Self::InTouchSvg => "AVEVA InTouch Industrial Graphics (Grouped SVG)",
@@ -67,6 +70,7 @@ impl ExportTarget {
     pub const fn label_pt(self) -> &'static str {
         match self {
             Self::FuxaSvg => "FUXA Widget SVG Dinâmico (MIT, >= 1.3.6)",
+            Self::NormalizedHmiSvg => "Tela HMI Normalizada (Faceplates ISA-101 SVG)",
             Self::PiVisionStatic => "AVEVA PI Vision — Fundo Estático (<= 2 MB) + Lista de Tags",
             Self::PiVisionCustomSymbol => "AVEVA PI Vision — Custom Symbol (AngularJS + HTML)",
             Self::InTouchSvg => "AVEVA InTouch Industrial Graphics (SVG Agrupado)",
@@ -85,6 +89,15 @@ impl ExportTarget {
                     format!("Gera widget SVG dinâmico com bloco //!export-start / //!export-end (_pn_, _ps_, _pc_) e hooks putValue/postValue. Requisito: FUXA >= {FUXA_MIN_VERSION}.")
                 } else {
                     format!("Generates a dynamic SVG widget with //!export-start / //!export-end (_pn_, _ps_, _pc_) and putValue/postValue hooks. Requires FUXA >= {FUXA_MIN_VERSION}.")
+                }
+            }
+            Self::NormalizedHmiSvg => {
+                if pt {
+                    "Gera tela HMI normalizada (ISA-101) com faceplates padronizados contendo Tag, Descrição, Unidade, PV, faixa normal de operação e indicadores visuais de alarme (LL, L, H, HH)."
+                        .to_string()
+                } else {
+                    "Generates an ISA-101 normalized HMI screen with standardized faceplates showing Tag, Description, Engineering Unit, PV, normal operating band, and visual alarm indicators (LL, L, H, HH)."
+                        .to_string()
                 }
             }
             Self::PiVisionStatic => {
@@ -171,6 +184,7 @@ impl ExportTarget {
     pub const fn default_filename(self) -> &'static str {
         match self {
             Self::FuxaSvg => "pid2hmi-fuxa-widget.svg",
+            Self::NormalizedHmiSvg => "pid2hmi-normalized-hmi.svg",
             Self::InTouchSvg => "pid2hmi-intouch.svg",
             Self::DexpiXml => "pid2hmi-dexpi-2.0.1.xml",
             Self::JointJsJson => "pid2hmi-jointjs.json",
@@ -184,7 +198,7 @@ impl ExportTarget {
 
     pub const fn file_filter(self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Self::FuxaSvg | Self::InTouchSvg => ("SVG", &["svg"]),
+            Self::FuxaSvg | Self::NormalizedHmiSvg | Self::InTouchSvg => ("SVG", &["svg"]),
             Self::DexpiXml => ("DEXPI XML", &["xml"]),
             Self::JointJsJson | Self::ProjectJson => ("JSON", &["json"]),
             Self::PiVisionStatic
@@ -284,6 +298,46 @@ pub fn build_artifacts(
             let svg = FuxaExporter
                 .export_with_options(&model, &options)
                 .map_err(|e| e.to_string())?;
+            Ok(vec![ExportArtifact {
+                filename: target.default_filename().to_string(),
+                contents: svg,
+            }])
+        }
+        ExportTarget::NormalizedHmiSvg => {
+            let records: Vec<pid_tags::TagRecord> = project
+                .instruments
+                .iter()
+                .filter(|i| {
+                    if only_accepted {
+                        i.decision == "accepted"
+                    } else {
+                        i.decision != "rejected"
+                    }
+                })
+                .map(|i| {
+                    let mut rec = pid_tags::TagRecord::new(
+                        &i.tag,
+                        &i.description,
+                        &i.unit,
+                        i.alarms.clone().unwrap_or_default(),
+                        "project",
+                        pid_tags::TagStatus::Active,
+                    );
+                    if !i.function.is_empty() {
+                        rec.extra_columns
+                            .insert("Function Tag".to_string(), i.function.clone());
+                    }
+                    rec
+                })
+                .collect();
+            let refs: Vec<&pid_tags::TagRecord> = records.iter().collect();
+            let title = if project.name.trim().is_empty() {
+                "Tela Normalizada"
+            } else {
+                project.name.as_str()
+            };
+            let screen = pid_tags::build_screen_from_tags(title, &refs);
+            let svg = pid_tags::render_normalized_screen_svg(&screen, true);
             Ok(vec![ExportArtifact {
                 filename: target.default_filename().to_string(),
                 contents: svg,
@@ -488,6 +542,13 @@ mod tests {
                     tag: "FT-101".into(),
                     function: "FI-101".into(),
                     unit: "m3/h".into(),
+                    description: "Vazão de entrada".into(),
+                    alarms: Some(pid_tags::AlarmLimits {
+                        ll: Some(pid_tags::AlarmLimit::Value(5.0)),
+                        l: Some(pid_tags::AlarmLimit::Value(10.0)),
+                        h: Some(pid_tags::AlarmLimit::Value(90.0)),
+                        hh: Some(pid_tags::AlarmLimit::Value(100.0)),
+                    }),
                     decision: "accepted".into(),
                     layer: "INSTRUMENTS".into(),
                     handle: "10".into(),
@@ -499,6 +560,8 @@ mod tests {
                     tag: "PT-202".into(),
                     function: String::new(),
                     unit: String::new(),
+                    description: String::new(),
+                    alarms: None,
                     decision: "pending".into(),
                     layer: "PROCESS".into(),
                     handle: "11".into(),
@@ -521,6 +584,15 @@ mod tests {
         assert!(fuxa[0].contents.contains("putValue"));
         assert!(fuxa[0].contents.contains("FT-101"));
         assert!(!fuxa[0].contents.contains("PT-202"));
+
+        // Normalized ISA-101 HMI screen SVG
+        let norm = build_artifacts(&project, ExportTarget::NormalizedHmiSvg, true, true)
+            .expect("normalized hmi svg");
+        assert_eq!(norm.len(), 1);
+        assert!(norm[0].contents.contains("FT-101"));
+        assert!(norm[0].contents.contains("m3/h"));
+        assert!(norm[0].contents.contains("LL:5"));
+        assert!(norm[0].contents.contains("HH:100"));
 
         // PI Vision static bundle <= 2 MB + tags
         let pv_static =

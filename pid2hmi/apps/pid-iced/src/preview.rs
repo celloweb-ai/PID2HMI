@@ -44,6 +44,8 @@ pub struct PlacedInstrument {
     pub tag: String,
     pub function: String,
     pub unit: String,
+    pub description: String,
+    pub alarms: Option<pid_tags::AlarmLimits>,
     pub decision: String,
     pub svg_x: f32,
     pub svg_y: f32,
@@ -312,6 +314,8 @@ pub fn build_layout(project: &Project) -> PreviewLayout {
             tag: inst.tag.clone(),
             function: inst.function.clone(),
             unit: inst.unit.clone(),
+            description: inst.description.clone(),
+            alarms: inst.alarms.clone(),
             decision: inst.decision.clone(),
             svg_x,
             svg_y,
@@ -438,8 +442,47 @@ pub fn build_preview_svg(
                     item.svg_y + 36.0
                 ));
             }
+            let alarm_summary = item
+                .alarms
+                .as_ref()
+                .filter(|a| a.has_any())
+                .map(pid_tags::AlarmLimits::summary)
+                .unwrap_or_default();
+            if let Some(alarms) = item.alarms.as_ref().filter(|a| a.has_any()) {
+                let levels = alarms.configured_levels();
+                let pill_w = 20.0_f32;
+                let total_w = levels.len() as f32 * (pill_w + 2.0) - 2.0;
+                let start_x = item.svg_x - total_w * 0.5;
+                let pill_y = item.svg_y + 42.0;
+                for (bi, lvl) in levels.iter().enumerate() {
+                    let bx = start_x + bi as f32 * (pill_w + 2.0);
+                    let pill_fill = if *lvl == "LL" || *lvl == "HH" {
+                        "#D9383A"
+                    } else {
+                        "#D9822B"
+                    };
+                    svg.push_str(&format!(
+                        "<rect x=\"{bx:.1}\" y=\"{pill_y:.1}\" width=\"{pill_w:.1}\" height=\"12\" rx=\"2\" fill=\"{pill_fill}\" />"
+                    ));
+                    svg.push_str(&format!(
+                        "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"7.5\" font-weight=\"bold\" fill=\"#FFFFFF\">{lvl}</text>",
+                        bx + pill_w * 0.5,
+                        pill_y + 9.0
+                    ));
+                }
+            }
+            let desc_title = if item.description.is_empty() {
+                String::new()
+            } else {
+                format!(" | Desc: {}", escape_xml(&item.description))
+            };
+            let alarm_title = if alarm_summary.is_empty() {
+                String::new()
+            } else {
+                format!(" | Alarms: {}", escape_xml(&alarm_summary))
+            };
             svg.push_str(&format!(
-                "<title>Tag: {tag} | Layer: {escaped_layer} | Decision: {decision}</title></g>"
+                "<title>Tag: {tag} | Layer: {escaped_layer} | Decision: {decision}{desc_title}{alarm_title}</title></g>"
             ));
         }
 
@@ -910,6 +953,13 @@ mod tests {
                     tag: "FT-101".into(),
                     function: "FI-101".into(),
                     unit: "m3/h".into(),
+                    description: "Vazão principal".into(),
+                    alarms: Some(pid_tags::AlarmLimits {
+                        ll: Some(pid_tags::AlarmLimit::Value(10.0)),
+                        l: Some(pid_tags::AlarmLimit::Value(20.0)),
+                        h: Some(pid_tags::AlarmLimit::Value(80.0)),
+                        hh: Some(pid_tags::AlarmLimit::Value(95.0)),
+                    }),
                     decision: "accepted".into(),
                     layer: "PROCESS".into(),
                     handle: "10".into(),
@@ -921,6 +971,8 @@ mod tests {
                     tag: "PT-201".into(),
                     function: String::new(),
                     unit: String::new(),
+                    description: String::new(),
+                    alarms: None,
                     decision: "pending".into(),
                     layer: "INSTRUMENTS".into(),
                     handle: "11".into(),
@@ -992,6 +1044,8 @@ mod tests {
                     tag: format!("FT-{row:02}{col:02}"),
                     function: "FI".into(),
                     unit: "m3/h".into(),
+                    description: String::new(),
+                    alarms: None,
                     decision: "accepted".into(),
                     layer: if row % 2 == 0 { "EVEN" } else { "ODD" }.into(),
                     handle: format!("{row}_{col}"),

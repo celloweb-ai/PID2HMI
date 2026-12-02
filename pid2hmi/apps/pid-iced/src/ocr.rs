@@ -66,6 +66,8 @@ pub fn candidates_to_project(name: String, candidates: &[OcrTagCandidate]) -> Pr
                 tag: cand.tag_code.clone(),
                 function: String::new(),
                 unit: String::new(),
+                description: String::new(),
+                alarms: None,
                 decision: "pending".to_string(),
                 layer: if cand.rotated {
                     "OCR_ROTATED".to_string()
