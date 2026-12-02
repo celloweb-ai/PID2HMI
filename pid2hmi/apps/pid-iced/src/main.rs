@@ -860,8 +860,8 @@ impl App {
                 button(self.t("Choose PDF file", "Selecionar arquivo PDF"))
                     .on_press_maybe(ready.then_some(Msg::OpenPdf)),
                 text(self.t(
-                    "PDF: local Poppler pdftotext required; max 2 MB / 20 pages. Text candidates only; no OCR, symbols or topology. Spatial matches may be incomplete or wrong.",
-                    "PDF: requer Poppler pdftotext local; máximo 2 MB / 20 páginas. Somente candidatas textuais; sem OCR, símbolos ou topologia. Associações espaciais podem estar incompletas ou incorretas."
+                    "PDF: native pure-Rust pdf_oxide extraction (no Poppler required); up to 64 MB / 100 pages. Detects scanned pages and traced/outlined vector text requiring OCR.",
+                    "PDF: extração nativa em Rust puro via pdf_oxide (sem Poppler); até 64 MB / 100 páginas. Detecta páginas escaneadas e texto traçado em contornos vetoriais que exigem OCR."
                 )),
                 text(self.t(
                     "Tags remain candidates. Function and unit are not inferred.",
