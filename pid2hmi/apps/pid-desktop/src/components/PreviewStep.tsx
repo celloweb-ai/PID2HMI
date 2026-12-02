@@ -1,19 +1,35 @@
-import { useState, type MouseEvent, type WheelEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type WheelEvent } from "react";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
   ArrowRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   Eye,
+  FileCode2,
+  FileImage,
+  FileText,
+  Layers,
   Maximize2,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import type { ActiveNav, AppSnapshot, UpdateInstrumentInput } from "../types";
+import type {
+  ActiveNav,
+  AppSnapshot,
+  SourcePreviewPayload,
+  UpdateInstrumentInput,
+} from "../types";
 import { decisionLabel, tr, type Lang } from "../i18n";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface PreviewStepProps {
   snapshot: AppSnapshot;
+  sourcePreview: SourcePreviewPayload;
   selectedIndex: number | null;
   onSelectIndex: (idx: number | null) => void;
   onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
@@ -22,8 +38,21 @@ interface PreviewStepProps {
   lang: Lang;
 }
 
+type ViewMode = "overlay" | "source" | "hmi";
+
+function base64ToUint8Array(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function PreviewStep({
   snapshot,
+  sourcePreview,
   selectedIndex,
   onSelectIndex,
   onUpdateInstrument,
@@ -37,12 +66,160 @@ export function PreviewStep({
   const [dragging, setDragging] = useState(false);
   const [dragOrigin, setDragOrigin] = useState({ x: 0, y: 0 });
   const [hiddenLayers, setHiddenLayers] = useState<Record<string, boolean>>({});
+  const [viewMode, setViewMode] = useState<ViewMode>("overlay");
+  const [backdropOpacity, setBackdropOpacity] = useState(0.88);
+  const [pdfPage, setPdfPage] = useState(1);
+  const [pdfRendering, setPdfRendering] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfPageDims, setPdfPageDims] = useState<[number, number] | null>(null);
 
-  const visibleItems = preview.items.filter((item) => !hiddenLayers[item.layer]);
+  const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
+  const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Reset pan/zoom/page when source file changes
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setPdfPage(1);
+    setPdfError(null);
+  }, [snapshot.source_revision]);
+
+  // If user selected a tag on another PDF page, switch to that page automatically!
+  useEffect(() => {
+    if (sourcePreview.kind !== "pdf_document" || selectedIndex === null) return;
+    const item = preview.items.find((i) => i.index === selectedIndex);
+    if (item?.page && item.page >= 1 && item.page <= sourcePreview.page_count) {
+      setPdfPage(item.page);
+    }
+  }, [selectedIndex, preview.items, sourcePreview]);
+
+  // Load PDF document via offline bundled pdfjs-dist whenever a PDF is opened
+  useEffect(() => {
+    if (sourcePreview.kind !== "pdf_document") {
+      setPdfDoc((prev) => {
+        if (prev) void prev.destroy();
+        return null;
+      });
+      setPdfPageDims(null);
+      return;
+    }
+
+    let cancelled = false;
+    setPdfRendering(true);
+    setPdfError(null);
+
+    const loadingTask = pdfjsLib.getDocument({
+      data: base64ToUint8Array(sourcePreview.pdf_base64),
+    });
+
+    loadingTask.promise
+      .then((doc) => {
+        if (cancelled) {
+          void doc.destroy();
+          return;
+        }
+        setPdfDoc((prev) => {
+          if (prev) void prev.destroy();
+          return doc;
+        });
+        setPdfPage(1);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setPdfError(String(err));
+          setPdfRendering(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      void loadingTask.destroy();
+    };
+  }, [sourcePreview]);
+
+  // Render active PDF page onto HiDPI canvas
+  useEffect(() => {
+    if (sourcePreview.kind !== "pdf_document" || viewMode === "hmi") return;
+    const canvas = pdfCanvasRef.current;
+    if (!pdfDoc || !canvas) return;
+
+    let cancelled = false;
+    let renderTask: pdfjsLib.RenderTask | null = null;
+    setPdfRendering(true);
+
+    void pdfDoc
+      .getPage(Math.min(Math.max(1, pdfPage), pdfDoc.numPages))
+      .then((page) => {
+        if (cancelled) return;
+        const baseViewport = page.getViewport({ scale: 1 });
+        setPdfPageDims([baseViewport.width, baseViewport.height]);
+        // Render at high resolution (capped to prevent huge GPU textures on A0 drawings)
+        const maxDim = Math.max(baseViewport.width, baseViewport.height);
+        const renderScale = Math.min(2.5, Math.max(1.25, 2200 / maxDim));
+        const hiViewport = page.getViewport({ scale: renderScale });
+
+        canvas.width = Math.round(hiViewport.width);
+        canvas.height = Math.round(hiViewport.height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        renderTask = page.render({
+          canvasContext: ctx,
+          viewport: hiViewport,
+          canvas,
+        });
+        return renderTask.promise;
+      })
+      .then(() => {
+        if (!cancelled) setPdfRendering(false);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled && String(err).indexOf("RenderingCancelledException") === -1) {
+          setPdfError(String(err));
+          setPdfRendering(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (renderTask) renderTask.cancel();
+    };
+  }, [sourcePreview.kind, pdfDoc, pdfPage, viewMode]);
+
+  // Compute exact document dimensions for the unified coordinate container
+  const docSize = useMemo<[number, number]>(() => {
+    if (sourcePreview.kind === "pdf_document") {
+      if (pdfPageDims) return pdfPageDims;
+      return sourcePreview.pages[pdfPage - 1] ?? [842, 595];
+    }
+    if (sourcePreview.kind === "raster_image") {
+      return [sourcePreview.width, sourcePreview.height];
+    }
+    if (sourcePreview.kind === "cad_vector") {
+      return [sourcePreview.width, sourcePreview.height];
+    }
+    return [preview.width || 1200, preview.height || 720];
+  }, [sourcePreview, pdfPage, pdfPageDims, preview.width, preview.height]);
+
+  const [docW, docH] = docSize;
+
+  const visibleItems = useMemo(() => {
+    return preview.items.filter((item) => {
+      if (hiddenLayers[item.layer]) return false;
+      if (sourcePreview.kind === "pdf_document" && item.page !== null) {
+        return item.page === pdfPage;
+      }
+      return true;
+    });
+  }, [preview.items, hiddenLayers, sourcePreview.kind, pdfPage]);
+
   const selected =
-    selectedIndex !== null
-      ? snapshot.project.instruments[selectedIndex] ?? null
-      : null;
+    selectedIndex !== null ? snapshot.project.instruments[selectedIndex] ?? null : null;
+
+  const hasSource = sourcePreview.kind !== "none";
+  const hasAnything = hasSource || preview.items.length > 0;
 
   const toggleLayer = (layer: string) => {
     setHiddenLayers((prev) => ({ ...prev, [layer]: !prev[layer] }));
@@ -51,7 +228,7 @@ export function PreviewStep({
   const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    setZoom((z) => Math.min(5, Math.max(0.35, Number((z * factor).toFixed(3)))));
+    setZoom((z) => Math.min(8, Math.max(0.25, Number((z * factor).toFixed(3)))));
   };
 
   const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
@@ -67,20 +244,20 @@ export function PreviewStep({
 
   const handleMouseUp = () => setDragging(false);
 
-  if (preview.items.length === 0) {
+  if (!hasAnything) {
     return (
       <div className="flex h-full flex-col items-center justify-center p-8 text-center">
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
           <Eye className="h-6 w-6" />
         </div>
         <h2 className="mt-4 text-base font-semibold text-slate-900 dark:text-slate-100">
-          {tr(lang, "Prévia HMI vazia", "HMI Preview is empty")}
+          {tr(lang, "Nenhum arquivo aberto na prévia", "No file loaded in preview")}
         </h2>
         <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
           {tr(
             lang,
-            "Importe um diagrama P&ID ou gere uma tela a partir da Base de Tags para visualizar os instrumentos em layout ISA-101.",
-            "Import a P&ID diagram or generate a screen from the Tag Database to preview instruments in an ISA-101 layout."
+            "Arraste ou selecione um PDF, DXF, DWG ou imagem P&ID para visualizar o arquivo original com os tags sobrepostos.",
+            "Drag or choose a PDF, DXF, DWG, or P&ID image to view the original document with overlaid tags."
           )}
         </p>
         <button
@@ -88,33 +265,54 @@ export function PreviewStep({
           onClick={() => onNavigate("import")}
           className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
         >
-          {tr(lang, "Importar P&ID", "Import P&ID")}
+          {tr(lang, "Abrir arquivo", "Open file")}
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>
     );
   }
 
+  // Scale marker size proportionally to document size so markers stay readable on A0 PDFs & 4K scans
+  const markerScale = Math.max(0.55, Math.min(2.4, Math.max(docW, docH) / 1100));
+  const showSourceLayer = hasSource && viewMode !== "hmi";
+  const showOverlayLayer = viewMode !== "source";
+
+  const sourceBadge =
+    sourcePreview.kind === "pdf_document"
+      ? { icon: FileText, label: `PDF · ${sourcePreview.file_name}` }
+      : sourcePreview.kind === "cad_vector"
+        ? {
+            icon: FileCode2,
+            label: `CAD · ${sourcePreview.file_name} (${sourcePreview.entity_count} ${tr(lang, "entidades", "entities")})`,
+          }
+        : sourcePreview.kind === "raster_image"
+          ? {
+              icon: FileImage,
+              label: `${sourcePreview.file_name} (${sourcePreview.width}×${sourcePreview.height})`,
+            }
+          : null;
+
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-2.5 dark:border-slate-800/80 dark:bg-[#0f1623]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800/80 dark:bg-[#0f1623]">
         <div className="flex flex-wrap items-center gap-2">
+          {/* Zoom Controls */}
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-900">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.35, Number((z / 1.25).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.max(0.25, Number((z / 1.25).toFixed(2))))}
               className="rounded p-1.5 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
               title="Zoom -"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
-            <span className="font-mono-tech min-w-[3.2rem] text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <span className="font-mono-tech min-w-[3rem] text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">
               {Math.round(zoom * 100)}%
             </span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(5, Number((z * 1.25).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.min(8, Number((z * 1.25).toFixed(2))))}
               className="rounded p-1.5 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
               title="Zoom +"
             >
@@ -133,179 +331,412 @@ export function PreviewStep({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {preview.layers.map((layer) => {
-              const hidden = Boolean(hiddenLayers[layer]);
-              return (
+          {/* View Mode Switcher (Overlay / Original / HMI) */}
+          {hasSource && (
+            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-[11px] dark:bg-slate-900">
+              {(
+                [
+                  ["overlay", tr(lang, "Original + Tags", "Original + Tags")],
+                  ["source", tr(lang, "Somente Original", "Original Only")],
+                  ["hmi", tr(lang, "Somente HMI", "HMI Only")],
+                ] as Array<[ViewMode, string]>
+              ).map(([mode, label]) => (
                 <button
-                  key={layer}
+                  key={mode}
                   type="button"
-                  onClick={() => toggleLayer(layer)}
-                  className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-                    hidden
-                      ? "border-slate-200 bg-transparent text-slate-400 line-through dark:border-slate-800"
-                      : "border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  onClick={() => setViewMode(mode)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    viewMode === mode
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
                   }`}
                 >
-                  {layer}
+                  {label}
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
+
+          {/* Opacity Slider when Original is visible */}
+          {showSourceLayer && (
+            <label className="hidden items-center gap-1.5 text-[11px] text-slate-500 xl:inline-flex dark:text-slate-400">
+              <span>{tr(lang, "Fundo", "Backdrop")}</span>
+              <input
+                type="range"
+                min={15}
+                max={100}
+                value={Math.round(backdropOpacity * 100)}
+                onChange={(e) => setBackdropOpacity(Number(e.target.value) / 100)}
+                className="w-20 accent-sky-500"
+              />
+            </label>
+          )}
+
+          {/* Multi-Page PDF Navigator */}
+          {sourcePreview.kind === "pdf_document" && sourcePreview.page_count > 1 && (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900">
+              <button
+                type="button"
+                disabled={pdfPage <= 1}
+                onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
+                className="rounded p-1 hover:bg-white disabled:opacity-35 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="font-mono-tech px-1 font-semibold">
+                {tr(lang, "Pág.", "Page")} {pdfPage}/{sourcePreview.page_count}
+              </span>
+              <button
+                type="button"
+                disabled={pdfPage >= sourcePreview.page_count}
+                onClick={() => setPdfPage((p) => Math.min(sourcePreview.page_count, p + 1))}
+                className="rounded p-1 hover:bg-white disabled:opacity-35 dark:hover:bg-slate-800"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigate("export")}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
-        >
-          {tr(lang, "Avançar para Exportação", "Continue to Export")}
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center gap-2">
+          {sourceBadge && (
+            <span className="hidden items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 font-mono-tech text-[11px] text-slate-600 lg:inline-flex dark:bg-slate-800/80 dark:text-slate-300">
+              <sourceBadge.icon className="h-3.5 w-3.5 text-sky-500" />
+              <span className="max-w-52 truncate">{sourceBadge.label}</span>
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onNavigate("export")}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+          >
+            {tr(lang, "Exportar", "Export")}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
-      {/* Interactive SVG Canvas */}
+      {/* Layer Chips Strip (only when multiple layers exist) */}
+      {preview.layers.length > 1 && showOverlayLayer && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/80 px-4 py-1.5 text-[11px] dark:border-slate-800/80 dark:bg-[#0d1420]">
+          <Layers className="h-3.5 w-3.5 text-slate-400" />
+          {preview.layers.map((layer) => {
+            const hidden = Boolean(hiddenLayers[layer]);
+            return (
+              <button
+                key={layer}
+                type="button"
+                onClick={() => toggleLayer(layer)}
+                className={`rounded border px-2 py-0.5 font-medium transition ${
+                  hidden
+                    ? "border-slate-200 text-slate-400 line-through dark:border-slate-800"
+                    : "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                }`}
+              >
+                {layer}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Interactive Document + Overlay Viewport */}
       <div
         onWheel={handleWheel}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
-        className={`relative flex-1 overflow-hidden select-none ${
+        className={`relative flex flex-1 items-center justify-center overflow-hidden select-none ${
           dragging ? "cursor-grabbing" : "cursor-grab"
-        } ${dark ? "bg-[#0d131d]" : "bg-[#e9edf2]"}`}
+        } ${dark ? "bg-[#0a0f18]" : "bg-[#dde3ea]"}`}
       >
-        <svg
-          width="100%"
-          height="100%"
-          viewBox={`0 0 ${preview.width} ${preview.height}`}
-          className="h-full w-full"
+        {/* Unified Zoom/Pan Stage preserving exact aspect ratio of the document */}
+        <div
+          style={{
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transformOrigin: "center center",
+            aspectRatio: `${docW} / ${docH}`,
+          }}
+          className="relative max-h-[92%] max-w-[94%] shadow-2xl"
         >
-          <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-            {/* Subtle ISA-101 Canvas Frame */}
-            <rect
-              x="16"
-              y="16"
-              width={preview.width - 32}
-              height={preview.height - 32}
-              rx="12"
-              fill={dark ? "#131b29" : "#f6f8fa"}
-              stroke={dark ? "#263245" : "#cbd5e1"}
-              strokeWidth="1.5"
+          {/* 1. PDF Original Backdrop (offline pdfjs-dist HiDPI Canvas) */}
+          {sourcePreview.kind === "pdf_document" && showSourceLayer && (
+            <canvas
+              ref={pdfCanvasRef}
+              style={{ opacity: backdropOpacity }}
+              className="block h-full w-full rounded bg-white"
             />
+          )}
 
-            {visibleItems.map((item) => {
-              const isSelected = item.index === selectedIndex;
-              const strokeColor =
-                item.decision === "accepted"
-                  ? "#10b981"
-                  : item.decision === "rejected"
-                    ? "#ef4444"
-                    : "#f59e0b";
-              const displayLabel = item.function || item.tag;
-              const [topPart, ...rest] = displayLabel.split("-");
-              const bottomPart = rest.join("-");
+          {/* 2. Raster Image Original Backdrop (PNG / JPG / WebP / converted TIFF & BMP) */}
+          {sourcePreview.kind === "raster_image" && showSourceLayer && (
+            <img
+              src={`data:${sourcePreview.mime};base64,${sourcePreview.data_base64}`}
+              alt={sourcePreview.file_name}
+              draggable={false}
+              style={{ opacity: backdropOpacity }}
+              className="block h-full w-full rounded bg-white object-contain"
+            />
+          )}
 
-              return (
-                <g
-                  key={`${item.tag}-${item.index}`}
-                  data-bubble="true"
-                  transform={`translate(${item.x}, ${item.y})`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectIndex(item.index);
-                  }}
-                  className="cursor-pointer"
-                >
-                  {isSelected && (
-                    <circle
-                      r="34"
-                      fill="none"
-                      stroke="#38bdf8"
-                      strokeWidth="2.5"
-                      strokeDasharray="4 3"
-                    />
-                  )}
+          {/* 3. Unified SVG Layer: CAD Vector Backdrop + Interactive Instrument Overlay */}
+          <svg
+            viewBox={`0 0 ${docW} ${docH}`}
+            className={`${
+              (sourcePreview.kind === "pdf_document" || sourcePreview.kind === "raster_image") &&
+              showSourceLayer
+                ? "absolute inset-0 h-full w-full"
+                : "block h-full w-full rounded"
+            }`}
+          >
+            {/* Neutral ISA-101 frame when showing HMI-only or CAD Vector */}
+            {(!showSourceLayer || sourcePreview.kind === "cad_vector") && (
+              <rect
+                x="0"
+                y="0"
+                width={docW}
+                height={docH}
+                fill={dark ? "#111927" : "#f8fafc"}
+                stroke={dark ? "#263245" : "#cbd5e1"}
+                strokeWidth={Math.max(1, markerScale)}
+              />
+            )}
+
+            {/* Real CAD Vector Geometry (DXF / DWG lines, polylines, circles, labels) */}
+            {sourcePreview.kind === "cad_vector" && showSourceLayer && (
+              <g opacity={backdropOpacity}>
+                {sourcePreview.lines_path && (
+                  <path
+                    d={sourcePreview.lines_path}
+                    fill="none"
+                    stroke={dark ? "#7dd3fc" : "#1e293b"}
+                    strokeWidth={0.9 * markerScale}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity={dark ? 0.72 : 0.85}
+                  />
+                )}
+                {sourcePreview.circles.map(([cx, cy, r], idx) => (
                   <circle
-                    r="26"
-                    fill={dark ? "#1b2638" : "#ffffff"}
-                    stroke={strokeColor}
-                    strokeWidth={isSelected ? "2.8" : "2"}
+                    key={idx}
+                    cx={cx}
+                    cy={cy}
+                    r={r}
+                    fill="none"
+                    stroke={dark ? "#94a3b8" : "#334155"}
+                    strokeWidth={0.85 * markerScale}
+                    opacity={0.8}
                   />
-                  <line
-                    x1="-25"
-                    y1="0"
-                    x2="25"
-                    y2="0"
-                    stroke={dark ? "#334155" : "#cbd5e1"}
-                    strokeWidth="1"
-                  />
+                ))}
+                {sourcePreview.texts.map((t, idx) => (
                   <text
-                    y="-5"
-                    textAnchor="middle"
-                    fontSize="10"
-                    fontWeight="700"
-                    fontFamily="ui-monospace, monospace"
-                    fill={dark ? "#f1f5f9" : "#0f172a"}
-                  >
-                    {topPart.slice(0, 7)}
-                  </text>
-                  <text
-                    y="12"
-                    textAnchor="middle"
-                    fontSize="8.5"
+                    key={idx}
+                    x={t.x}
+                    y={t.y}
+                    fontSize={7 * markerScale}
                     fontFamily="ui-monospace, monospace"
                     fill={dark ? "#94a3b8" : "#475569"}
+                    opacity={0.75}
                   >
-                    {bottomPart.slice(0, 9)}
+                    {t.text}
                   </text>
-                  {item.unit && (
-                    <g transform="translate(0, 35)">
+                ))}
+              </g>
+            )}
+
+            {/* Interactive Detected Instrument Overlay (exact PDF/OCR boxes + ISA-101 bubbles) */}
+            {showOverlayLayer &&
+              visibleItems.map((item) => {
+                const isSelected = item.index === selectedIndex;
+                const strokeColor =
+                  item.decision === "accepted"
+                    ? "#10b981"
+                    : item.decision === "rejected"
+                      ? "#ef4444"
+                      : "#f59e0b";
+                const displayLabel = item.function || item.tag;
+                const [topPart, ...rest] = displayLabel.split("-");
+                const bottomPart = rest.join("-");
+
+                // For PDF & Image documents with exact bounding boxes, draw a crisp highlight box + tag pill!
+                if (
+                  item.bbox &&
+                  (sourcePreview.kind === "pdf_document" || sourcePreview.kind === "raster_image") &&
+                  viewMode === "overlay"
+                ) {
+                  const [x0, y0, x1, y1] = item.bbox;
+                  const bw = Math.max(12, x1 - x0);
+                  const bh = Math.max(10, y1 - y0);
+                  const pad = 2.5 * markerScale;
+                  return (
+                    <g
+                      key={`${item.tag}-${item.index}`}
+                      data-bubble="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectIndex(item.index);
+                      }}
+                      className="cursor-pointer"
+                    >
                       <rect
-                        x="-24"
-                        y="-8"
-                        width="48"
-                        height="15"
-                        rx="4"
-                        fill={dark ? "#0f172a" : "#e2e8f0"}
-                        stroke={dark ? "#334155" : "#cbd5e1"}
-                        strokeWidth="0.8"
+                        x={x0 - pad}
+                        y={y0 - pad}
+                        width={bw + pad * 2}
+                        height={bh + pad * 2}
+                        rx={3 * markerScale}
+                        fill={strokeColor}
+                        fillOpacity={isSelected ? 0.3 : 0.16}
+                        stroke={isSelected ? "#38bdf8" : strokeColor}
+                        strokeWidth={(isSelected ? 2.4 : 1.3) * markerScale}
                       />
-                      <text
-                        y="3"
-                        textAnchor="middle"
-                        fontSize="8.5"
-                        fontFamily="ui-monospace, monospace"
-                        fill={dark ? "#38bdf8" : "#0369a1"}
-                      >
-                        {item.unit.slice(0, 8)}
-                      </text>
+                      {/* Compact floating label pill above the detected tag */}
+                      <g transform={`translate(${x0 - pad}, ${Math.max(12, y0 - pad - 11 * markerScale)})`}>
+                        <rect
+                          x="0"
+                          y="0"
+                          width={Math.max(44, (displayLabel.length + (item.unit ? item.unit.length + 3 : 0)) * 5.2) * markerScale}
+                          height={10.5 * markerScale}
+                          rx={2.5 * markerScale}
+                          fill="#0f172a"
+                          fillOpacity="0.88"
+                          stroke={strokeColor}
+                          strokeWidth={0.7 * markerScale}
+                        />
+                        <text
+                          x={3 * markerScale}
+                          y={7.6 * markerScale}
+                          fontSize={6.8 * markerScale}
+                          fontWeight="700"
+                          fontFamily="ui-monospace, monospace"
+                          fill="#f8fafc"
+                        >
+                          {displayLabel}
+                          {item.unit ? ` [${item.unit}]` : ""}
+                        </text>
+                      </g>
                     </g>
-                  )}
-                  {item.alarms_summary && (
-                    <circle cx="20" cy="-20" r="4.5" fill="#f59e0b" />
-                  )}
-                </g>
-              );
-            })}
-          </g>
-        </svg>
+                  );
+                }
+
+                // ISA-101 Instrument Bubble (CAD vector overlay & HMI-only schematic view)
+                const r = 19 * markerScale;
+                return (
+                  <g
+                    key={`${item.tag}-${item.index}`}
+                    data-bubble="true"
+                    transform={`translate(${item.x}, ${item.y})`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectIndex(item.index);
+                    }}
+                    className="cursor-pointer"
+                  >
+                    {isSelected && (
+                      <circle
+                        r={r * 1.32}
+                        fill="none"
+                        stroke="#38bdf8"
+                        strokeWidth={2 * markerScale}
+                        strokeDasharray={`${4 * markerScale} ${3 * markerScale}`}
+                      />
+                    )}
+                    <circle
+                      r={r}
+                      fill={dark ? "#162033" : "#ffffff"}
+                      fillOpacity={0.94}
+                      stroke={strokeColor}
+                      strokeWidth={(isSelected ? 2.4 : 1.7) * markerScale}
+                    />
+                    <line
+                      x1={-r * 0.94}
+                      y1="0"
+                      x2={r * 0.94}
+                      y2="0"
+                      stroke={dark ? "#334155" : "#cbd5e1"}
+                      strokeWidth={0.8 * markerScale}
+                    />
+                    <text
+                      y={-3.5 * markerScale}
+                      textAnchor="middle"
+                      fontSize={7.8 * markerScale}
+                      fontWeight="700"
+                      fontFamily="ui-monospace, monospace"
+                      fill={dark ? "#f1f5f9" : "#0f172a"}
+                    >
+                      {topPart.slice(0, 7)}
+                    </text>
+                    <text
+                      y={9.2 * markerScale}
+                      textAnchor="middle"
+                      fontSize={6.8 * markerScale}
+                      fontFamily="ui-monospace, monospace"
+                      fill={dark ? "#94a3b8" : "#475569"}
+                    >
+                      {bottomPart.slice(0, 9)}
+                    </text>
+                    {item.unit && (
+                      <g transform={`translate(0, ${r + 8 * markerScale})`}>
+                        <rect
+                          x={-20 * markerScale}
+                          y={-6 * markerScale}
+                          width={40 * markerScale}
+                          height={11.5 * markerScale}
+                          rx={3 * markerScale}
+                          fill={dark ? "#0f172a" : "#e2e8f0"}
+                          stroke={dark ? "#334155" : "#cbd5e1"}
+                          strokeWidth={0.7 * markerScale}
+                        />
+                        <text
+                          y={2.5 * markerScale}
+                          textAnchor="middle"
+                          fontSize={6.8 * markerScale}
+                          fontFamily="ui-monospace, monospace"
+                          fill={dark ? "#38bdf8" : "#0369a1"}
+                        >
+                          {item.unit.slice(0, 8)}
+                        </text>
+                      </g>
+                    )}
+                    {item.alarms_summary && (
+                      <circle cx={r * 0.78} cy={-r * 0.78} r={3.5 * markerScale} fill="#f59e0b" />
+                    )}
+                  </g>
+                );
+              })}
+          </svg>
+        </div>
+
+        {/* PDF Loading / Error Status */}
+        {pdfRendering && (
+          <div className="pointer-events-none absolute top-4 right-4 rounded-lg bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-sky-300 shadow">
+            {tr(lang, "Renderizando PDF…", "Rendering PDF…")}
+          </div>
+        )}
+        {pdfError && (
+          <div className="absolute top-4 right-4 max-w-sm rounded-lg border border-red-500/40 bg-red-950/90 px-3 py-2 text-xs text-red-100 shadow">
+            {pdfError}
+          </div>
+        )}
 
         {/* Legend Pill */}
-        <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-3 rounded-lg border border-slate-300/60 bg-white/90 px-3 py-1.5 text-[11px] text-slate-600 shadow-xs backdrop-blur dark:border-slate-700/80 dark:bg-slate-900/90 dark:text-slate-300">
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-            {tr(lang, "Aceito", "Accepted")}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
-            {tr(lang, "Pendente", "Pending")}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
-            {tr(lang, "Rejeitado", "Rejected")}
-          </span>
-        </div>
+        {showOverlayLayer && preview.items.length > 0 && (
+          <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-3 rounded-lg border border-slate-300/60 bg-white/90 px-3 py-1.5 text-[11px] text-slate-600 shadow-xs backdrop-blur dark:border-slate-700/80 dark:bg-slate-900/90 dark:text-slate-300">
+            <span className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+              {tr(lang, "Pronto", "Ready")}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+              {tr(lang, "Revisar", "Review")}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
+              {tr(lang, "Rejeitado", "Rejected")}
+            </span>
+          </div>
+        )}
 
         {/* Floating Selection Inspector */}
         {selected && selectedIndex !== null && (
@@ -328,9 +759,7 @@ export function PreviewStep({
                 {decisionLabel(lang, selected.decision)}
               </span>
               {selected.description && (
-                <span className="text-slate-600 dark:text-slate-300">
-                  · {selected.description}
-                </span>
+                <span className="text-slate-600 dark:text-slate-300">· {selected.description}</span>
               )}
             </div>
 

@@ -8,6 +8,7 @@ import type {
   ColumnMapping,
   ExportTarget,
   SmartImportResult,
+  SourcePreviewPayload,
   StaticMetadata,
   UpdateInstrumentInput,
   UpsertTagInput,
@@ -25,6 +26,7 @@ import { ToolsView } from "./components/ToolsView";
 const EMPTY_SNAPSHOT: AppSnapshot = {
   project: { name: "", instruments: [] },
   can_undo: false,
+  source_revision: 0,
   last_auto_assign: null,
   registry: [],
   catalog: {
@@ -51,7 +53,14 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
     orphans_missing_in_registry: 0,
     unit_conflicts: [],
   },
-  preview: { width: 1200, height: 720, layers: [], items: [] },
+  preview: {
+    width: 1200,
+    height: 720,
+    layers: [],
+    items: [],
+    has_source_preview: false,
+    source_kind: "none",
+  },
   tag_records: [],
   tag_db_count: 0,
   last_tag_import: null,
@@ -68,6 +77,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
+  const [sourcePreview, setSourcePreview] = useState<SourcePreviewPayload>({ kind: "none" });
   const [meta, setMeta] = useState<StaticMetadata>({
     export_targets: [],
     symbols: [],
@@ -93,12 +103,30 @@ export function App() {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
+  // Fetch original CAD/PDF/Image source preview whenever a new file is loaded or undone
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let cancelled = false;
+    void api
+      .getSourcePreview()
+      .then((payload) => {
+        if (!cancelled) setSourcePreview(payload);
+      })
+      .catch(() => {
+        if (!cancelled) setSourcePreview({ kind: "none" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot.source_revision]);
+
   const handleSmartImport = useCallback(
     (res: SmartImportResult) => {
       if (res.kind === "project_loaded") {
         setSnapshot(res.snapshot);
         setSelectedIndex(res.snapshot.project.instruments.length > 0 ? 0 : null);
-        setNav("review");
+        // Mostra imediatamente o preview visual do arquivo lido (DXF / PDF / Imagem)!
+        setNav(res.snapshot.preview.has_source_preview ? "preview" : "review");
         notify("success", lang === "pt" ? res.summary_pt : res.summary_en);
       } else if (res.kind === "xlsx_auto_imported") {
         setSnapshot(res.snapshot);
@@ -280,6 +308,7 @@ export function App() {
           {nav === "preview" && (
             <PreviewStep
               snapshot={snapshot}
+              sourcePreview={sourcePreview}
               selectedIndex={selectedIndex}
               onSelectIndex={setSelectedIndex}
               onUpdateInstrument={async (input) => {

@@ -95,6 +95,40 @@ export interface QualityReport {
   unit_conflicts: UnitConflict[];
 }
 
+export interface CadTextItem {
+  x: number;
+  y: number;
+  text: string;
+}
+
+export type SourcePreviewPayload =
+  | { kind: "none" }
+  | {
+      kind: "cad_vector";
+      file_name: string;
+      width: number;
+      height: number;
+      entity_count: number;
+      lines_path: string;
+      circles: [number, number, number][];
+      texts: CadTextItem[];
+    }
+  | {
+      kind: "pdf_document";
+      file_name: string;
+      page_count: number;
+      pages: [number, number][];
+      pdf_base64: string;
+    }
+  | {
+      kind: "raster_image";
+      file_name: string;
+      mime: string;
+      width: number;
+      height: number;
+      data_base64: string;
+    };
+
 export interface PreviewItem {
   index: number;
   tag: string;
@@ -107,6 +141,8 @@ export interface PreviewItem {
   layer: string;
   x: number;
   y: number;
+  page: number | null;
+  bbox: [number, number, number, number] | null;
 }
 
 export interface PreviewData {
@@ -114,6 +150,8 @@ export interface PreviewData {
   height: number;
   layers: string[];
   items: PreviewItem[];
+  has_source_preview: boolean;
+  source_kind: string;
 }
 
 export type TagStatus = "Active" | "Inactive" | "Struck" | "Future" | { Custom: string };
@@ -162,6 +200,7 @@ export interface ImportReport {
 export interface AppSnapshot {
   project: Project;
   can_undo: boolean;
+  source_revision: number;
   last_auto_assign: AutoAssignReport | null;
   registry: MappingRow[];
   catalog: Catalog;

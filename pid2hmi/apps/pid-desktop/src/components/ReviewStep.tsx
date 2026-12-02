@@ -207,6 +207,14 @@ export function ReviewStep({
 
           <button
             type="button"
+            onClick={() => onNavigate("preview")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            {tr(lang, "Ver desenho", "View drawing")}
+          </button>
+
+          <button
+            type="button"
             onClick={() => onNavigate("export")}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
           >
