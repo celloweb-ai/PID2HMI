@@ -476,7 +476,7 @@ pub fn rasterize_svg(svg: &str, max_dim: u32) -> Result<RenderedSvg, String> {
     let src_w = size.width().max(1.0);
     let src_h = size.height().max(1.0);
     let cap = max_dim.max(64) as f32;
-    let scale = (cap / src_w.max(src_h)).min(2.0).max(0.25);
+    let scale = (cap / src_w.max(src_h)).clamp(0.25, 2.0);
     let target_w = ((src_w * scale).round() as u32).max(1);
     let target_h = ((src_h * scale).round() as u32).max(1);
 
