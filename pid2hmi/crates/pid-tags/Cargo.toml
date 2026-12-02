@@ -1,0 +1,14 @@
+[package]
+name = "pid-tags"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Banco de dados modular de tags, importacao/exportacao Excel (.xlsx), validacao de limites de alarme e ponte para geracao de telas HMI normalizadas"
+
+[dependencies]
+calamine = { workspace = true }
+chrono = { workspace = true }
+rust_xlsxwriter = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
