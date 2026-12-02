@@ -55,22 +55,22 @@ export function ToolsView({
       count: snapshot.quality.unit_conflicts.length,
     },
     {
-      id: "registry",
-      label: tr(lang, "Registro HMI (CSV)", "HMI Registry (CSV)"),
-      icon: FileSpreadsheet,
-      count: snapshot.registry.length,
-    },
-    {
-      id: "units",
-      label: tr(lang, "Catálogo de Unidades", "Unit Catalog"),
-      icon: Ruler,
-      count: snapshot.catalog.units.length,
-    },
-    {
       id: "symbols",
       label: tr(lang, "Símbolos", "Symbols"),
       icon: Shapes,
       count: symbols.length,
+    },
+    {
+      id: "units",
+      label: tr(lang, "Unidades (embutido)", "Units (built-in)"),
+      icon: Ruler,
+      count: snapshot.catalog.units.length,
+    },
+    {
+      id: "registry",
+      label: tr(lang, "Registro CSV (opcional)", "CSV Registry (optional)"),
+      icon: FileSpreadsheet,
+      count: snapshot.registry.length,
     },
     {
       id: "activity",

@@ -47,7 +47,7 @@ export function ReviewStep({
   const [filter, setFilter] = useState<StatusFilter>("all");
 
   const instruments = snapshot.project.instruments;
-  const ready = !busy && !snapshot.staged;
+  const ready = !busy;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -93,13 +93,13 @@ export function ReviewStep({
           <FileUp className="h-6 w-6" />
         </div>
         <h2 className="mt-4 text-base font-semibold text-slate-900 dark:text-slate-100">
-          {tr(lang, "Nenhum P&ID carregado para revisão", "No P&ID loaded for review")}
+          {tr(lang, "Nenhum P&ID carregado", "No P&ID loaded")}
         </h2>
         <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
           {tr(
             lang,
-            "Importe um arquivo DXF, DWG, PDF ou gere uma tela a partir da Base de Tags Excel para iniciar a revisão de engenharia.",
-            "Import a DXF, DWG, PDF file or generate a screen from the Excel Tag Database to start engineering review."
+            "Arraste ou selecione um arquivo PDF, DXF, DWG ou Excel (.xlsx) na aba Importar.",
+            "Drag or select a PDF, DXF, DWG, or Excel (.xlsx) file on the Import tab."
           )}
         </p>
         <button
@@ -107,7 +107,7 @@ export function ReviewStep({
           onClick={() => onNavigate("import")}
           className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
         >
-          {tr(lang, "Ir para Importação", "Go to Import")}
+          {tr(lang, "Abrir arquivo", "Open file")}
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -155,8 +155,8 @@ export function ReviewStep({
             {(
               [
                 ["all", tr(lang, "Todos", "All"), snapshot.quality.total],
-                ["pending", tr(lang, "Pendentes", "Pending"), snapshot.quality.pending],
-                ["accepted", tr(lang, "Aceitos", "Accepted"), snapshot.quality.accepted],
+                ["pending", tr(lang, "Para revisar", "To review"), snapshot.quality.pending],
+                ["accepted", tr(lang, "Prontos", "Ready"), snapshot.quality.accepted],
                 ["rejected", tr(lang, "Rejeitados", "Rejected"), snapshot.quality.rejected],
                 ["unmapped", tr(lang, "Sem função", "Unmapped"), snapshot.quality.orphans.length],
               ] as Array<[StatusFilter, string, number]>
@@ -186,7 +186,7 @@ export function ReviewStep({
             className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:opacity-40 dark:text-sky-300"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {tr(lang, "Atribuir HMI e Unidades", "Auto-assign HMI & Units")}
+            {tr(lang, "Reexecutar ISA-5.1", "Re-run ISA-5.1")}
           </button>
 
           {pendingFilteredIndices.length > 0 && (
@@ -199,18 +199,18 @@ export function ReviewStep({
               <CheckCheck className="h-3.5 w-3.5" />
               {tr(
                 lang,
-                `Aceitar filtrados (${pendingFilteredIndices.length})`,
-                `Accept filtered (${pendingFilteredIndices.length})`
+                `Marcar prontos (${pendingFilteredIndices.length})`,
+                `Mark ready (${pendingFilteredIndices.length})`
               )}
             </button>
           )}
 
           <button
             type="button"
-            onClick={() => onNavigate("preview")}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+            onClick={() => onNavigate("export")}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
           >
-            {tr(lang, "Prévia HMI", "HMI Preview")}
+            {tr(lang, "Exportar", "Export")}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>

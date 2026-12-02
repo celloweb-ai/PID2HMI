@@ -37,17 +37,44 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         let values: &[(&str, &[&str])] = &[
-            ("barg", &["bar g"]),
-            ("bar", &[]),
+            ("barg", &["bar g", "bar(g)"]),
+            ("bar", &["bara", "bar(a)"]),
             ("bar/min", &[]),
-            ("m3/h", &["m3/hr", "m³/h"]),
-            ("l/h", &["L/h"]),
-            ("degC", &["°C"]),
+            ("mbar", &[]),
+            ("kPa", &["kpa"]),
+            ("MPa", &["mpa"]),
+            ("psi", &[]),
+            ("psig", &["psi g"]),
+            ("m3/h", &["m3/hr", "m³/h", "m³/hr"]),
+            ("Nm3/h", &["Nm3/hr", "Nm³/h"]),
+            ("Sm3/h", &["Sm3/hr", "Sm³/h"]),
+            ("l/h", &["L/h", "l/hr", "L/hr"]),
+            ("l/min", &["L/min"]),
+            ("kg/h", &["kg/hr"]),
+            ("t/h", &["t/hr"]),
+            ("degC", &["°C", "deg C", "ºC"]),
+            ("degF", &["°F", "deg F"]),
+            ("K", &[]),
             ("mm", &[]),
+            ("cm", &[]),
             ("m", &[]),
-            ("%", &[]),
+            ("%", &["pct"]),
             ("mm/s", &[]),
+            ("rpm", &["RPM"]),
+            ("Hz", &[]),
             ("ppm", &[]),
+            ("ppb", &[]),
+            ("mg/L", &["mg/l"]),
+            ("pH", &[]),
+            ("mS/cm", &[]),
+            ("uS/cm", &["µS/cm"]),
+            ("kg/m3", &["kg/m³"]),
+            ("A", &[]),
+            ("V", &[]),
+            ("kW", &[]),
+            ("MW", &[]),
+            ("s", &["sec"]),
+            ("min", &[]),
         ];
         Self {
             units: values
@@ -167,6 +194,14 @@ pub struct AutoAssignOptions {
     pub allow_isa_heuristic: bool,
     /// Permite expandir múltiplos pares função/unidade quando o Registro HMI possui mais de uma correspondência ativa.
     pub expand_registry_multiple: bool,
+    /// Marca automaticamente como prontos (`accepted`) os tags resolvidos sem ambiguidade,
+    /// mantendo em `pending` apenas exceções/ambiguidades para revisão focada.
+    #[serde(default = "default_true")]
+    pub auto_accept_resolved: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AutoAssignOptions {
@@ -174,6 +209,7 @@ impl Default for AutoAssignOptions {
         Self {
             allow_isa_heuristic: true,
             expand_registry_multiple: false,
+            auto_accept_resolved: true,
         }
     }
 }
@@ -390,7 +426,11 @@ pub fn auto_assign_hmi_and_units(
                 }
                 expanded.assignment_source =
                     combine_source(&expanded.assignment_source, "registry");
-                expanded.decision = "pending".into();
+                expanded.decision = if options.auto_accept_resolved {
+                    "accepted".into()
+                } else {
+                    "pending".into()
+                };
                 if used_db {
                     report.from_tag_db += 1;
                 } else {
@@ -429,6 +469,10 @@ pub fn auto_assign_hmi_and_units(
                 inst.assignment_source = combine_source(&inst.assignment_source, "isa_heuristic");
                 used_heuristic = true;
             }
+        }
+
+        if options.auto_accept_resolved && !inst.function.is_empty() && inst.decision == "pending" {
+            inst.decision = "accepted".into();
         }
 
         if used_db {
@@ -820,14 +864,14 @@ mod tests {
         assert_eq!(p0.function, "PIC-1001-08");
         assert_eq!(p0.unit, "barg");
         assert_eq!(p0.assignment_source, "tag_db");
-        assert_eq!(p0.decision, "pending");
+        assert_eq!(p0.decision, "accepted");
 
         // 2) TIT-1002-09: unidade "°C" -> "degC" da Tag DB + função TI-1002-09 da heurística ISA-5.1
         let p1 = &assigned.instruments[1];
         assert_eq!(p1.function, "TI-1002-09");
         assert_eq!(p1.unit, "degC");
         assert_eq!(p1.assignment_source, "tag_db+isa_heuristic");
-        assert_eq!(p1.decision, "pending");
+        assert_eq!(p1.decision, "accepted");
 
         // 3) FIT-2040-12: Registry vence heurística ISA-5.1
         let p2 = &assigned.instruments[2];
@@ -835,14 +879,14 @@ mod tests {
         assert_eq!(p2.unit, "l/h");
         assert_eq!(p2.description, "Vazão do registro");
         assert_eq!(p2.assignment_source, "registry");
-        assert_eq!(p2.decision, "pending");
+        assert_eq!(p2.decision, "accepted");
 
         // 4) LIT-3010-04: registro tachado na Tag DB é ignorado; cai na heurística ISA-5.1
         let p3 = &assigned.instruments[3];
         assert_eq!(p3.function, "LI-3010-04");
         assert_eq!(p3.unit, "%");
         assert_eq!(p3.assignment_source, "isa_heuristic");
-        assert_eq!(p3.decision, "pending");
+        assert_eq!(p3.decision, "accepted");
     }
 
     #[test]
@@ -886,24 +930,25 @@ mod tests {
                 .unwrap()
         };
 
-        assert_eq!(by_tag("PIT-1001-08"), ("PI-1001-08", "barg", "pending"));
-        assert_eq!(by_tag("PDIT-1406-03"), ("PDI-1406-03", "bar", "pending"));
-        assert_eq!(by_tag("TIT-1002-09"), ("TI-1002-09", "degC", "pending"));
-        assert_eq!(by_tag("FIT-2040-12"), ("FI-2040-12", "m3/h", "pending"));
-        assert_eq!(by_tag("FQIT-1040-51"), ("FQI-1040-51", "", "pending"));
-        assert_eq!(by_tag("LIT-3010-04"), ("LI-3010-04", "%", "pending"));
-        assert_eq!(by_tag("VIT-5001-01"), ("VI-5001-01", "mm/s", "pending"));
-        assert_eq!(by_tag("AIT-6001-02"), ("AI-6001-02", "ppm", "pending"));
+        // Tags ISA-5.1 resolvidos sem ambiguidade ficam prontos (accepted) automaticamente
+        assert_eq!(by_tag("PIT-1001-08"), ("PI-1001-08", "barg", "accepted"));
+        assert_eq!(by_tag("PDIT-1406-03"), ("PDI-1406-03", "bar", "accepted"));
+        assert_eq!(by_tag("TIT-1002-09"), ("TI-1002-09", "degC", "accepted"));
+        assert_eq!(by_tag("FIT-2040-12"), ("FI-2040-12", "m3/h", "accepted"));
+        assert_eq!(by_tag("FQIT-1040-51"), ("FQI-1040-51", "", "accepted"));
+        assert_eq!(by_tag("LIT-3010-04"), ("LI-3010-04", "%", "accepted"));
+        assert_eq!(by_tag("VIT-5001-01"), ("VI-5001-01", "mm/s", "accepted"));
+        assert_eq!(by_tag("AIT-6001-02"), ("AI-6001-02", "ppm", "accepted"));
 
-        // Válvulas, chaves e alarmes: recebem função HMI, mas não inventam unidade analógica
-        assert_eq!(by_tag("PCV-1011-01"), ("PCV-1011-01", "", "pending"));
-        assert_eq!(by_tag("XV-101"), ("XV-101", "", "pending"));
-        assert_eq!(by_tag("SDV-3326-08"), ("SDV-3326-08", "", "pending"));
-        assert_eq!(by_tag("PSH-1001-01"), ("PSH-1001-01", "", "pending"));
-        assert_eq!(by_tag("ZSO-1001-01"), ("ZSO-1001-01", "", "pending"));
-        assert_eq!(by_tag("PAHH-1150A1-01"), ("PAHH-1150A1-01", "", "pending"));
+        // Válvulas, chaves e alarmes: recebem função HMI sem inventar unidade analógica
+        assert_eq!(by_tag("PCV-1011-01"), ("PCV-1011-01", "", "accepted"));
+        assert_eq!(by_tag("XV-101"), ("XV-101", "", "accepted"));
+        assert_eq!(by_tag("SDV-3326-08"), ("SDV-3326-08", "", "accepted"));
+        assert_eq!(by_tag("PSH-1001-01"), ("PSH-1001-01", "", "accepted"));
+        assert_eq!(by_tag("ZSO-1001-01"), ("ZSO-1001-01", "", "accepted"));
+        assert_eq!(by_tag("PAHH-1150A1-01"), ("PAHH-1150A1-01", "", "accepted"));
 
-        // Letras de escolha do usuário, ambíguos, elementos passivos e compostos permanecem sem inferência
+        // Letras de escolha do usuário, ambíguos, elementos passivos e compostos ficam em pending (Revisar)
         assert_eq!(by_tag("PBE-3371A-01"), ("", "", "pending"));
         assert_eq!(by_tag("DT-1001"), ("", "", "pending"));
         assert_eq!(by_tag("ST-101"), ("", "", "pending"));
@@ -914,7 +959,7 @@ mod tests {
         assert_eq!(report.units_assigned, 7);
         assert_eq!(report.unresolved, 5);
 
-        // Nenhuma unidade inferida pode violar o catálogo no QualityReport
+        // Nenhuma unidade inferida (nem válvulas aceitas sem unidade) pode gerar conflito no QualityReport
         let quality = crate::quality::QualityReport::compute(&assigned, &[], &catalog);
         assert!(quality.unit_conflicts.is_empty());
     }
@@ -944,14 +989,17 @@ mod tests {
             &AutoAssignOptions {
                 allow_isa_heuristic: true,
                 expand_registry_multiple: false,
+                auto_accept_resolved: true,
             },
         );
         assert_eq!(assigned.instruments.len(), 2);
         assert!(assigned.instruments[0].function.is_empty());
+        assert_eq!(assigned.instruments[0].decision, "pending");
         assert_eq!(assigned.instruments[1].function, "TI-1002-09");
+        assert_eq!(assigned.instruments[1].decision, "accepted");
         assert_eq!(report.unresolved, 1);
 
-        // Com allow_isa_heuristic = false, TIT-1002-09 não recebe heurística
+        // Modo estrito (auto_accept_resolved = false, allow_isa_heuristic = false)
         let (strict, strict_report) = auto_assign_hmi_and_units(
             &project,
             &db,
@@ -960,10 +1008,12 @@ mod tests {
             &AutoAssignOptions {
                 allow_isa_heuristic: false,
                 expand_registry_multiple: true,
+                auto_accept_resolved: false,
             },
         );
         assert_eq!(strict.instruments.len(), 3);
         assert_eq!(strict.instruments[0].function, "PI-9001-41");
+        assert_eq!(strict.instruments[0].decision, "pending");
         assert_eq!(strict.instruments[1].function, "PK-9001-41");
         assert!(strict.instruments[2].function.is_empty());
         assert_eq!(strict_report.from_registry, 2);

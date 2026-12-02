@@ -123,7 +123,9 @@ impl QualityReport {
                         });
                     }
                 }
-            } else if inst.decision == "accepted" {
+            } else if inst.decision == "accepted"
+                && domain::infer_isa_default_unit(&inst.tag, catalog).is_some()
+            {
                 report.unit_conflicts.push(UnitConflict {
                     index,
                     tag: inst.tag.clone(),
@@ -268,7 +270,7 @@ mod tests {
             name: "units".into(),
             instruments: vec![
                 inst("PIT-9001-41", "", "", "pending"),
-                inst("FIT-101", "FI-101", "psi", "accepted"),
+                inst("FIT-101", "FI-101", "xyz_unit", "accepted"),
                 inst("TIT-102", "TI-102", "", "accepted"),
                 inst("PT-103", "PI-103", "bar", "accepted"),
             ],
@@ -286,7 +288,7 @@ mod tests {
         }));
         assert!(report.unit_conflicts.iter().any(|c| {
             c.tag == "FIT-101"
-                && matches!(c.kind, UnitConflictKind::UnknownOrNonCanonical { ref assigned, canonical: None } if assigned == "psi")
+                && matches!(c.kind, UnitConflictKind::UnknownOrNonCanonical { ref assigned, canonical: None } if assigned == "xyz_unit")
         }));
         assert!(report.unit_conflicts.iter().any(|c| {
             c.tag == "TIT-102" && matches!(c.kind, UnitConflictKind::MissingUnitOnAccepted)

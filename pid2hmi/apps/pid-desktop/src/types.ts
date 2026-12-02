@@ -161,12 +161,13 @@ export interface ImportReport {
 
 export interface AppSnapshot {
   project: Project;
-  staged: Project | null;
-  staged_report: AutoAssignReport | null;
+  can_undo: boolean;
+  last_auto_assign: AutoAssignReport | null;
   registry: MappingRow[];
   catalog: Catalog;
   auto_assign_on_import: boolean;
   allow_isa_heuristic: boolean;
+  auto_accept_resolved: boolean;
   expand_registry_multiple: boolean;
   quality: QualityReport;
   preview: PreviewData;
@@ -178,6 +179,12 @@ export interface AppSnapshot {
   events: string[];
   ocr_enabled: boolean;
 }
+
+export type SmartImportResult =
+  | { kind: "project_loaded"; snapshot: AppSnapshot; summary_pt: string; summary_en: string }
+  | { kind: "xlsx_auto_imported"; snapshot: AppSnapshot; summary_pt: string; summary_en: string }
+  | { kind: "xlsx_needs_mapping"; inspect: XlsxInspectDto }
+  | { kind: "reference_loaded"; snapshot: AppSnapshot; summary_pt: string; summary_en: string };
 
 export type ExportTarget =
   | "fuxa_svg"

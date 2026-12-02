@@ -1,8 +1,12 @@
 //! Backend Tauri v2 do PID2HMI — reutiliza 100% do motor Rust do workspace.
 //!
-//! Todas as operações de leitura de arquivo (CAD DXF/DWG, PDF, OCR, XLSX) e
-//! exportação executam em threads de background (`tokio::task::spawn_blocking`),
-//! sem jamais bloquear a UI nem usar `unwrap()`/`expect()` em código de produção.
+//! Estratégia Zero-Config:
+//! - Catálogo industrial embutido (38+ unidades e aliases), sem exigir upload de JSON.
+//! - Motor ISA-5.1 automático integrado, sem exigir upload de CSV de registro.
+//! - Entrada única inteligente (PDF, DXF, DWG, Excel .xlsx ou imagem OCR) com
+//!   carregamento imediato e Desfazer em 1 clique (sem banners burocráticos bloqueantes).
+//! - Planilhas Excel com cabeçalhos reconhecidos são mescladas e aplicadas ao projeto
+//!   automaticamente; o mapeamento manual só abre se houver colunas desconhecidas.
 
 pub mod domain;
 pub mod export;
@@ -24,7 +28,7 @@ use preview::PreviewData;
 use quality::QualityReport;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -87,14 +91,41 @@ impl From<ImportReport> for ImportReportDto {
     }
 }
 
+/// Resultado de uma importação unificada inteligente (clique único ou drag & drop).
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SmartImportResult {
+    /// P&ID importado e carregado diretamente no projeto (com Undo disponível).
+    ProjectLoaded {
+        snapshot: AppSnapshot,
+        summary_pt: String,
+        summary_en: String,
+    },
+    /// Planilha `.xlsx` reconhecida, importada automaticamente e aplicada ao projeto atual.
+    XlsxAutoImported {
+        snapshot: AppSnapshot,
+        summary_pt: String,
+        summary_en: String,
+    },
+    /// Planilha `.xlsx` possui colunas não reconhecidas e precisa de mapeamento assistido.
+    XlsxNeedsMapping { inspect: XlsxInspectDto },
+    /// Arquivo auxiliar avançado (CSV / JSON) carregado.
+    ReferenceLoaded {
+        snapshot: AppSnapshot,
+        summary_pt: String,
+        summary_en: String,
+    },
+}
+
 struct BackendState {
     project: Project,
-    staged: Option<Project>,
-    staged_report: Option<AutoAssignReport>,
+    previous_project: Option<Project>,
+    last_auto_assign: Option<AutoAssignReport>,
     registry: Vec<Mapping>,
     catalog: Catalog,
     auto_assign_on_import: bool,
     allow_isa_heuristic: bool,
+    auto_accept_resolved: bool,
     expand_registry_multiple: bool,
     tag_db: TagDatabase,
     tag_db_path: PathBuf,
@@ -109,18 +140,19 @@ impl BackendState {
         let tag_db = load_database(&tag_db_path).unwrap_or_default();
         Self {
             project: Project::default(),
-            staged: None,
-            staged_report: None,
+            previous_project: None,
+            last_auto_assign: None,
             registry: Vec::new(),
             catalog: Catalog::default(),
             auto_assign_on_import: true,
             allow_isa_heuristic: true,
+            auto_accept_resolved: true,
             expand_registry_multiple: false,
             tag_db,
             tag_db_path,
             pending_xlsx: None,
             last_import_report: None,
-            events: vec!["PID2HMI inicializado.".to_string()],
+            events: vec!["PID2HMI pronto (catálogo industrial ISA-5.1 ativo).".to_string()],
         }
     }
 
@@ -136,10 +168,15 @@ impl BackendState {
         AutoAssignOptions {
             allow_isa_heuristic: self.allow_isa_heuristic,
             expand_registry_multiple: self.expand_registry_multiple,
+            auto_accept_resolved: self.auto_accept_resolved,
         }
     }
 
-    fn stage_imported(&mut self, raw: Project) {
+    /// Aplica atribuição automática e carrega imediatamente no projeto, preservando Undo.
+    fn load_imported_project(&mut self, raw: Project) -> Option<AutoAssignReport> {
+        if !self.project.instruments.is_empty() {
+            self.previous_project = Some(self.project.clone());
+        }
         if self.auto_assign_on_import {
             let options = self.auto_assign_options();
             let (assigned, report) = domain::auto_assign_hmi_and_units(
@@ -149,11 +186,13 @@ impl BackendState {
                 &self.catalog,
                 &options,
             );
-            self.staged = Some(assigned);
-            self.staged_report = Some(report);
+            self.project = assigned;
+            self.last_auto_assign = Some(report.clone());
+            Some(report)
         } else {
-            self.staged = Some(raw);
-            self.staged_report = None;
+            self.project = raw;
+            self.last_auto_assign = None;
+            None
         }
     }
 
@@ -166,12 +205,13 @@ impl BackendState {
 
         AppSnapshot {
             project: self.project.clone(),
-            staged: self.staged.clone(),
-            staged_report: self.staged_report.clone(),
+            can_undo: self.previous_project.is_some(),
+            last_auto_assign: self.last_auto_assign.clone(),
             registry: self.registry.clone(),
             catalog: self.catalog.clone(),
             auto_assign_on_import: self.auto_assign_on_import,
             allow_isa_heuristic: self.allow_isa_heuristic,
+            auto_accept_resolved: self.auto_accept_resolved,
             expand_registry_multiple: self.expand_registry_multiple,
             quality,
             preview,
@@ -203,12 +243,13 @@ impl Default for ManagedState {
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSnapshot {
     pub project: Project,
-    pub staged: Option<Project>,
-    pub staged_report: Option<AutoAssignReport>,
+    pub can_undo: bool,
+    pub last_auto_assign: Option<AutoAssignReport>,
     pub registry: Vec<Mapping>,
     pub catalog: Catalog,
     pub auto_assign_on_import: bool,
     pub allow_isa_heuristic: bool,
+    pub auto_accept_resolved: bool,
     pub expand_registry_multiple: bool,
     pub quality: QualityReport,
     pub preview: PreviewData,
@@ -366,177 +407,257 @@ async fn set_project_name(
 async fn set_auto_assign_settings(
     auto_assign_on_import: bool,
     allow_isa_heuristic: bool,
+    auto_accept_resolved: bool,
     expand_registry_multiple: bool,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
     s.auto_assign_on_import = auto_assign_on_import;
     s.allow_isa_heuristic = allow_isa_heuristic;
+    s.auto_accept_resolved = auto_accept_resolved;
     s.expand_registry_multiple = expand_registry_multiple;
     Ok(s.snapshot())
 }
 
-async fn import_cad_from_path_inner(
-    path: PathBuf,
+async fn finish_pid_import(
+    parsed: Project,
+    kind_label: &str,
     state: &tauri::State<'_, ManagedState>,
-) -> Result<AppSnapshot, String> {
-    let parsed = tokio::task::spawn_blocking(move || domain::parse_cad_file(&path))
-        .await
-        .map_err(|e| format!("CAD worker failed: {e}"))??;
-    let mut s = state.0.write().await;
-    let count = parsed.instruments.len();
+) -> Result<SmartImportResult, String> {
     let name = parsed.name.clone();
-    s.stage_imported(parsed);
-    s.log(format!("CAD '{name}' importado ({count} candidatos)."));
-    Ok(s.snapshot())
-}
-
-#[tauri::command]
-async fn pick_and_import_cad(
-    state: tauri::State<'_, ManagedState>,
-) -> Result<Option<AppSnapshot>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .add_filter("CAD (DXF / DWG)", &["dxf", "dwg"])
-        .pick_file()
-        .await
-    else {
-        return Ok(None);
+    let mut s = state.0.write().await;
+    let report = s.load_imported_project(parsed);
+    let snap = s.snapshot();
+    let (summary_pt, summary_en) = if let Some(r) = report {
+        (
+            format!(
+                "{name}: {} prontos, {} para revisar ({} unidades atribuídas).",
+                snap.quality.accepted, snap.quality.pending, r.units_assigned
+            ),
+            format!(
+                "{name}: {} ready, {} to review ({} units assigned).",
+                snap.quality.accepted, snap.quality.pending, r.units_assigned
+            ),
+        )
+    } else {
+        (
+            format!(
+                "{kind_label} '{name}' carregado ({} tags).",
+                snap.quality.total
+            ),
+            format!(
+                "{kind_label} '{name}' loaded ({} tags).",
+                snap.quality.total
+            ),
+        )
     };
-    let snap = import_cad_from_path_inner(file.path().to_path_buf(), &state).await?;
-    Ok(Some(snap))
+    s.log(summary_pt.clone());
+    let snap = s.snapshot();
+    Ok(SmartImportResult::ProjectLoaded {
+        snapshot: snap,
+        summary_pt,
+        summary_en,
+    })
 }
 
-#[tauri::command]
-async fn import_cad_path(
-    path: String,
-    state: tauri::State<'_, ManagedState>,
-) -> Result<AppSnapshot, String> {
-    import_cad_from_path_inner(PathBuf::from(path), &state).await
-}
-
-async fn import_pdf_from_path_inner(
+async fn import_xlsx_smart_inner(
     path: PathBuf,
+    force_manual_mapping: bool,
     state: &tauri::State<'_, ManagedState>,
-) -> Result<AppSnapshot, String> {
-    let parsed = tokio::task::spawn_blocking(move || pdf::import(&path))
-        .await
-        .map_err(|e| format!("PDF worker failed: {e}"))??;
-    let mut s = state.0.write().await;
-    let count = parsed.instruments.len();
-    let name = parsed.name.clone();
-    s.stage_imported(parsed);
-    s.log(format!("PDF '{name}' processado ({count} candidatos)."));
-    Ok(s.snapshot())
-}
+) -> Result<SmartImportResult, String> {
+    let (file_name, bytes, preview) = tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("tags.xlsx")
+            .to_string();
+        let preview = inspect_xlsx_bytes(&bytes, None).map_err(|e| e.to_string())?;
+        Ok::<_, String>((file_name, Arc::new(bytes), preview))
+    })
+    .await
+    .map_err(|e| format!("XLSX inspect worker failed: {e}"))??;
 
-#[tauri::command]
-async fn pick_and_import_pdf(
-    state: tauri::State<'_, ManagedState>,
-) -> Result<Option<AppSnapshot>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .add_filter("PDF", &["pdf"])
-        .pick_file()
+    // Se cabeçalhos foram reconhecidos e o usuário não pediu mapeamento manual, importa em 1 clique!
+    let can_auto_import = !force_manual_mapping
+        && !preview.needs_manual_mapping
+        && preview.suggested_mapping.tag.is_some();
+
+    if can_auto_import {
+        let sheet_name = preview.selected_sheet.clone();
+        let mapping = preview.suggested_mapping.clone();
+        let (mut db, db_path) = {
+            let s = state.0.read().await;
+            (s.tag_db.clone(), s.tag_db_path.clone())
+        };
+        let bytes_clone = Arc::clone(&bytes);
+        let file_name_clone = file_name.clone();
+        let (updated_db, report) = tokio::task::spawn_blocking(move || {
+            let options = ImportOptions {
+                sheet_name: Some(sheet_name),
+                mapping: Some(mapping),
+                mode: ImportMode::Merge,
+                validation: ValidationConfig::default(),
+                user: None,
+            };
+            let report = import_xlsx_bytes(&mut db, &bytes_clone, &file_name_clone, &options)
+                .map_err(|e| e.to_string())?;
+            let _ = save_database(&db, &db_path);
+            Ok::<_, String>((db, report))
+        })
         .await
-    else {
-        return Ok(None);
+        .map_err(|e| format!("XLSX auto-import worker failed: {e}"))??;
+
+        let mut s = state.0.write().await;
+        s.tag_db = updated_db;
+        s.pending_xlsx = None;
+
+        // Se já houver um P&ID aberto, aplica automaticamente os dados da planilha ao projeto!
+        let mut enriched_count = 0usize;
+        if !s.project.instruments.is_empty() {
+            let options = s.auto_assign_options();
+            let (enriched, _) = domain::enrich_from_tag_database(&s.project, &s.tag_db);
+            let (assigned, auto_rep) = domain::auto_assign_hmi_and_units(
+                &enriched,
+                &s.tag_db,
+                &s.registry,
+                &s.catalog,
+                &options,
+            );
+            enriched_count = auto_rep.from_tag_db;
+            s.project = assigned;
+            s.last_auto_assign = Some(auto_rep);
+        }
+
+        let summary_pt = if enriched_count > 0 {
+            format!(
+                "Excel '{file_name}' importado ({} novos, {} atualizados) e aplicado a {enriched_count} tag(s) do P&ID.",
+                report.inserted, report.updated
+            )
+        } else {
+            format!(
+                "Excel '{file_name}' importado automaticamente ({} novos, {} atualizados, {} na base).",
+                report.inserted, report.updated, report.total_tags_after
+            )
+        };
+        let summary_en = if enriched_count > 0 {
+            format!(
+                "Excel '{file_name}' imported ({} added, {} updated) and applied to {enriched_count} P&ID tag(s).",
+                report.inserted, report.updated
+            )
+        } else {
+            format!(
+                "Excel '{file_name}' auto-imported ({} added, {} updated, {} total in DB).",
+                report.inserted, report.updated, report.total_tags_after
+            )
+        };
+        s.log(summary_pt.clone());
+        s.last_import_report = Some(report.into());
+        return Ok(SmartImportResult::XlsxAutoImported {
+            snapshot: s.snapshot(),
+            summary_pt,
+            summary_en,
+        });
+    }
+
+    let dto = XlsxInspectDto {
+        file_name: file_name.clone(),
+        preview: preview.into(),
     };
-    let snap = import_pdf_from_path_inner(file.path().to_path_buf(), &state).await?;
-    Ok(Some(snap))
+    state.0.write().await.pending_xlsx = Some(PendingXlsx { file_name, bytes });
+    Ok(SmartImportResult::XlsxNeedsMapping { inspect: dto })
 }
 
-#[tauri::command]
-async fn import_pdf_path(
-    path: String,
-    state: tauri::State<'_, ManagedState>,
-) -> Result<AppSnapshot, String> {
-    import_pdf_from_path_inner(PathBuf::from(path), &state).await
-}
-
-async fn import_ocr_from_path_inner(
+async fn import_any_path_inner(
     path: PathBuf,
     state: &tauri::State<'_, ManagedState>,
-) -> Result<AppSnapshot, String> {
-    let parsed = tokio::task::spawn_blocking(move || ocr::import_scanned_image(&path))
-        .await
-        .map_err(|e| format!("OCR worker failed: {e}"))??;
-    let mut s = state.0.write().await;
-    let count = parsed.instruments.len();
-    let name = parsed.name.clone();
-    s.stage_imported(parsed);
-    s.log(format!("OCR '{name}' processado ({count} candidatos)."));
-    Ok(s.snapshot())
+) -> Result<SmartImportResult, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "dxf" | "dwg" => {
+            let parsed = tokio::task::spawn_blocking(move || domain::parse_cad_file(&path))
+                .await
+                .map_err(|e| format!("CAD worker failed: {e}"))??;
+            finish_pid_import(parsed, "CAD", state).await
+        }
+        "pdf" => {
+            let parsed = tokio::task::spawn_blocking(move || pdf::import(&path))
+                .await
+                .map_err(|e| format!("PDF worker failed: {e}"))??;
+            finish_pid_import(parsed, "PDF", state).await
+        }
+        "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
+            let parsed = tokio::task::spawn_blocking(move || ocr::import_scanned_image(&path))
+                .await
+                .map_err(|e| format!("OCR worker failed: {e}"))??;
+            finish_pid_import(parsed, "OCR", state).await
+        }
+        "xlsx" => import_xlsx_smart_inner(path, false, state).await,
+        "csv" => {
+            let snap = load_registry_from_path_inner(path, state).await?;
+            let count = snap.registry.len();
+            Ok(SmartImportResult::ReferenceLoaded {
+                snapshot: snap,
+                summary_pt: format!("Registro HMI CSV carregado ({count} linhas)."),
+                summary_en: format!("HMI Registry CSV loaded ({count} rows)."),
+            })
+        }
+        "json" => {
+            let snap = load_units_from_path_inner(path, state).await?;
+            let count = snap.catalog.units.len();
+            Ok(SmartImportResult::ReferenceLoaded {
+                snapshot: snap,
+                summary_pt: format!("Catálogo de unidades atualizado ({count} unidades)."),
+                summary_en: format!("Unit catalog updated ({count} units)."),
+            })
+        }
+        _ => Err(format!(
+            "Formato '.{ext}' não suportado. Use PDF, DXF, DWG, Excel (.xlsx) ou imagem (PNG/JPG/TIFF)."
+        )),
+    }
 }
 
+/// Diálogo único e inteligente que aceita qualquer P&ID (PDF/DXF/DWG/Imagem) ou planilha Excel (.xlsx).
 #[tauri::command]
-async fn pick_and_import_ocr(
+async fn pick_and_import_any(
     state: tauri::State<'_, ManagedState>,
-) -> Result<Option<AppSnapshot>, String> {
+) -> Result<Option<SmartImportResult>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter(
-            "Scanned P&ID Image",
-            &["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"],
+            "P&ID ou Planilha (PDF, DXF, DWG, XLSX, Imagem)",
+            &[
+                "pdf", "dxf", "dwg", "xlsx", "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp",
+            ],
         )
         .pick_file()
         .await
     else {
         return Ok(None);
     };
-    let snap = import_ocr_from_path_inner(file.path().to_path_buf(), &state).await?;
-    Ok(Some(snap))
-}
-
-#[tauri::command]
-async fn import_ocr_path(
-    path: String,
-    state: tauri::State<'_, ManagedState>,
-) -> Result<AppSnapshot, String> {
-    import_ocr_from_path_inner(PathBuf::from(path), &state).await
+    let result = import_any_path_inner(file.path().to_path_buf(), &state).await?;
+    Ok(Some(result))
 }
 
 #[tauri::command]
 async fn import_dropped_file(
     path: String,
     state: tauri::State<'_, ManagedState>,
-) -> Result<AppSnapshot, String> {
-    let ext = Path::new(&path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    match ext.as_str() {
-        "dxf" | "dwg" => import_cad_from_path_inner(PathBuf::from(path), &state).await,
-        "pdf" => import_pdf_from_path_inner(PathBuf::from(path), &state).await,
-        "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
-            import_ocr_from_path_inner(PathBuf::from(path), &state).await
-        }
-        "csv" => load_registry_from_path_inner(PathBuf::from(path), &state).await,
-        "json" => load_units_from_path_inner(PathBuf::from(path), &state).await,
-        _ => Err(format!(
-            "Formato '.{ext}' não suportado na área de importação. Use DXF, DWG, PDF, PNG/JPG/TIFF, CSV ou JSON (para Excel .xlsx, use a aba Base de Tags)."
-        )),
-    }
+) -> Result<SmartImportResult, String> {
+    import_any_path_inner(PathBuf::from(path), &state).await
 }
 
 #[tauri::command]
-async fn confirm_staged(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
+async fn undo_last_import(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    if let Some(proj) = s.staged.take() {
-        s.staged_report = None;
-        let count = proj.instruments.len();
-        s.project = proj;
-        s.log(format!(
-            "Substituição do projeto confirmada ({count} tags)."
-        ));
+    if let Some(prev) = s.previous_project.take() {
+        s.project = prev;
+        s.last_auto_assign = None;
+        s.log("Última alteração de projeto desfeita.");
     }
-    Ok(s.snapshot())
-}
-
-#[tauri::command]
-async fn cancel_staged(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
-    let mut s = state.0.write().await;
-    s.staged = None;
-    s.staged_report = None;
-    s.log("Substituição pendente cancelada.");
     Ok(s.snapshot())
 }
 
@@ -546,11 +667,12 @@ async fn run_auto_assign(state: tauri::State<'_, ManagedState>) -> Result<AppSna
     if s.project.instruments.is_empty() {
         return Err("Nenhum instrumento carregado no projeto atual.".into());
     }
+    s.previous_project = Some(s.project.clone());
     let options = s.auto_assign_options();
     let (assigned, report) =
         domain::auto_assign_hmi_and_units(&s.project, &s.tag_db, &s.registry, &s.catalog, &options);
     s.log(format!(
-        "Atribuição automática: {}/{} funções HMI, {}/{} unidades (Base: {} · Registro: {} · ISA-5.1: {}).",
+        "Atribuição automática aplicada: {}/{} funções HMI, {}/{} unidades (Base: {} · Registro: {} · ISA-5.1: {}).",
         report.functions_assigned,
         report.total,
         report.units_assigned,
@@ -559,8 +681,8 @@ async fn run_auto_assign(state: tauri::State<'_, ManagedState>) -> Result<AppSna
         report.from_registry,
         report.from_isa_heuristic
     ));
-    s.staged = Some(assigned);
-    s.staged_report = Some(report);
+    s.project = assigned;
+    s.last_auto_assign = Some(report);
     Ok(s.snapshot())
 }
 
@@ -569,10 +691,9 @@ async fn run_registry_mapping(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    let enriched = domain::enrich(&s.project, &s.registry, s.expand_registry_multiple);
-    s.staged = Some(enriched);
-    s.staged_report = None;
-    s.log("Prévia de mapeamento estrito pelo Registro HMI pronta.");
+    s.previous_project = Some(s.project.clone());
+    s.project = domain::enrich(&s.project, &s.registry, s.expand_registry_multiple);
+    s.log("Mapeamento do Registro HMI aplicado ao projeto.");
     Ok(s.snapshot())
 }
 
@@ -732,36 +853,11 @@ async fn export_project(
 
 // --- Tag Database (.xlsx) Commands ---
 
-async fn inspect_xlsx_from_path_inner(
-    path: PathBuf,
-    state: &tauri::State<'_, ManagedState>,
-) -> Result<XlsxInspectDto, String> {
-    let (file_name, bytes, preview) = tokio::task::spawn_blocking(move || {
-        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("tags.xlsx")
-            .to_string();
-        let preview = inspect_xlsx_bytes(&bytes, None).map_err(|e| e.to_string())?;
-        Ok::<_, String>((file_name, Arc::new(bytes), preview))
-    })
-    .await
-    .map_err(|e| format!("XLSX inspect worker failed: {e}"))??;
-
-    let dto = XlsxInspectDto {
-        file_name: file_name.clone(),
-        preview: preview.into(),
-    };
-    let mut s = state.0.write().await;
-    s.pending_xlsx = Some(PendingXlsx { file_name, bytes });
-    Ok(dto)
-}
-
 #[tauri::command]
-async fn pick_and_inspect_xlsx(
+async fn pick_and_import_xlsx_smart(
+    force_manual_mapping: bool,
     state: tauri::State<'_, ManagedState>,
-) -> Result<Option<XlsxInspectDto>, String> {
+) -> Result<Option<SmartImportResult>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter("Planilha Excel (.xlsx)", &["xlsx"])
         .pick_file()
@@ -769,16 +865,9 @@ async fn pick_and_inspect_xlsx(
     else {
         return Ok(None);
     };
-    let dto = inspect_xlsx_from_path_inner(file.path().to_path_buf(), &state).await?;
-    Ok(Some(dto))
-}
-
-#[tauri::command]
-async fn inspect_xlsx_path(
-    path: String,
-    state: tauri::State<'_, ManagedState>,
-) -> Result<XlsxInspectDto, String> {
-    inspect_xlsx_from_path_inner(PathBuf::from(path), &state).await
+    let result =
+        import_xlsx_smart_inner(file.path().to_path_buf(), force_manual_mapping, &state).await?;
+    Ok(Some(result))
 }
 
 #[tauri::command]
@@ -845,6 +934,19 @@ async fn commit_xlsx_import(
     let mut s = state.0.write().await;
     s.tag_db = updated_db;
     s.pending_xlsx = None;
+    if !s.project.instruments.is_empty() {
+        let options = s.auto_assign_options();
+        let (enriched, _) = domain::enrich_from_tag_database(&s.project, &s.tag_db);
+        let (assigned, auto_rep) = domain::auto_assign_hmi_and_units(
+            &enriched,
+            &s.tag_db,
+            &s.registry,
+            &s.catalog,
+            &options,
+        );
+        s.project = assigned;
+        s.last_auto_assign = Some(auto_rep);
+    }
     s.log(format!(
         "Base de tags atualizada: {} incluídos, {} atualizados, {} rejeitados.",
         report.inserted, report.updated, report.rejected
@@ -985,22 +1087,28 @@ async fn generate_screen_from_tags(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    let records: Vec<&TagRecord> = if tags.is_empty() {
-        s.tag_db.iter().take(200).collect()
-    } else {
-        tags.iter()
-            .filter_map(|t| s.tag_db.get(t))
-            .take(200)
-            .collect()
+    let (count, proj) = {
+        let records: Vec<&TagRecord> = if tags.is_empty() {
+            s.tag_db.iter().take(200).collect()
+        } else {
+            tags.iter()
+                .filter_map(|t| s.tag_db.get(t))
+                .take(200)
+                .collect()
+        };
+        if records.is_empty() {
+            return Err("Nenhum tag disponível na base para gerar a tela.".into());
+        }
+        (
+            records.len(),
+            domain::project_from_tag_records("Tela Normalizada (Base de Tags)", &records),
+        )
     };
-    if records.is_empty() {
-        return Err("Nenhum tag disponível na base para gerar a tela.".into());
+    if !s.project.instruments.is_empty() {
+        s.previous_project = Some(s.project.clone());
     }
-    let count = records.len();
-    let proj = domain::project_from_tag_records("Tela Normalizada (Base de Tags)", &records);
     s.project = proj;
-    s.staged = None;
-    s.staged_report = None;
+    s.last_auto_assign = None;
     s.log(format!(
         "Tela normalizada gerada a partir da Base de Tags ({count} instrumentos)."
     ));
@@ -1016,15 +1124,9 @@ pub fn run() {
             get_static_metadata,
             set_project_name,
             set_auto_assign_settings,
-            pick_and_import_cad,
-            import_cad_path,
-            pick_and_import_pdf,
-            import_pdf_path,
-            pick_and_import_ocr,
-            import_ocr_path,
+            pick_and_import_any,
             import_dropped_file,
-            confirm_staged,
-            cancel_staged,
+            undo_last_import,
             run_auto_assign,
             run_registry_mapping,
             update_instrument,
@@ -1032,8 +1134,7 @@ pub fn run() {
             pick_and_load_registry,
             pick_and_load_units,
             export_project,
-            pick_and_inspect_xlsx,
-            inspect_xlsx_path,
+            pick_and_import_xlsx_smart,
             switch_xlsx_sheet,
             commit_xlsx_import,
             cancel_xlsx_import,

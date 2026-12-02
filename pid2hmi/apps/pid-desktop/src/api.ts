@@ -3,6 +3,7 @@ import type {
   AppSnapshot,
   ColumnMapping,
   ExportTarget,
+  SmartImportResult,
   StaticMetadata,
   UpdateInstrumentInput,
   UpsertTagInput,
@@ -35,19 +36,18 @@ export const api = {
   setAutoAssignSettings: (
     autoAssignOnImport: boolean,
     allowIsaHeuristic: boolean,
+    autoAcceptResolved: boolean,
     expandRegistryMultiple: boolean
   ) =>
     call<AppSnapshot>("set_auto_assign_settings", {
       autoAssignOnImport,
       allowIsaHeuristic,
+      autoAcceptResolved,
       expandRegistryMultiple,
     }),
-  pickAndImportCad: () => call<AppSnapshot | null>("pick_and_import_cad"),
-  pickAndImportPdf: () => call<AppSnapshot | null>("pick_and_import_pdf"),
-  pickAndImportOcr: () => call<AppSnapshot | null>("pick_and_import_ocr"),
-  importDroppedFile: (path: string) => call<AppSnapshot>("import_dropped_file", { path }),
-  confirmStaged: () => call<AppSnapshot>("confirm_staged"),
-  cancelStaged: () => call<AppSnapshot>("cancel_staged"),
+  pickAndImportAny: () => call<SmartImportResult | null>("pick_and_import_any"),
+  importDroppedFile: (path: string) => call<SmartImportResult>("import_dropped_file", { path }),
+  undoLastImport: () => call<AppSnapshot>("undo_last_import"),
   runAutoAssign: () => call<AppSnapshot>("run_auto_assign"),
   runRegistryMapping: () => call<AppSnapshot>("run_registry_mapping"),
   updateInstrument: (input: UpdateInstrumentInput) =>
@@ -58,8 +58,8 @@ export const api = {
   pickAndLoadUnits: () => call<AppSnapshot | null>("pick_and_load_units"),
   exportProject: (target: ExportTarget, acceptedOnly: boolean, includeMetadata: boolean) =>
     call<string | null>("export_project", { target, acceptedOnly, includeMetadata }),
-  pickAndInspectXlsx: () => call<XlsxInspectDto | null>("pick_and_inspect_xlsx"),
-  inspectXlsxPath: (path: string) => call<XlsxInspectDto>("inspect_xlsx_path", { path }),
+  pickAndImportXlsxSmart: (forceManualMapping = false) =>
+    call<SmartImportResult | null>("pick_and_import_xlsx_smart", { forceManualMapping }),
   switchXlsxSheet: (sheetName: string) =>
     call<XlsxInspectDto>("switch_xlsx_sheet", { sheetName }),
   commitXlsxImport: (

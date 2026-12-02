@@ -1,4 +1,4 @@
-import { ChevronRight, Globe, Moon, Sun } from "lucide-react";
+import { ChevronRight, Globe, Moon, Sun, Undo2 } from "lucide-react";
 import type { ActiveNav, AppSnapshot } from "../types";
 import { tr, type Lang } from "../i18n";
 
@@ -7,6 +7,7 @@ interface StepperHeaderProps {
   onSelect: (nav: ActiveNav) => void;
   snapshot: AppSnapshot;
   onRenameProject: (name: string) => void;
+  onUndo: () => void;
   lang: Lang;
   onToggleLang: () => void;
   dark: boolean;
@@ -19,6 +20,7 @@ export function StepperHeader({
   onSelect,
   snapshot,
   onRenameProject,
+  onUndo,
   lang,
   onToggleLang,
   dark,
@@ -68,8 +70,21 @@ export function StepperHeader({
         })}
       </div>
 
-      {/* Right Controls: Project Name + Busy Indicator + Lang + Theme */}
-      <div className="flex items-center gap-2.5">
+      {/* Right Controls: Undo + Busy + Project Name + Lang + Theme */}
+      <div className="flex items-center gap-2">
+        {snapshot.can_undo && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onUndo}
+            title={tr(lang, "Desfazer última importação", "Undo last import")}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700/80 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+            <span>{tr(lang, "Desfazer", "Undo")}</span>
+          </button>
+        )}
+
         {busy && (
           <div className="flex items-center gap-1.5 rounded-full bg-sky-500/12 px-2.5 py-1 text-[11px] font-medium text-sky-600 dark:text-sky-300">
             <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500" />

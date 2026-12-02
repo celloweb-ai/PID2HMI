@@ -7,6 +7,7 @@ import type {
   AppSnapshot,
   ColumnMapping,
   ExportTarget,
+  SmartImportResult,
   StaticMetadata,
   UpdateInstrumentInput,
   UpsertTagInput,
@@ -14,7 +15,6 @@ import type {
 } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { StepperHeader } from "./components/StepperHeader";
-import { StagedBanner } from "./components/StagedBanner";
 import { ImportStep } from "./components/ImportStep";
 import { ReviewStep } from "./components/ReviewStep";
 import { PreviewStep } from "./components/PreviewStep";
@@ -24,8 +24,8 @@ import { ToolsView } from "./components/ToolsView";
 
 const EMPTY_SNAPSHOT: AppSnapshot = {
   project: { name: "", instruments: [] },
-  staged: null,
-  staged_report: null,
+  can_undo: false,
+  last_auto_assign: null,
   registry: [],
   catalog: {
     units: [
@@ -38,6 +38,7 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   },
   auto_assign_on_import: true,
   allow_isa_heuristic: true,
+  auto_accept_resolved: true,
   expand_registry_multiple: false,
   quality: {
     total: 0,
@@ -84,13 +85,35 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5000);
+    const t = setTimeout(() => setToast(null), 5500);
     return () => clearTimeout(t);
   }, [toast]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
+
+  const handleSmartImport = useCallback(
+    (res: SmartImportResult) => {
+      if (res.kind === "project_loaded") {
+        setSnapshot(res.snapshot);
+        setSelectedIndex(res.snapshot.project.instruments.length > 0 ? 0 : null);
+        setNav("review");
+        notify("success", lang === "pt" ? res.summary_pt : res.summary_en);
+      } else if (res.kind === "xlsx_auto_imported") {
+        setSnapshot(res.snapshot);
+        setPendingXlsx(null);
+        notify("success", lang === "pt" ? res.summary_pt : res.summary_en);
+      } else if (res.kind === "xlsx_needs_mapping") {
+        setPendingXlsx(res.inspect);
+        setNav("tags");
+      } else if (res.kind === "reference_loaded") {
+        setSnapshot(res.snapshot);
+        notify("info", lang === "pt" ? res.summary_pt : res.summary_en);
+      }
+    },
+    [lang, notify]
+  );
 
   // Initial load from Rust backend
   useEffect(() => {
@@ -106,7 +129,7 @@ export function App() {
     })();
   }, [notify]);
 
-  // Native Tauri v2 Drag & Drop listener
+  // Native Tauri v2 Drag & Drop listener (accepts ANY file directly!)
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let unlisten: (() => void) | undefined;
@@ -122,18 +145,8 @@ export function App() {
           if (!first) return;
           setBusy(true);
           try {
-            if (first.toLowerCase().endsWith(".xlsx")) {
-              const dto = await api.inspectXlsxPath(first);
-              setPendingXlsx(dto);
-              setNav("tags");
-            } else {
-              const next = await api.importDroppedFile(first);
-              setSnapshot(next);
-              notify(
-                "success",
-                tr(lang, "Arquivo importado com sucesso.", "File imported successfully.")
-              );
-            }
+            const res = await api.importDroppedFile(first);
+            handleSmartImport(res);
           } catch (e) {
             notify("error", String(e));
           } finally {
@@ -147,7 +160,7 @@ export function App() {
     return () => {
       if (unlisten) unlisten();
     };
-  }, [lang, notify]);
+  }, [handleSmartImport, notify]);
 
   const runAction = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -175,43 +188,19 @@ export function App() {
               void api.setProjectName(name).then(setSnapshot);
             }
           }}
+          onUndo={() =>
+            void runAction(async () => {
+              const prev = await api.undoLastImport();
+              setSnapshot(prev);
+              notify("info", tr(lang, "Última alteração desfeita.", "Last change undone."));
+            })
+          }
           lang={lang}
           onToggleLang={() => setLang((l) => (l === "pt" ? "en" : "pt"))}
           dark={dark}
           onToggleTheme={() => setDark((d) => !d)}
           busy={busy}
         />
-
-        {/* Staged Replacement Confirmation Banner */}
-        {snapshot.staged && (
-          <StagedBanner
-            staged={snapshot.staged}
-            report={snapshot.staged_report}
-            busy={busy}
-            lang={lang}
-            onConfirm={() =>
-              void runAction(async () => {
-                const next = await api.confirmStaged();
-                setSnapshot(next);
-                setSelectedIndex(next.project.instruments.length > 0 ? 0 : null);
-                setNav("review");
-                notify(
-                  "success",
-                  tr(
-                    lang,
-                    "Projeto confirmado e aberto na Revisão.",
-                    "Project confirmed and opened in Review."
-                  )
-                );
-              })
-            }
-            onCancel={() =>
-              void runAction(async () => {
-                setSnapshot(await api.cancelStaged());
-              })
-            }
-          />
-        )}
 
         {/* Main Workspace Surface */}
         <main className="min-h-0 flex-1 overflow-y-auto">
@@ -221,34 +210,23 @@ export function App() {
               busy={busy}
               dragOver={dragOver}
               lang={lang}
-              onImportCad={() =>
+              onPickAny={() =>
                 void runAction(async () => {
-                  const next = await api.pickAndImportCad();
-                  if (next) setSnapshot(next);
+                  const res = await api.pickAndImportAny();
+                  if (res) handleSmartImport(res);
                 })
               }
-              onImportPdf={() =>
-                void runAction(async () => {
-                  const next = await api.pickAndImportPdf();
-                  if (next) setSnapshot(next);
-                })
-              }
-              onImportOcr={() =>
-                void runAction(async () => {
-                  const next = await api.pickAndImportOcr();
-                  if (next) setSnapshot(next);
-                })
-              }
-              onToggleSettings={(autoAssign, isaHeuristic, expandMultiple) => {
+              onToggleSettings={(autoAssign, isaHeuristic, autoAccept, expandMultiple) => {
                 setSnapshot((prev) => ({
                   ...prev,
                   auto_assign_on_import: autoAssign,
                   allow_isa_heuristic: isaHeuristic,
+                  auto_accept_resolved: autoAccept,
                   expand_registry_multiple: expandMultiple,
                 }));
                 if (isTauriRuntime()) {
                   void api
-                    .setAutoAssignSettings(autoAssign, isaHeuristic, expandMultiple)
+                    .setAutoAssignSettings(autoAssign, isaHeuristic, autoAccept, expandMultiple)
                     .then(setSnapshot);
                 }
               }}
@@ -281,7 +259,16 @@ export function App() {
               }}
               onRunAutoAssign={async () => {
                 await runAction(async () => {
-                  setSnapshot(await api.runAutoAssign());
+                  const next = await api.runAutoAssign();
+                  setSnapshot(next);
+                  notify(
+                    "success",
+                    tr(
+                      lang,
+                      `Atribuição ISA-5.1 aplicada: ${next.quality.accepted} prontos, ${next.quality.pending} para revisar.`,
+                      `ISA-5.1 assignment applied: ${next.quality.accepted} ready, ${next.quality.pending} to review.`
+                    )
+                  );
                 });
               }}
               onNavigate={setNav}
@@ -329,10 +316,10 @@ export function App() {
             <TagDatabaseView
               snapshot={snapshot}
               pendingXlsx={pendingXlsx}
-              onPickXlsx={async () => {
+              onPickXlsx={async (forceManual) => {
                 await runAction(async () => {
-                  const dto = await api.pickAndInspectXlsx();
-                  if (dto) setPendingXlsx(dto);
+                  const res = await api.pickAndImportXlsxSmart(forceManual);
+                  if (res) handleSmartImport(res);
                 });
               }}
               onSwitchSheet={async (sheetName) => {
@@ -347,7 +334,11 @@ export function App() {
                   setPendingXlsx(null);
                   notify(
                     "success",
-                    tr(lang, "Planilha importada na Base de Tags.", "Workbook imported into Tag DB.")
+                    tr(
+                      lang,
+                      "Planilha importada e aplicada ao projeto.",
+                      "Workbook imported and applied to project."
+                    )
                   );
                 });
               }}
@@ -379,7 +370,11 @@ export function App() {
               onDownloadTemplate={async () => {
                 await runAction(async () => {
                   const path = await api.downloadTagsTemplate();
-                  if (path) notify("success", `${tr(lang, "Modelo salvo em", "Template saved to")}: ${path}`);
+                  if (path)
+                    notify(
+                      "success",
+                      `${tr(lang, "Modelo salvo em", "Template saved to")}: ${path}`
+                    );
                 });
               }}
               onEnrichProject={async () => {
@@ -434,13 +429,21 @@ export function App() {
                   const next = await api.pickAndLoadUnits();
                   if (next) {
                     setSnapshot(next);
-                    notify("success", tr(lang, "Catálogo de unidades atualizado.", "Unit catalog updated."));
+                    notify(
+                      "success",
+                      tr(lang, "Catálogo de unidades atualizado.", "Unit catalog updated.")
+                    );
                   }
                 });
               }}
               onRunRegistryMapping={async () => {
                 await runAction(async () => {
-                  setSnapshot(await api.runRegistryMapping());
+                  const next = await api.runRegistryMapping();
+                  setSnapshot(next);
+                  notify(
+                    "success",
+                    tr(lang, "Registro HMI aplicado ao projeto.", "HMI Registry applied.")
+                  );
                 });
               }}
               onInspectTag={(idx) => {
