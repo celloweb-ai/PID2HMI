@@ -64,7 +64,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   windows-bundle:
-    name: Windows x64 — Tauri v2 NSIS & MSI Installers
+    name: Windows x64 — Tauri v2 Installers & Portable ZIP
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -100,23 +100,100 @@ jobs:
         working-directory: pid2hmi/apps/pid-desktop
         run: npx tauri build --bundles nsis,msi
 
-      - name: Generate SHA256SUMS
+      - name: Package Windows x64 Portable ZIP & Generate SHA256SUMS
         shell: pwsh
         working-directory: pid2hmi/apps/pid-desktop
         run: |
+          $ErrorActionPreference = 'Stop'
+          $conf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $version = $conf.version
+          if (-not $version) { throw "Could not read version from src-tauri/tauri.conf.json" }
+
           $out = "dist-installers"
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
           New-Item -ItemType Directory -Force -Path $out | Out-Null
+
           Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
           Get-ChildItem -Path "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
-          Get-ChildItem -Path $out -File | ForEach-Object {
+
+          # Package standalone Windows x64 portable ZIP (zero installation / zero admin rights)
+          $exeCandidates = @(
+            "src-tauri/target/release/pid-desktop.exe",
+            "src-tauri/target/release/PID2HMI.exe"
+          )
+          $exeSource = $exeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exeSource) {
+            throw "Compiled release executable not found in src-tauri/target/release/"
+          }
+
+          $portableFolderName = "PID2HMI_${version}_x64-portable"
+          $stagingRoot = "dist-portable-staging"
+          $stagingDir = Join-Path $stagingRoot $portableFolderName
+          if (Test-Path $stagingRoot) { Remove-Item -Recurse -Force $stagingRoot }
+          New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
+
+          Copy-Item -LiteralPath $exeSource -Destination (Join-Path $stagingDir "PID2HMI.exe")
+          $webviewDll = "src-tauri/target/release/WebView2Loader.dll"
+          if (Test-Path $webviewDll) {
+            Copy-Item -LiteralPath $webviewDll -Destination $stagingDir
+          }
+          Copy-Item -LiteralPath "../../../LICENSE" -Destination (Join-Path $stagingDir "LICENSE.txt")
+
+          @(
+            "PID2HMI v$version — Versão Portátil (Windows x64)"
+            "================================================"
+            ""
+            "Como usar:"
+            "  1. Extraia toda esta pasta para qualquer diretório (ex.: Desktop, Documentos ou pendrive)."
+            "  2. Execute PID2HMI.exe (não requer instalação nem privilégios de administrador)."
+            ""
+            "Recursos incluídos no executável único:"
+            "  - Interface Tauri v2 + motor 100% Rust (ISA-5.1 / ISA-101)."
+            "  - Prévia visual real para DXF/DWG, PDF multi-página (offline) e imagens."
+            "  - Catálogo embutido de 38 unidades de engenharia e exportação para 10 alvos HMI."
+            ""
+            "Requisitos:"
+            "  - Windows 10 / 11 (64 bits) com Microsoft Edge WebView2 Runtime (nativo no Windows)."
+            ""
+            "Licença: MIT (consulte LICENSE.txt)."
+          ) | Set-Content -LiteralPath (Join-Path $stagingDir "README-PORTABLE.txt") -Encoding UTF8
+
+          $portableZip = Join-Path $out "${portableFolderName}.zip"
+          Compress-Archive -Path $stagingDir -DestinationPath $portableZip -CompressionLevel Optimal -Force
+
+          # Verify portable ZIP contains PID2HMI.exe
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $portableZip))
+          try {
+            $entries = @($zip.Entries | ForEach-Object { $_.FullName })
+            Write-Host "Portable ZIP entries:"
+            $entries | ForEach-Object { Write-Host "  - $_" }
+            if (-not ($entries | Where-Object { $_ -match '(^|[\\/])PID2HMI\.exe$' })) {
+              throw "PID2HMI.exe missing from portable ZIP!"
+            }
+          } finally {
+            $zip.Dispose()
+          }
+
+          # Generate unified SHA256SUMS.txt for .exe, .msi and -portable.zip
+          Get-ChildItem -Path $out -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
           } | Set-Content -Path "$out/SHA256SUMS.txt" -Encoding ASCII
           Get-Content "$out/SHA256SUMS.txt"
 
-      - name: Upload Windows Tauri installers
+      - name: Upload Windows Tauri installers & portable bundle
         uses: actions/upload-artifact@v4
         with:
           name: pid2hmi-tauri-windows-x64-installers
           path: pid2hmi/apps/pid-desktop/dist-installers/*
+          if-no-files-found: error
+
+      - name: Upload Windows Tauri portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pid2hmi-tauri-windows-x64-portable
+          path: |
+            pid2hmi/apps/pid-desktop/dist-installers/*-portable.zip
+            pid2hmi/apps/pid-desktop/dist-installers/SHA256SUMS.txt
           if-no-files-found: error

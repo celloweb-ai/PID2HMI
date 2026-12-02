@@ -59,6 +59,7 @@ jobs:
 
           EXE_FILE="$(basename "$(find dist -maxdepth 1 -name '*.exe' | head -n 1)")"
           MSI_FILE="$(basename "$(find dist -maxdepth 1 -name '*.msi' | head -n 1)")"
+          ZIP_PATH="$(find dist -maxdepth 1 -name '*-portable.zip' | head -n 1 || true)"
 
           EXE_SHA="$(tr -d '\r' < dist/SHA256SUMS.txt | grep -F "  ${EXE_FILE}" | awk '{print $1}')"
           MSI_SHA="$(tr -d '\r' < dist/SHA256SUMS.txt | grep -F "  ${MSI_FILE}" | awk '{print $1}')"
@@ -67,25 +68,35 @@ jobs:
           MSI_SIZE="$(du -h "dist/${MSI_FILE}" | awk '{print $1}')"
 
           cat > release-notes.md <<EOF
-          ## PID2HMI Desktop ${RELEASE_TAG} — Nova Interface Tauri v2 + Zero-Config (\`${TARGET_SHA:0:7}\`)
+          ## PID2HMI Desktop ${RELEASE_TAG} — Tauri v2 + Prévia Visual + Portátil (\`${TARGET_SHA:0:7}\`)
 
           | Formato | Arquivo | Tamanho | SHA256 |
           |---|---|---|---|
           | **Instalador NSIS (\`.exe\`)** | \`${EXE_FILE}\` | ${EXE_SIZE} | \`${EXE_SHA}\` |
           | **Instalador Corporativo WiX (\`.msi\`)** | \`${MSI_FILE}\` | ${MSI_SIZE} | \`${MSI_SHA}\` |
+          EOF
+
+          if [ -n "${ZIP_PATH}" ]; then
+            ZIP_FILE="$(basename "${ZIP_PATH}")"
+            ZIP_SHA="$(tr -d '\r' < dist/SHA256SUMS.txt | grep -F "  ${ZIP_FILE}" | awk '{print $1}')"
+            ZIP_SIZE="$(du -h "dist/${ZIP_FILE}" | awk '{print $1}')"
+            printf '| **Versão Portátil (`.zip` — sem instalação)** | `%s` | %s | `%s` |\n' "${ZIP_FILE}" "${ZIP_SIZE}" "${ZIP_SHA}" >> release-notes.md
+          fi
+
+          cat >> release-notes.md <<EOF
           | **Checksums SHA-256** | \`SHA256SUMS.txt\` | — | Verificado no CI |
 
           ### Destaques da versão
-          - **Nova interface desktop em Tauri v2 + React + Tailwind CSS** mantendo **100% do motor em Rust** (\`pid-isa\`, \`pid-dxf\`, \`pid-pdf\`, \`pid-ocr\`, \`pid-tags\`, \`pid-dexpi\`, \`pid-report\`, \`hmi-export-*\`).
-          - **Fluxo Zero-Config em 4 etapas** (*Importar → Revisar → Prévia HMI → Exportar*) + **Base de Tags (Excel \`.xlsx\`)**:
-            - **Entrada única inteligente** com arrastar e soltar (PDF, DXF, DWG, Excel \`.xlsx\` ou imagem OCR) — sem necessidade de subir arquivos de configuração JSON ou CSV antes de começar.
-            - **Catálogo industrial embutido** com 38 unidades de engenharia e aliases (\`bar ≠ barg\`).
-            - **Atribuição automática de Função HMI e Unidade** (*Base de Tags → Registro HMI → ISA-5.1*): tags claros já entram prontos; apenas exceções/ambiguidades ficam destacadas em *Para revisar*.
-            - **Carregamento imediato com Desfazer (Undo) em 1 clique** (sem banners burocráticos bloqueantes).
-            - **Revisão split-screen** com edição inline de \`Function Tag\`, \`Unidade\` e \`Descrição\`, **Prévia HMI SVG interativa** (zoom/pan/camadas) e **10 alvos reais de exportação** (FUXA SVG, Tela Normalizada ISA-101, PI Vision, InTouch, Rapid SCADA, DEXPI 2.0.1, JointJS, Relatório e JSON).
+          - **Versão Portátil Windows x64 (\`.zip\`)**: basta extrair e executar \`PID2HMI.exe\` — sem instalação nem privilégios de administrador.
+          - **Prévia visual real para DXF/DWG, PDF e Imagens**:
+            - **CAD (\`.dxf\` / \`.dwg\`)**: vetores reais renderizados com transformação afim alinhada 1:1 com as bolhas de tags.
+            - **PDF (\`.pdf\`)**: renderização **100% offline** via \`pdfjs-dist\`, navegação multi-página (\`← Pág. X/N →\`) e caixas de destaque (\`bbox\`) com pílulas \`Função [Unidade]\`.
+            - **Imagens**: PNG, JPEG, WebP (e conversão automática de TIFF/BMP) em resolução original, com modos *Original + Tags*, *Somente Original* e *Somente HMI* + controle de opacidade.
+          - **Fluxo Zero-Config em 4 etapas** (*Importar → Revisar → Prévia → Exportar*) + **Base de Tags (Excel \`.xlsx\`)**:
+            - **Entrada única inteligente** com arrastar e soltar, **catálogo embutido** de 38 unidades (\`bar ≠ barg\`), atribuição automática de Função HMI e Unidade (*Base de Tags → Registro HMI → ISA-5.1*), carregamento imediato com *Desfazer* em 1 clique e **10 alvos reais de exportação**.
 
           ### Requisitos e origem
-          - Windows 10 / 11 x64 (usa o WebView2 nativo do sistema operacional).
+          - Windows 10 / 11 x64 (usa o Microsoft Edge WebView2 Runtime nativo do sistema operacional).
           - Artefatos compilados e validados no GitHub Actions (run \`${TAURI_RUN_ID}\`).
 
           > Binários compilados em \`windows-latest\` (\`x86_64-pc-windows-msvc\`) sem assinatura digital corporativa (uso para revisão de engenharia).
