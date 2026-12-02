@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/auditoria-ci]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,10 +13,11 @@ permissions:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        workspace: [pid2hmi]
+        workspace: [pid2hmi, pid2hmi/apps/pid-iced]
     defaults:
       run:
         working-directory: ${{ matrix.workspace }}
@@ -79,11 +80,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable-x86_64-pc-windows-msvc
+          components: rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ matrix.workspace }}
       - name: Rust compiler information
         run: rustc -vV
+      - name: Check Windows formatting
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:CARGO_TERM_COLOR = 'never'
+          cargo fmt --all -- --check 2>&1 | Tee-Object -FilePath '.ci-logs/fmt.log'
+          $code = $LASTEXITCODE
+          exit $code
       - name: Build on Windows MSVC
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
