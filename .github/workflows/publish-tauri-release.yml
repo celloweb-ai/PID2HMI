@@ -1,0 +1,110 @@
+name: Publish PID2HMI Desktop Release (Tauri v2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.4.0)"
+        required: true
+      title:
+        description: "Release title"
+        required: true
+      target_sha:
+        description: "Target commit SHA for the release tag"
+        required: true
+      tauri_run_id:
+        description: "GitHub Actions run ID containing pid2hmi-tauri-windows-x64-installers"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-tauri-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download and verify Windows Tauri v2 installer artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_RUN_ID: ${{ inputs.tauri_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p raw dist
+
+          gh run download "$TAURI_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "pid2hmi-tauri-windows-x64-installers" \
+            -D raw
+
+          cp -v raw/* dist/
+
+          echo "=== Verifying SHA256SUMS.txt ==="
+          (
+            cd dist
+            tr -d '\r' < SHA256SUMS.txt | sha256sum -c -
+          )
+          ls -lh dist/
+
+      - name: Publish GitHub Release with verified Tauri v2 Windows installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TITLE: ${{ inputs.title }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+          TAURI_RUN_ID: ${{ inputs.tauri_run_id }}
+        run: |
+          set -euo pipefail
+
+          EXE_FILE="$(basename "$(find dist -maxdepth 1 -name '*.exe' | head -n 1)")"
+          MSI_FILE="$(basename "$(find dist -maxdepth 1 -name '*.msi' | head -n 1)")"
+
+          EXE_SHA="$(tr -d '\r' < dist/SHA256SUMS.txt | grep -F "  ${EXE_FILE}" | awk '{print $1}')"
+          MSI_SHA="$(tr -d '\r' < dist/SHA256SUMS.txt | grep -F "  ${MSI_FILE}" | awk '{print $1}')"
+
+          EXE_SIZE="$(du -h "dist/${EXE_FILE}" | awk '{print $1}')"
+          MSI_SIZE="$(du -h "dist/${MSI_FILE}" | awk '{print $1}')"
+
+          cat > release-notes.md <<EOF
+          ## PID2HMI Desktop ${RELEASE_TAG} — Nova Interface Tauri v2 + Zero-Config (\`${TARGET_SHA:0:7}\`)
+
+          | Formato | Arquivo | Tamanho | SHA256 |
+          |---|---|---|---|
+          | **Instalador NSIS (\`.exe\`)** | \`${EXE_FILE}\` | ${EXE_SIZE} | \`${EXE_SHA}\` |
+          | **Instalador Corporativo WiX (\`.msi\`)** | \`${MSI_FILE}\` | ${MSI_SIZE} | \`${MSI_SHA}\` |
+          | **Checksums SHA-256** | \`SHA256SUMS.txt\` | — | Verificado no CI |
+
+          ### Destaques da versão
+          - **Nova interface desktop em Tauri v2 + React + Tailwind CSS** mantendo **100% do motor em Rust** (\`pid-isa\`, \`pid-dxf\`, \`pid-pdf\`, \`pid-ocr\`, \`pid-tags\`, \`pid-dexpi\`, \`pid-report\`, \`hmi-export-*\`).
+          - **Fluxo Zero-Config em 4 etapas** (*Importar → Revisar → Prévia HMI → Exportar*) + **Base de Tags (Excel \`.xlsx\`)**:
+            - **Entrada única inteligente** com arrastar e soltar (PDF, DXF, DWG, Excel \`.xlsx\` ou imagem OCR) — sem necessidade de subir arquivos de configuração JSON ou CSV antes de começar.
+            - **Catálogo industrial embutido** com 38 unidades de engenharia e aliases (\`bar ≠ barg\`).
+            - **Atribuição automática de Função HMI e Unidade** (*Base de Tags → Registro HMI → ISA-5.1*): tags claros já entram prontos; apenas exceções/ambiguidades ficam destacadas em *Para revisar*.
+            - **Carregamento imediato com Desfazer (Undo) em 1 clique** (sem banners burocráticos bloqueantes).
+            - **Revisão split-screen** com edição inline de \`Function Tag\`, \`Unidade\` e \`Descrição\`, **Prévia HMI SVG interativa** (zoom/pan/camadas) e **10 alvos reais de exportação** (FUXA SVG, Tela Normalizada ISA-101, PI Vision, InTouch, Rapid SCADA, DEXPI 2.0.1, JointJS, Relatório e JSON).
+
+          ### Requisitos e origem
+          - Windows 10 / 11 x64 (usa o WebView2 nativo do sistema operacional).
+          - Artefatos compilados e validados no GitHub Actions (run \`${TAURI_RUN_ID}\`).
+
+          > Binários compilados em \`windows-latest\` (\`x86_64-pc-windows-msvc\`) sem assinatura digital corporativa (uso para revisão de engenharia).
+          EOF
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-notes.md
+            gh release upload "$RELEASE_TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$TARGET_SHA" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-notes.md
+          fi
+
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '{url, assets: [.assets[] | {name, size}]}'
