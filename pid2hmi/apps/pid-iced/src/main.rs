@@ -804,7 +804,7 @@ impl App {
     }
     fn view(&self) -> Element<'_, Msg> {
         let ready = !self.busy && self.staged.is_none();
-        let mut nav = column![text("PID2HMI").size(26), text("ICED / DESKTOP").size(12)]
+        let mut nav = column![text("P&Id2HMI").size(26), text("ICED / DESKTOP").size(12)]
             .spacing(9)
             .padding(18)
             .width(215);
@@ -823,7 +823,7 @@ impl App {
             .iter()
             .find(|p| p.0 == self.page)
             .map(|p| self.t(p.1, p.2))
-            .unwrap_or("PID2HMI");
+            .unwrap_or("P&Id2HMI");
         let mut body = column![
             row![
                 text(title).size(28).width(Length::Fill),
@@ -1094,7 +1094,7 @@ async fn save_project_json(project: Project) -> Result<bool, String> {
 }
 fn main() -> iced::Result {
     iced::application(App::default, App::update, App::view)
-        .title("PID2HMI · Engineering review")
+        .title("P&Id2HMI · Engineering review")
         .theme(App::theme)
         .window_size((1280., 820.))
         .run()

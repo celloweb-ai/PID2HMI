@@ -1,4 +1,4 @@
-//! CLI do pid2hmi: conversor de P&ID DXF para telas de SDCD/SCADA.
+//! CLI do P&Id2HMI: conversor de P&ID DXF/DWG para telas de SDCD/SCADA.
 
 use anyhow::Result;
 use clap::Parser;
@@ -11,7 +11,7 @@ use std::path::Path;
 
 #[derive(Parser)]
 #[command(name = "pid2hmi")]
-#[command(about = "Conversor de P&ID DXF para telas de SDCD/SCADA")]
+#[command(about = "P&Id2HMI — Conversor de P&ID DXF/DWG para telas de SDCD/SCADA")]
 struct Cli {
     #[command(subcommand)]
     cmd: Commands,
