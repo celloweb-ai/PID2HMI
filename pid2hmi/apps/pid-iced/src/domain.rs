@@ -10,6 +10,8 @@ pub struct Instrument {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alarms: Option<pid_tags::AlarmLimits>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assignment_source: String,
     pub decision: String,
     pub layer: String,
     pub handle: String,
@@ -144,6 +146,10 @@ pub fn enrich(project: &Project, rows: &[Mapping], expand: bool) -> Project {
                 let mut n = i.clone();
                 n.function = m.function_tag_norm.clone();
                 n.unit = m.unit_canonical.clone();
+                if n.description.is_empty() && !m.description.is_empty() {
+                    n.description = m.description.clone();
+                }
+                n.assignment_source = "registry".into();
                 n.decision = "pending".into();
                 out.instruments.push(n);
             }
@@ -153,6 +159,303 @@ pub fn enrich(project: &Project, rows: &[Mapping], expand: bool) -> Project {
     }
     out
 }
+
+/// Opções para atribuição automática de função HMI e unidade de engenharia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoAssignOptions {
+    /// Permite deduzir função HMI e unidade padrão ISA-5.1 quando a tag não está na Base de Tags nem no Registro HMI.
+    pub allow_isa_heuristic: bool,
+    /// Permite expandir múltiplos pares função/unidade quando o Registro HMI possui mais de uma correspondência ativa.
+    pub expand_registry_multiple: bool,
+}
+
+impl Default for AutoAssignOptions {
+    fn default() -> Self {
+        Self {
+            allow_isa_heuristic: true,
+            expand_registry_multiple: false,
+        }
+    }
+}
+
+/// Resumo quantitativo da atribuição automática de função HMI e unidade.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AutoAssignReport {
+    pub total: usize,
+    pub from_tag_db: usize,
+    pub from_registry: usize,
+    pub from_isa_heuristic: usize,
+    pub unresolved: usize,
+    pub functions_assigned: usize,
+    pub units_assigned: usize,
+}
+
+/// Dedução de função HMI conforme ISA-5.1 para tags sem ambiguidade.
+///
+/// Retorna `None` para tags compostas (`/`), tags com letras de escolha do usuário
+/// ou fora da tabela ISA-5.1, `ST` (ambíguo: Speed Transmitter vs Steam Trap),
+/// transmissores com primeira letra não classificada (`X`) e elementos primários passivos
+/// (`TE`, `FE`, `TW`, `RO`, etc.).
+pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
+    if tag.contains('/') {
+        return None;
+    }
+    let parsed = pid_isa::parse_tag(tag).ok()?;
+    if parsed.modifier.is_empty() {
+        return None;
+    }
+    let report = pid_isa::check_tag(&parsed);
+    if !report.warnings.is_empty() {
+        return None;
+    }
+    let letters = parsed.function_letters();
+    if letters == "ST" {
+        return None;
+    }
+
+    if let Some(hmi_letters) = pid_isa::heuristic_hmi_letters(&letters) {
+        if parsed.measured_variable == "X" {
+            return None;
+        }
+        return Some(format!("{hmi_letters}-{}", parsed.suffix));
+    }
+
+    if report.kind == pid_isa::TagKind::AlarmDesignation {
+        return Some(parsed.full_code());
+    }
+
+    let modifier = parsed.modifier.as_str();
+    let is_valve_or_actuator = modifier.ends_with('V') || modifier.ends_with('Z');
+    let is_switch = modifier.contains('S');
+    let is_hmi_display_or_control = modifier
+        .chars()
+        .any(|c| matches!(c, 'I' | 'C' | 'K' | 'R' | 'Q' | 'G'));
+
+    if is_valve_or_actuator || is_switch || is_hmi_display_or_control {
+        Some(parsed.full_code())
+    } else {
+        None
+    }
+}
+
+/// Dedução de unidade de engenharia padrão ISA-5.1 para instrumentos analógicos
+/// (transmissores, indicadores, controladores, registradores e manômetros/visores),
+/// normalizada contra o catálogo de unidades ativo.
+///
+/// Nunca atribui unidade analógica para válvulas, chaves discretas, alarmes,
+/// totalizadores de volume (`FQ*`), tags compostas ou letras de escolha do usuário.
+pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
+    if tag.contains('/') {
+        return None;
+    }
+    let parsed = pid_isa::parse_tag(tag).ok()?;
+    if parsed.modifier.is_empty() {
+        return None;
+    }
+    let report = pid_isa::check_tag(&parsed);
+    if report.kind != pid_isa::TagKind::Instrument || !report.warnings.is_empty() {
+        return None;
+    }
+    let letters = parsed.function_letters();
+    if letters == "ST" {
+        return None;
+    }
+    let modifier = parsed.modifier.as_str();
+    if modifier
+        .chars()
+        .any(|c| matches!(c, 'V' | 'S' | 'A' | 'K' | 'Z' | 'H' | 'Y' | 'E' | 'W' | 'O'))
+    {
+        return None;
+    }
+    let is_analog_signal = modifier
+        .chars()
+        .last()
+        .is_some_and(|c| matches!(c, 'T' | 'I' | 'C' | 'R' | 'G'));
+    if !is_analog_signal {
+        return None;
+    }
+
+    let suggested = match (parsed.measured_variable.as_str(), modifier) {
+        ("P", m) if m.starts_with('D') => "bar",
+        ("P", _) => "barg",
+        ("T", _) => "degC",
+        ("F", m) if !m.contains('Q') => "m3/h",
+        ("L", _) => "%",
+        ("V", _) => "mm/s",
+        ("A", _) => "ppm",
+        _ => return None,
+    };
+    catalog.normalize(suggested).filter(|u| !u.is_empty())
+}
+
+fn normalize_unit_for_catalog(raw_unit: &str, catalog: &Catalog) -> String {
+    let trimmed = raw_unit.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    catalog
+        .normalize(trimmed)
+        .unwrap_or_else(|| trimmed.to_string())
+}
+
+fn combine_source(current: &str, added: &str) -> String {
+    if added.is_empty() {
+        return current.to_string();
+    }
+    if current.is_empty() || current == added {
+        return added.to_string();
+    }
+    if current.split('+').any(|part| part == added) {
+        return current.to_string();
+    }
+    format!("{current}+{added}")
+}
+
+/// Atribui automaticamente função HMI e unidade de engenharia seguindo hierarquia determinística:
+/// 1. Base de Tags (`pid_tags::TagDatabase`, exceto registros `Struck` ou `Future`),
+/// 2. Registro HMI CSV ativo (`registry`),
+/// 3. Heurística ISA-5.1 (`allow_isa_heuristic`), sem sobrescrever ambiguidades explícitas do Registro HMI.
+///
+/// Todas as tags recém-atribuídas mantêm `decision = "pending"` para revisão de engenharia obrigatória.
+pub fn auto_assign_hmi_and_units(
+    project: &Project,
+    db: &pid_tags::TagDatabase,
+    registry: &[Mapping],
+    catalog: &Catalog,
+    options: &AutoAssignOptions,
+) -> (Project, AutoAssignReport) {
+    let mut out = Project {
+        name: project.name.clone(),
+        instruments: Vec::with_capacity(project.instruments.len()),
+    };
+    let mut report = AutoAssignReport::default();
+
+    for orig in &project.instruments {
+        let mut inst = orig.clone();
+        let active_registry = candidates(&inst.tag, registry);
+        let mut used_db = false;
+        let mut used_registry = false;
+        let mut used_heuristic = false;
+
+        // 1. Base de Tags (prioridade máxima; ignora tachados e escopo futuro)
+        if let Some(tag_rec) = db.get(&inst.tag).filter(|r| {
+            !matches!(
+                r.status,
+                pid_tags::TagStatus::Struck | pid_tags::TagStatus::Future
+            )
+        }) {
+            let mut db_changed = false;
+            if inst.function.is_empty() {
+                if let Some(ft) = tag_rec.function_tag() {
+                    let normalized_ft = pid_isa::parse_tag(ft)
+                        .map(|t| t.full_code())
+                        .unwrap_or_else(|_| ft.trim().to_string());
+                    if !normalized_ft.is_empty() {
+                        inst.function = normalized_ft;
+                        db_changed = true;
+                    }
+                }
+            }
+            if inst.unit.is_empty() && !tag_rec.engineering_unit.trim().is_empty() {
+                inst.unit = normalize_unit_for_catalog(&tag_rec.engineering_unit, catalog);
+                db_changed = true;
+            }
+            if inst.description.is_empty() && !tag_rec.description.trim().is_empty() {
+                inst.description = tag_rec.description.clone();
+                db_changed = true;
+            }
+            if inst.alarms.is_none() && tag_rec.alarms.has_any() {
+                inst.alarms = Some(tag_rec.alarms.clone());
+                db_changed = true;
+            }
+            if db_changed {
+                inst.assignment_source = combine_source(&inst.assignment_source, "tag_db");
+                used_db = true;
+            }
+        }
+
+        // 2. Registro HMI CSV ativo (para preencher função/unidade faltantes ou expandir múltiplos)
+        if inst.function.is_empty()
+            && (active_registry.len() == 1
+                || (options.expand_registry_multiple && !active_registry.is_empty()))
+        {
+            for m in &active_registry {
+                let mut expanded = inst.clone();
+                expanded.function = m.function_tag_norm.clone();
+                if expanded.unit.is_empty() && !m.unit_canonical.is_empty() {
+                    expanded.unit = m.unit_canonical.clone();
+                }
+                if expanded.description.is_empty() && !m.description.is_empty() {
+                    expanded.description = m.description.clone();
+                }
+                expanded.assignment_source =
+                    combine_source(&expanded.assignment_source, "registry");
+                expanded.decision = "pending".into();
+                if used_db {
+                    report.from_tag_db += 1;
+                } else {
+                    report.from_registry += 1;
+                }
+                out.instruments.push(expanded);
+            }
+            continue;
+        } else if !inst.function.is_empty() && inst.unit.is_empty() && !active_registry.is_empty() {
+            if let Some(m) = active_registry
+                .iter()
+                .find(|m| m.function_tag_norm == inst.function && !m.unit_canonical.is_empty())
+            {
+                inst.unit = m.unit_canonical.clone();
+                inst.assignment_source = combine_source(&inst.assignment_source, "registry");
+                used_registry = true;
+            }
+        }
+
+        // 3. Heurística ISA-5.1 (somente se habilitada e sem ambiguidade explícita no registro)
+        if options.allow_isa_heuristic && active_registry.is_empty() {
+            let mut h_changed = false;
+            if inst.function.is_empty() {
+                if let Some(hmi_fn) = infer_isa_hmi_function(&inst.tag) {
+                    inst.function = hmi_fn;
+                    h_changed = true;
+                }
+            }
+            if inst.unit.is_empty() {
+                if let Some(unit) = infer_isa_default_unit(&inst.tag, catalog) {
+                    inst.unit = unit;
+                    h_changed = true;
+                }
+            }
+            if h_changed {
+                inst.assignment_source = combine_source(&inst.assignment_source, "isa_heuristic");
+                used_heuristic = true;
+            }
+        }
+
+        if used_db {
+            report.from_tag_db += 1;
+        } else if used_registry {
+            report.from_registry += 1;
+        } else if used_heuristic {
+            report.from_isa_heuristic += 1;
+        }
+        out.instruments.push(inst);
+    }
+
+    report.total = out.instruments.len();
+    report.functions_assigned = out
+        .instruments
+        .iter()
+        .filter(|i| !i.function.is_empty())
+        .count();
+    report.units_assigned = out
+        .instruments
+        .iter()
+        .filter(|i| !i.unit.is_empty())
+        .count();
+    report.unresolved = report.total.saturating_sub(report.functions_assigned);
+    (out, report)
+}
+
 /// Limite padrão de tamanho de arquivo CAD DXF/DWG (64 MB, configurável via `PID2HMI_MAX_CAD_MB`).
 pub const DEFAULT_MAX_CAD_BYTES: u64 = 64 * 1024 * 1024;
 /// Limite padrão para arquivos de texto auxiliares (CSV do registro e JSON do catálogo).
@@ -198,6 +501,7 @@ fn drawing_to_project(name: &str, drawing: pid_dxf::Drawing) -> Result<Project, 
                         unit: String::new(),
                         description: String::new(),
                         alarms: None,
+                        assignment_source: String::new(),
                         decision: "pending".into(),
                         layer: entity.layer.clone(),
                         handle: entity.handle.clone(),
@@ -245,6 +549,7 @@ pub fn enrich_from_tag_database(project: &Project, db: &pid_tags::TagDatabase) -
             if tag_rec.alarms.has_any() {
                 inst.alarms = Some(tag_rec.alarms.clone());
             }
+            inst.assignment_source = combine_source(&inst.assignment_source, "tag_db");
         }
     }
     (out, matched)
@@ -280,6 +585,7 @@ pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) ->
                 unit: rec.engineering_unit.clone(),
                 description: rec.description.clone(),
                 alarms: rec.alarms.has_any().then(|| rec.alarms.clone()),
+                assignment_source: "tag_db".into(),
                 decision,
                 layer,
                 handle: format!("tagdb-{}", idx + 1),
@@ -418,5 +724,249 @@ mod tests {
         assert_eq!(generated.instruments.len(), 1);
         assert_eq!(generated.instruments[0].layer, "Topside");
         assert_eq!(generated.instruments[0].decision, "accepted");
+    }
+
+    fn blank_inst(tag: &str) -> Instrument {
+        Instrument {
+            tag: tag.into(),
+            function: String::new(),
+            unit: String::new(),
+            description: String::new(),
+            alarms: None,
+            assignment_source: String::new(),
+            decision: "pending".into(),
+            layer: "INSTRUMENTS".into(),
+            handle: "1".into(),
+            x: Some(0.0),
+            y: Some(0.0),
+            pdf_sources: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn auto_assign_respects_priority_tag_db_then_registry_then_isa() {
+        let catalog = Catalog::default();
+        let mut db = pid_tags::TagDatabase::new();
+
+        let mut db_full = pid_tags::TagRecord::new(
+            "PIT-1001-08",
+            "Pressão de descarga",
+            "bar g",
+            pid_tags::AlarmLimits {
+                h: Some(pid_tags::AlarmLimit::Value(15.0)),
+                ..Default::default()
+            },
+            "xlsx",
+            pid_tags::TagStatus::Active,
+        );
+        db_full
+            .extra_columns
+            .insert("Function Tag".into(), "PIC-1001-08".into());
+        db.upsert_validated(db_full);
+
+        // Tag na base sem coluna Function Tag: unidade vem da base, função completa por ISA-5.1
+        let db_unit_only = pid_tags::TagRecord::new(
+            "TIT-1002-09",
+            "Temperatura de entrada",
+            "°C",
+            pid_tags::AlarmLimits::default(),
+            "xlsx",
+            pid_tags::TagStatus::Active,
+        );
+        db.upsert_validated(db_unit_only);
+
+        // Tag tachado na base: não deve sobrescrever via Tag DB
+        let db_struck = pid_tags::TagRecord::new(
+            "LIT-3010-04",
+            "Removido",
+            "mm",
+            pid_tags::AlarmLimits::default(),
+            "xlsx",
+            pid_tags::TagStatus::Struck,
+        );
+        db.upsert_validated(db_struck);
+
+        let reg = registry(
+            "tag_no_norm,function_tag_norm,unit_canonical,description,status\n\
+             PIT-1001-08,PI-1001-08,bar,Registry lower priority,Ativo\n\
+             FIT-2040-12,FIC-2040-12,l/h,Vazão do registro,Ativo\n",
+            &catalog,
+        )
+        .unwrap();
+
+        let project = Project {
+            name: "demo.pdf".into(),
+            instruments: vec![
+                blank_inst("PIT-1001-08"),
+                blank_inst("TIT-1002-09"),
+                blank_inst("FIT-2040-12"),
+                blank_inst("LIT-3010-04"),
+            ],
+        };
+
+        let (assigned, report) =
+            auto_assign_hmi_and_units(&project, &db, &reg, &catalog, &AutoAssignOptions::default());
+
+        assert_eq!(report.total, 4);
+        assert_eq!(report.from_tag_db, 2);
+        assert_eq!(report.from_registry, 1);
+        assert_eq!(report.from_isa_heuristic, 1);
+        assert_eq!(report.functions_assigned, 4);
+        assert_eq!(report.units_assigned, 4);
+        assert_eq!(report.unresolved, 0);
+
+        // 1) PIT-1001-08: Tag DB vence Registry e normaliza "bar g" -> "barg"
+        let p0 = &assigned.instruments[0];
+        assert_eq!(p0.function, "PIC-1001-08");
+        assert_eq!(p0.unit, "barg");
+        assert_eq!(p0.assignment_source, "tag_db");
+        assert_eq!(p0.decision, "pending");
+
+        // 2) TIT-1002-09: unidade "°C" -> "degC" da Tag DB + função TI-1002-09 da heurística ISA-5.1
+        let p1 = &assigned.instruments[1];
+        assert_eq!(p1.function, "TI-1002-09");
+        assert_eq!(p1.unit, "degC");
+        assert_eq!(p1.assignment_source, "tag_db+isa_heuristic");
+        assert_eq!(p1.decision, "pending");
+
+        // 3) FIT-2040-12: Registry vence heurística ISA-5.1
+        let p2 = &assigned.instruments[2];
+        assert_eq!(p2.function, "FIC-2040-12");
+        assert_eq!(p2.unit, "l/h");
+        assert_eq!(p2.description, "Vazão do registro");
+        assert_eq!(p2.assignment_source, "registry");
+        assert_eq!(p2.decision, "pending");
+
+        // 4) LIT-3010-04: registro tachado na Tag DB é ignorado; cai na heurística ISA-5.1
+        let p3 = &assigned.instruments[3];
+        assert_eq!(p3.function, "LI-3010-04");
+        assert_eq!(p3.unit, "%");
+        assert_eq!(p3.assignment_source, "isa_heuristic");
+        assert_eq!(p3.decision, "pending");
+    }
+
+    #[test]
+    fn auto_assign_isa_heuristics_cover_analog_discrete_and_reject_non_isa() {
+        let catalog = Catalog::default();
+        let db = pid_tags::TagDatabase::new();
+        let project = Project {
+            name: "isa-check.pdf".into(),
+            instruments: vec![
+                blank_inst("PIT-1001-08"),
+                blank_inst("PDIT-1406-03"),
+                blank_inst("TIT-1002-09"),
+                blank_inst("FIT-2040-12"),
+                blank_inst("FQIT-1040-51"),
+                blank_inst("LIT-3010-04"),
+                blank_inst("VIT-5001-01"),
+                blank_inst("AIT-6001-02"),
+                blank_inst("PCV-1011-01"),
+                blank_inst("XV-101"),
+                blank_inst("SDV-3326-08"),
+                blank_inst("PSH-1001-01"),
+                blank_inst("ZSO-1001-01"),
+                blank_inst("PAHH-1150A1-01"),
+                blank_inst("PBE-3371A-01"),
+                blank_inst("DT-1001"),
+                blank_inst("ST-101"),
+                blank_inst("TE-101"),
+                blank_inst("LG/LIT-3326-17"),
+            ],
+        };
+
+        let (assigned, report) =
+            auto_assign_hmi_and_units(&project, &db, &[], &catalog, &AutoAssignOptions::default());
+
+        let by_tag = |t: &str| {
+            assigned
+                .instruments
+                .iter()
+                .find(|i| i.tag == t)
+                .map(|i| (i.function.as_str(), i.unit.as_str(), i.decision.as_str()))
+                .unwrap()
+        };
+
+        assert_eq!(by_tag("PIT-1001-08"), ("PI-1001-08", "barg", "pending"));
+        assert_eq!(by_tag("PDIT-1406-03"), ("PDI-1406-03", "bar", "pending"));
+        assert_eq!(by_tag("TIT-1002-09"), ("TI-1002-09", "degC", "pending"));
+        assert_eq!(by_tag("FIT-2040-12"), ("FI-2040-12", "m3/h", "pending"));
+        assert_eq!(by_tag("FQIT-1040-51"), ("FQI-1040-51", "", "pending"));
+        assert_eq!(by_tag("LIT-3010-04"), ("LI-3010-04", "%", "pending"));
+        assert_eq!(by_tag("VIT-5001-01"), ("VI-5001-01", "mm/s", "pending"));
+        assert_eq!(by_tag("AIT-6001-02"), ("AI-6001-02", "ppm", "pending"));
+
+        // Válvulas, chaves e alarmes: recebem função HMI, mas não inventam unidade analógica
+        assert_eq!(by_tag("PCV-1011-01"), ("PCV-1011-01", "", "pending"));
+        assert_eq!(by_tag("XV-101"), ("XV-101", "", "pending"));
+        assert_eq!(by_tag("SDV-3326-08"), ("SDV-3326-08", "", "pending"));
+        assert_eq!(by_tag("PSH-1001-01"), ("PSH-1001-01", "", "pending"));
+        assert_eq!(by_tag("ZSO-1001-01"), ("ZSO-1001-01", "", "pending"));
+        assert_eq!(by_tag("PAHH-1150A1-01"), ("PAHH-1150A1-01", "", "pending"));
+
+        // Letras de escolha do usuário, ambíguos, elementos passivos e compostos permanecem sem inferência
+        assert_eq!(by_tag("PBE-3371A-01"), ("", "", "pending"));
+        assert_eq!(by_tag("DT-1001"), ("", "", "pending"));
+        assert_eq!(by_tag("ST-101"), ("", "", "pending"));
+        assert_eq!(by_tag("TE-101"), ("", "", "pending"));
+        assert_eq!(by_tag("LG/LIT-3326-17"), ("", "", "pending"));
+
+        assert_eq!(report.functions_assigned, 14);
+        assert_eq!(report.units_assigned, 7);
+        assert_eq!(report.unresolved, 5);
+
+        // Nenhuma unidade inferida pode violar o catálogo no QualityReport
+        let quality = crate::quality::QualityReport::compute(&assigned, &[], &catalog);
+        assert!(quality.unit_conflicts.is_empty());
+    }
+
+    #[test]
+    fn auto_assign_does_not_override_ambiguous_registry_and_respects_toggle() {
+        let catalog = Catalog::default();
+        let db = pid_tags::TagDatabase::new();
+        let reg = registry(
+            "tag_no_norm,function_tag_norm,unit_canonical,description,status\n\
+             PIT-9001-41,PI-9001-41,barg,demo,Ativo\n\
+             PIT-9001-41,PK-9001-41,bar/min,demo,Ativo\n",
+            &catalog,
+        )
+        .unwrap();
+        let project = Project {
+            name: "ambiguous.pdf".into(),
+            instruments: vec![blank_inst("PIT-9001-41"), blank_inst("TIT-1002-09")],
+        };
+
+        // Com expand_registry_multiple = false, PIT-9001-41 fica pendente de desambiguação (não cai em heurística)
+        let (assigned, report) = auto_assign_hmi_and_units(
+            &project,
+            &db,
+            &reg,
+            &catalog,
+            &AutoAssignOptions {
+                allow_isa_heuristic: true,
+                expand_registry_multiple: false,
+            },
+        );
+        assert_eq!(assigned.instruments.len(), 2);
+        assert!(assigned.instruments[0].function.is_empty());
+        assert_eq!(assigned.instruments[1].function, "TI-1002-09");
+        assert_eq!(report.unresolved, 1);
+
+        // Com allow_isa_heuristic = false, TIT-1002-09 não recebe heurística
+        let (strict, strict_report) = auto_assign_hmi_and_units(
+            &project,
+            &db,
+            &reg,
+            &catalog,
+            &AutoAssignOptions {
+                allow_isa_heuristic: false,
+                expand_registry_multiple: true,
+            },
+        );
+        assert_eq!(strict.instruments.len(), 3);
+        assert_eq!(strict.instruments[0].function, "PI-9001-41");
+        assert_eq!(strict.instruments[1].function, "PK-9001-41");
+        assert!(strict.instruments[2].function.is_empty());
+        assert_eq!(strict_report.from_registry, 2);
+        assert_eq!(strict_report.from_isa_heuristic, 0);
     }
 }
