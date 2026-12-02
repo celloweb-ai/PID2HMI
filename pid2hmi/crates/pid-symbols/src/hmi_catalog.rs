@@ -46,9 +46,18 @@ pub struct HmiCatalog {
 }
 
 impl HmiCatalog {
+    /// Versao falivel do catalogo embutido no binario.
+    pub fn try_embedded() -> Result<Self, Error> {
+        Self::from_yaml_str(EMBEDDED)
+    }
+
     /// Catalogo embutido no binario.
+    #[allow(
+        clippy::expect_used,
+        reason = "YAML embutido validado pelo teste embedded_catalog_always_parses"
+    )]
     pub fn embedded() -> Self {
-        Self::from_yaml_str(EMBEDDED).expect("catalogo HMI embutido invalido")
+        Self::try_embedded().expect("catalogo HMI embutido invalido")
     }
 
     pub fn from_yaml_str(text: &str) -> Result<Self, Error> {
@@ -254,5 +263,12 @@ mod tests {
         assert!(c.color_rgb("inexistente").is_none());
         assert_eq!(c.abbreviation("MOS"), Some("Maintenance Override Switch"));
         assert_eq!(c.omit_unless_needed().len(), 4);
+    }
+
+    #[test]
+    fn embedded_catalog_always_parses() {
+        let parsed = HmiCatalog::try_embedded().expect("catalogo embutido deve fazer parse");
+        assert!(!parsed.is_empty());
+        assert_eq!(parsed.len(), HmiCatalog::embedded().len());
     }
 }
