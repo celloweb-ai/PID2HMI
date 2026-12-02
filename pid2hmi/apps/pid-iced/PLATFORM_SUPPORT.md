@@ -45,3 +45,28 @@ cargo run --release
 - A interface gráfica não é exercitada pelo CI: abrir janelas, diálogos nativos e renderização em GPU dependem do sistema operacional e do driver de vídeo e devem ser conferidos manualmente.
 - A importação de PDF não depende do Poppler em nenhuma das plataformas (ver [`PDF_IMPORT.md`](PDF_IMPORT.md)).
 - O OCR é opcional (`--features ocr`) e exige os modelos ONNX em `PID2HMI_OCR_MODELS_DIR`.
+
+## Licença
+
+O código do PID2HMI, incluindo este app, é distribuído sob a licença [MIT](../../../LICENSE).
+
+### Dependências de terceiros
+
+| Dependência | Licença | Uso no app | Observação |
+|---|---|---|---|
+| [`acadrust`](https://crates.io/crates/acadrust/0.6.9) 0.6.9 | **MPL-2.0** | Leitura de DXF/DWG, via `pid-dxf` | Copyleft fraco, por arquivo; entra em todos os binários do app |
+| `oar-ocr` 0.11.1 | Apache-2.0 (conforme a documentação do `pid-ocr`) | OCR opcional (`--features ocr`), via `pid-ocr` | Só entra no binário se a feature for habilitada |
+| Demais dependências diretas (`iced`, `rfd`, `resvg`, `pdf_oxide`, `tokio`, `serde`, `serde_json`, `csv`, `rstar` e outras) | MIT, Apache-2.0, MIT OR Apache-2.0 ou Unlicense/MIT | — | Conferidas pelo `cargo metadata` |
+
+A tabela cobre só as dependências diretas. Dependências transitivas não foram auditadas; use `cargo deny check licenses` para essa verificação.
+
+#### O que a MPL-2.0 exige
+
+A MPL-2.0 é copyleft por arquivo. O `acadrust` é usado como dependência sem modificações, e o código do PID2HMI continua sob MIT. Mesmo assim, ao distribuir o executável Windows, os instaladores NSIS/WiX ou um binário Linux:
+
+- informe que o binário contém código sob MPL-2.0 e indique onde obter o código-fonte do `acadrust`;
+- se algum arquivo do `acadrust` for modificado, essas modificações precisam ser publicadas sob MPL-2.0.
+
+Hoje, a lista `resources` de `[package.metadata.packager]` no `Cargo.toml` inclui só o `LICENSE` do projeto e o `PDF_IMPORT.md`. Os instaladores ainda não trazem um aviso de licenças de terceiros.
+
+Isto não é aconselhamento jurídico. Para uso comercial ou redistribuição, confirme com o responsável jurídico do projeto.
