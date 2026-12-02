@@ -9,6 +9,12 @@ pub struct Drawing {
     pub header_version: Option<String>,
 }
 
+impl Default for Drawing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drawing {
     pub fn new() -> Self {
         Drawing {
