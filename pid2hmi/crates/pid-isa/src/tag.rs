@@ -169,7 +169,7 @@ pub fn diagnose_tag(normalized: &str) -> TagErrorKind {
     let bytes = normalized.as_bytes();
     if bytes
         .windows(2)
-        .any(|w| w[0] == b'-' && w[1].is_ascii_uppercase())
+        .any(|w| matches!(w, [b'-', c] if c.is_ascii_uppercase()))
     {
         return TagErrorKind::MultipleWords;
     }

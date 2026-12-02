@@ -110,7 +110,10 @@ fn trailing_digits(bytes: &[u8]) -> usize {
 /// O candidato que comeca em `start` segue um numero de linha? `last_end` e o fim da ultima
 /// tag aceita: um candidato colado nela (`PIT 3326-41 PI 3326-42`) nao conta como codigo.
 fn preceded_by_line_code(folded: &str, start: usize, last_end: Option<usize>) -> bool {
-    let before = folded[..start].trim_end_matches([' ', '\t']);
+    let Some(prefix) = folded.get(..start) else {
+        return false;
+    };
+    let before = prefix.trim_end_matches([' ', '\t']);
     if last_end == Some(before.len()) {
         return false;
     }
@@ -119,11 +122,7 @@ fn preceded_by_line_code(folded: &str, start: usize, last_end: Option<usize>) ->
         return false;
     }
     // "02-ASC": digito e hifen colados no candidato.
-    if before.len() == start
-        && b[b.len() - 1] == b'-'
-        && b.len() >= 2
-        && b[b.len() - 2].is_ascii_digit()
-    {
+    if before.len() == start && matches!(b, [.., prev, b'-'] if prev.is_ascii_digit()) {
         return true;
     }
     // "3326-002 VC1": dois numeros ligados por hifen logo antes do candidato.
@@ -131,11 +130,13 @@ fn preceded_by_line_code(folded: &str, start: usize, last_end: Option<usize>) ->
     if second == 0 {
         return false;
     }
-    let rest = &b[..b.len() - second];
-    if rest.last() != Some(&b'-') {
+    let Some(rest) = b.get(..b.len().saturating_sub(second)) else {
         return false;
-    }
-    trailing_digits(&rest[..rest.len() - 1]) > 0
+    };
+    let Some(before_hyphen) = rest.strip_suffix(b"-") else {
+        return false;
+    };
+    trailing_digits(before_hyphen) > 0
 }
 
 /// Varre o texto com as opcoes padrao.
@@ -151,18 +152,27 @@ pub fn find_tags_with(text: &str, options: &ScanOptions) -> Vec<TagMatch> {
     let mut last_end: Option<usize> = None;
 
     for caps in regex.captures_iter(&folded) {
-        let whole = match caps.get(0) {
-            Some(m) => m,
-            None => continue,
+        let Some(whole) = caps.get(0) else {
+            continue;
         };
         if options.reject_line_codes && preceded_by_line_code(&folded, whole.start(), last_end) {
             continue;
         }
-        let letters = caps[1].to_uppercase();
-        let suffix = caps[2].to_uppercase();
+        let (Some(m_letters), Some(m_suffix)) = (caps.get(1), caps.get(2)) else {
+            continue;
+        };
+        let letters = m_letters.as_str().to_uppercase();
+        let suffix = m_suffix.as_str().to_uppercase();
         let compound = letters.contains('/');
-        let span = map[whole.start()]..map[whole.end()];
-        let original = text[span.clone()].to_string();
+        let (Some(&orig_start), Some(&orig_end)) = (map.get(whole.start()), map.get(whole.end()))
+        else {
+            continue;
+        };
+        let span = orig_start..orig_end;
+        let Some(original_slice) = text.get(span.clone()) else {
+            continue;
+        };
+        let original = original_slice.to_string();
 
         let mut produced = false;
         for part in letters.split('/') {

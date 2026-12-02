@@ -164,8 +164,10 @@ impl TagRegistry {
 
         let mut entries = Vec::new();
         for (n, row) in rows.enumerate() {
-            if row.len() == 1 && row[0].trim().is_empty() {
-                continue;
+            if let [only] = row.as_slice() {
+                if only.trim().is_empty() {
+                    continue;
+                }
             }
             if row.len() <= max_index {
                 return Err(IsaError::Registry(format!(
@@ -174,12 +176,17 @@ impl TagRegistry {
                     row.len()
                 )));
             }
+            let cell = |idx: usize| -> Result<&str, IsaError> {
+                row.get(idx).map(String::as_str).ok_or_else(|| {
+                    IsaError::Registry(format!("linha {} tem {} colunas", n + 2, row.len()))
+                })
+            };
             entries.push(RegistryEntry::new(
-                &row[i_tag],
-                &row[i_fn],
-                &row[i_unit],
-                &row[i_desc],
-                RegistryStatus::from_text(&row[i_status]),
+                cell(i_tag)?,
+                cell(i_fn)?,
+                cell(i_unit)?,
+                cell(i_desc)?,
+                RegistryStatus::from_text(cell(i_status)?),
             ));
         }
         Ok(Self::from_entries(entries))
@@ -202,7 +209,7 @@ impl TagRegistry {
         let key = normalize_tag_text(tag);
         self.by_tag
             .get(&key)
-            .map(|idx| idx.iter().map(|&i| &self.entries[i]).collect())
+            .map(|idx| idx.iter().filter_map(|&i| self.entries.get(i)).collect())
             .unwrap_or_default()
     }
 
