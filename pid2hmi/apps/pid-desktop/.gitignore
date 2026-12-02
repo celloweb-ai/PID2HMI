@@ -1,0 +1,14 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/Cargo.lock
+*.tsbuildinfo
+*.local
+
+# Override parent pid2hmi/.gitignore (*.json) for Tauri / Node / TypeScript config files
+!package.json
+!package-lock.json
+!tsconfig.json
+!src-tauri/tauri.conf.json
+!src-tauri/capabilities/default.json

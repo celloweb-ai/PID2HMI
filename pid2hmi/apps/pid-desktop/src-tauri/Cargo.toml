@@ -1,0 +1,42 @@
+[package]
+name = "pid-desktop"
+version = "0.4.0"
+edition = "2021"
+publish = false
+description = "PID2HMI Desktop — Interface moderna Tauri v2 + React com motor 100% Rust para conversão de P&ID em telas HMI"
+
+[workspace]
+
+[lib]
+name = "pid_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+default = []
+# Habilita OCR nativo via oar-ocr (Apache-2.0) com PP-OCRv5 + PP-LCNet_x1_0_textline_ori.
+ocr = ["pid-ocr/oar-ocr"]
+
+[dependencies]
+tauri = { version = "2", features = [] }
+rfd = "0.15"
+tokio = { version = "1", features = ["rt", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1"
+pdf_oxide = "0.3.78"
+pid-dxf = { path = "../../../crates/pid-dxf" }
+pid-isa = { path = "../../../crates/pid-isa" }
+pid-model = { path = "../../../crates/pid-model" }
+pid-dexpi = { path = "../../../crates/pid-dexpi" }
+pid-ocr = { path = "../../../crates/pid-ocr" }
+pid-report = { path = "../../../crates/pid-report" }
+pid-tags = { path = "../../../crates/pid-tags" }
+hmi-core = { path = "../../../crates/hmi-core" }
+hmi-export-fuxa = { path = "../../../crates/hmi-export-fuxa" }
+hmi-export-pivision = { path = "../../../crates/hmi-export-pivision" }
+hmi-export-rapidscada = { path = "../../../crates/hmi-export-rapidscada" }
+hmi-export-svg = { path = "../../../crates/hmi-export-svg" }
+hmi-export-jointjs = { path = "../../../crates/hmi-export-jointjs" }
