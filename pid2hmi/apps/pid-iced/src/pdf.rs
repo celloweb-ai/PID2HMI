@@ -134,6 +134,7 @@ fn emit(
             unit: String::new(),
             description: String::new(),
             alarms: None,
+            assignment_source: String::new(),
             decision: "pending".into(),
             layer: format!("PDF page {} — pt, top-left", s.page),
             handle: String::new(),

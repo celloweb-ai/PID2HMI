@@ -7,7 +7,7 @@ mod quality;
 mod symbols;
 mod tags_ui;
 
-use domain::{Catalog, Mapping, Project};
+use domain::{AutoAssignOptions, AutoAssignReport, Catalog, Mapping, Project};
 use export::{ExportTarget, ALL_TARGETS};
 use iced::widget::{
     button, canvas, checkbox, column, container, image, row, scrollable, text, text_input, Column,
@@ -85,6 +85,9 @@ enum Msg {
     Confirm,
     Cancel,
     Expand(bool),
+    ToggleAutoAssign(bool),
+    ToggleIsaHeuristic(bool),
+    AutoAssignNow,
     Map,
     Accepted(bool),
     ExportSelectTarget(ExportTarget),
@@ -119,6 +122,9 @@ struct App {
     events: Vec<String>,
     busy: bool,
     staged: Option<Project>,
+    staged_report: Option<AutoAssignReport>,
+    auto_assign_on_import: bool,
+    allow_isa_heuristic: bool,
     expand: bool,
     accepted_only: bool,
     export_target: ExportTarget,
@@ -147,6 +153,9 @@ impl Default for App {
             events: vec![],
             busy: false,
             staged: None,
+            staged_report: None,
+            auto_assign_on_import: true,
+            allow_isa_heuristic: true,
             expand: false,
             accepted_only: true,
             export_target: ExportTarget::FuxaSvg,
@@ -180,6 +189,44 @@ impl App {
     fn log(&mut self, message: String) {
         self.status = message.clone();
         self.events.push(message);
+    }
+    fn auto_assign_options(&self) -> AutoAssignOptions {
+        AutoAssignOptions {
+            allow_isa_heuristic: self.allow_isa_heuristic,
+            expand_registry_multiple: self.expand,
+        }
+    }
+    fn stage_imported_project(&mut self, project: Project) {
+        if self.auto_assign_on_import {
+            let options = self.auto_assign_options();
+            let (assigned, report) = domain::auto_assign_hmi_and_units(
+                &project,
+                &self.tags_ui.db,
+                &self.registry,
+                &self.catalog,
+                &options,
+            );
+            self.staged = Some(assigned);
+            self.staged_report = Some(report);
+        } else {
+            self.staged = Some(project);
+            self.staged_report = None;
+        }
+    }
+    fn assignment_source_label(&self, src: &str) -> String {
+        if src.is_empty() {
+            return "—".into();
+        }
+        src.split('+')
+            .map(|part| match part {
+                "tag_db" => self.t("Tag DB", "Base de Tags"),
+                "registry" => self.t("Registry", "Registro"),
+                "isa_heuristic" => "ISA-5.1",
+                "manual" => self.t("Manual", "Manual"),
+                other => other,
+            })
+            .collect::<Vec<_>>()
+            .join(" + ")
     }
     fn refresh_preview(&mut self) -> Task<Msg> {
         let layout = preview::build_layout(&self.project);
@@ -249,6 +296,46 @@ impl App {
                 self.preview.clear_overlay();
             }
             Msg::Expand(b) => self.expand = b,
+            Msg::ToggleAutoAssign(b) => self.auto_assign_on_import = b,
+            Msg::ToggleIsaHeuristic(b) => self.allow_isa_heuristic = b,
+            Msg::AutoAssignNow => {
+                if !self.busy && self.staged.is_none() && !self.project.instruments.is_empty() {
+                    let options = self.auto_assign_options();
+                    let (assigned, report) = domain::auto_assign_hmi_and_units(
+                        &self.project,
+                        &self.tags_ui.db,
+                        &self.registry,
+                        &self.catalog,
+                        &options,
+                    );
+                    let msg = if self.pt {
+                        format!(
+                            "Atribuição automática pronta: {}/{} funções HMI, {}/{} unidades (Base: {} · Registro: {} · ISA-5.1: {}). Confirme a substituição.",
+                            report.functions_assigned,
+                            report.total,
+                            report.units_assigned,
+                            report.total,
+                            report.from_tag_db,
+                            report.from_registry,
+                            report.from_isa_heuristic,
+                        )
+                    } else {
+                        format!(
+                            "Auto-assignment preview ready: {}/{} HMI functions, {}/{} units (Tag DB: {} · Registry: {} · ISA-5.1: {}). Confirm replacement.",
+                            report.functions_assigned,
+                            report.total,
+                            report.units_assigned,
+                            report.total,
+                            report.from_tag_db,
+                            report.from_registry,
+                            report.from_isa_heuristic,
+                        )
+                    };
+                    self.staged = Some(assigned);
+                    self.staged_report = Some(report);
+                    self.log(msg);
+                }
+            }
             Msg::Accepted(b) => self.accepted_only = b,
             Msg::Decision(d) => {
                 if let Some(n) = self.selected {
@@ -273,7 +360,7 @@ impl App {
                 self.busy = false;
                 match result {
                     Ok(Some(p)) => {
-                        self.staged = Some(p);
+                        self.stage_imported_project(p);
                         self.log(self.t("PDF preview ready. Confirm replacement; spatial matches and compounds require review.", "Prévia PDF pronta. Confirme a substituição; associações espaciais e tags compostas exigem revisão.").into());
                     }
                     Ok(None) => {}
@@ -291,7 +378,7 @@ impl App {
                 self.busy = false;
                 match result {
                     Ok(Some(p)) => {
-                        self.staged = Some(p);
+                        self.stage_imported_project(p);
                         self.log(
                             self.t(
                                 "OCR (PP-OCRv5 + textline orientation) preview ready. Confirm replacement and review rotated tags.",
@@ -318,7 +405,7 @@ impl App {
                     Err(e) => self.log(e),
                     Ok(None) => {}
                     Ok(Some(LoadedPayload::Cad(project))) => {
-                        self.staged = Some(project);
+                        self.stage_imported_project(project);
                         self.log(
                             self.t(
                                 "CAD file parsed in background. Confirm replacement.",
@@ -352,6 +439,7 @@ impl App {
                     return Task::none();
                 }
                 if let Some(p) = self.staged.take() {
+                    self.staged_report = None;
                     self.project = p;
                     self.selected = None;
                     self.preview.reset_view();
@@ -366,14 +454,18 @@ impl App {
                     return self.refresh_preview();
                 }
             }
-            Msg::Cancel => self.staged = None,
+            Msg::Cancel => {
+                self.staged = None;
+                self.staged_report = None;
+            }
             Msg::Map => {
                 if !self.busy && self.staged.is_none() {
                     self.staged = Some(domain::enrich(&self.project, &self.registry, self.expand));
+                    self.staged_report = None;
                     self.log(
                         self.t(
-                            "Preview ready. Confirm replacement.",
-                            "Prévia pronta. Confirme a substituição.",
+                            "Registry mapping preview ready. Confirm replacement.",
+                            "Prévia de vínculos do registro pronta. Confirme a substituição.",
                         )
                         .into(),
                     );
@@ -907,14 +999,16 @@ impl App {
     }
     fn table(&self) -> Element<'_, Msg> {
         let mut table = column![row![
-            text("Tag").width(200),
-            text("Function Tag").width(200),
-            text(self.t("Unit / decision", "Unidade / decisão"))
+            text("Tag").width(180),
+            text("Function Tag").width(180),
+            text(self.t("Unit / decision", "Unidade / decisão")).width(200),
+            text(self.t("Source", "Origem"))
         ]
         .spacing(12)]
         .spacing(8);
         for (n, i) in self.project.instruments.iter().enumerate() {
-            if format!("{} {} {}", i.tag, i.function, i.unit)
+            let src_label = self.assignment_source_label(&i.assignment_source);
+            if format!("{} {} {} {}", i.tag, i.function, i.unit, src_label)
                 .to_lowercase()
                 .contains(&self.query.to_lowercase())
             {
@@ -923,13 +1017,24 @@ impl App {
                     "rejected" => self.t("Rejected", "Rejeitado"),
                     _ => self.t("Pending", "Pendente"),
                 };
+                let fn_display = if i.function.is_empty() {
+                    "—"
+                } else {
+                    i.function.as_str()
+                };
+                let unit_display = if i.unit.is_empty() {
+                    "—"
+                } else {
+                    i.unit.as_str()
+                };
                 table = table.push(
                     row![
                         button(text(&i.tag))
                             .on_press_maybe(self.staged.is_none().then_some(Msg::Select(n)))
-                            .width(200),
-                        text(&i.function).width(200),
-                        text(format!("{} / {}", i.unit, decision))
+                            .width(180),
+                        text(fn_display).width(180),
+                        text(format!("{unit_display} / {decision}")).width(200),
+                        text(src_label)
                     ]
                     .spacing(12),
                 );
@@ -1359,7 +1464,80 @@ impl App {
             )));
         }
         if let Some(p) = &self.staged {
-            body = body.push(container(column![text(format!("{}: {} · {}",self.t("Pending replacement — records", "Substituição pendente — registros"),p.instruments.len(),p.name)),text(p.instruments.iter().take(12).map(|i|i.tag.as_str()).collect::<Vec<_>>().join(", ")),text(self.t("Imported tags remain pending. No automatic HMI function or unit assignment.","Tags importadas ficam pendentes. Sem atribuição automática de função HMI ou unidade.")),row![button(self.t("Confirm replacement","Confirmar substituição")).on_press(Msg::Confirm),button(self.t("Cancel","Cancelar")).on_press(Msg::Cancel)].spacing(12)].spacing(10)).padding(16).style(container::rounded_box));
+            let sample = p
+                .instruments
+                .iter()
+                .take(8)
+                .map(|i| {
+                    if !i.function.is_empty() && !i.unit.is_empty() {
+                        format!("{} → {} [{}]", i.tag, i.function, i.unit)
+                    } else if !i.function.is_empty() {
+                        format!("{} → {}", i.tag, i.function)
+                    } else {
+                        i.tag.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let summary_line = if let Some(r) = &self.staged_report {
+                if self.pt {
+                    format!(
+                        "Atribuição automática: {}/{} funções HMI, {}/{} unidades (Base de Tags: {} · Registro: {} · ISA-5.1: {} · Sem atribuição: {}). Tags importadas permanecem pendentes para revisão de engenharia.",
+                        r.functions_assigned,
+                        r.total,
+                        r.units_assigned,
+                        r.total,
+                        r.from_tag_db,
+                        r.from_registry,
+                        r.from_isa_heuristic,
+                        r.unresolved,
+                    )
+                } else {
+                    format!(
+                        "Auto-assigned: {}/{} HMI functions, {}/{} units (Tag DB: {} · Registry: {} · ISA-5.1: {} · Unresolved: {}). Imported tags remain pending for engineering review.",
+                        r.functions_assigned,
+                        r.total,
+                        r.units_assigned,
+                        r.total,
+                        r.from_tag_db,
+                        r.from_registry,
+                        r.from_isa_heuristic,
+                        r.unresolved,
+                    )
+                }
+            } else {
+                self.t(
+                    "Imported tags remain pending for engineering review. Automatic assignment is disabled or registry-only preview.",
+                    "Tags importadas permanecem pendentes para revisão de engenharia. Atribuição automática desativada ou prévia somente do registro.",
+                )
+                .to_string()
+            };
+            body = body.push(
+                container(
+                    column![
+                        text(format!(
+                            "{}: {} · {}",
+                            self.t(
+                                "Pending replacement — records",
+                                "Substituição pendente — registros"
+                            ),
+                            p.instruments.len(),
+                            p.name
+                        )),
+                        text(sample),
+                        text(summary_line),
+                        row![
+                            button(self.t("Confirm replacement", "Confirmar substituição"))
+                                .on_press(Msg::Confirm),
+                            button(self.t("Cancel", "Cancelar")).on_press(Msg::Cancel)
+                        ]
+                        .spacing(12)
+                    ]
+                    .spacing(10),
+                )
+                .padding(16)
+                .style(container::rounded_box),
+            );
         }
         let content: Element<'_, Msg> = match self.page {
             Page::Overview => self.view_overview(),
@@ -1403,17 +1581,41 @@ impl App {
                         "Backend OCR opcional (oar-ocr PP-OCRv5 + PP-LCNet_x1_0_textline_ori): compile com `--features ocr` e defina PID2HMI_OCR_MODELS_DIR.",
                     )
                 }),
+                checkbox(self.auto_assign_on_import)
+                    .label(self.t(
+                        "Auto-assign HMI function & unit on import (Tag DB → HMI Registry → ISA-5.1)",
+                        "Atribuir função HMI e unidade automaticamente ao importar (Base de Tags → Registro HMI → ISA-5.1)"
+                    ))
+                    .on_toggle(Msg::ToggleAutoAssign),
+                checkbox(self.allow_isa_heuristic)
+                    .label(self.t(
+                        "Allow ISA-5.1 heuristic fallback when tag is not in Tag DB or HMI Registry",
+                        "Permitir heurística ISA-5.1 quando o tag não constar na Base de Tags nem no Registro HMI"
+                    ))
+                    .on_toggle(Msg::ToggleIsaHeuristic),
                 text(self.t(
-                    "Tags remain candidates. Function and unit are not inferred.",
-                    "Tags permanecem candidatas. Função e unidade não são inferidas."
+                    "Priority: Tag Database → Active HMI Registry → ISA-5.1 heuristic (analog default units validated against catalog). All imported tags remain pending for engineering review.",
+                    "Prioridade: Base de Tags → Registro HMI ativo → heurística ISA-5.1 (unidades analógicas padrão validadas no catálogo). Todas as tags importadas permanecem pendentes para revisão de engenharia."
                 ))
             ]
-            .spacing(18)
+            .spacing(16)
             .into(),
             Page::Review => {
                 let mut c = column![
-                    text_input(self.t("Search tags", "Buscar tags"), &self.query)
-                        .on_input(Msg::Search),
+                    row![
+                        text_input(self.t("Search tags", "Buscar tags"), &self.query)
+                            .on_input(Msg::Search)
+                            .width(Length::Fill),
+                        button(self.t(
+                            "Auto-assign HMI & units",
+                            "Atribuir HMI e unidades"
+                        ))
+                        .on_press_maybe(
+                            (ready && !self.project.instruments.is_empty())
+                                .then_some(Msg::AutoAssignNow)
+                        )
+                    ]
+                    .spacing(12),
                     self.table()
                 ]
                 .spacing(14);
@@ -1422,6 +1624,22 @@ impl App {
                         .push(text(format!(
                             "{} · {} · handle {} · X={:?} Y={:?}",
                             i.tag, i.layer, i.handle, i.x, i.y
+                        )))
+                        .push(text(format!(
+                            "Function Tag: {} · {}: {} · {}: {}",
+                            if i.function.is_empty() {
+                                "—"
+                            } else {
+                                i.function.as_str()
+                            },
+                            self.t("Unit", "Unidade"),
+                            if i.unit.is_empty() {
+                                "—"
+                            } else {
+                                i.unit.as_str()
+                            },
+                            self.t("Assignment source", "Origem da atribuição"),
+                            self.assignment_source_label(&i.assignment_source)
                         )))
                         .push(
                             row![
@@ -1508,15 +1726,21 @@ impl App {
             Page::Mapping => {
                 let mut c = column![
                     text(self.t(
-                        "Active rows only; no heuristics. Existing mappings preserved.",
-                        "Somente ativos; sem heurística. Vínculos existentes preservados."
+                        "Existing mappings are preserved. Run automatic assignment (Tag DB → Registry → ISA-5.1) or strict Registry-only mapping.",
+                        "Vínculos existentes são preservados. Execute a atribuição automática (Base de Tags → Registro → ISA-5.1) ou mapeamento estrito somente pelo Registro."
                     )),
                     checkbox(self.expand)
                         .label(self.t(
                             "Expand multiple function/unit pairs",
                             "Expandir múltiplos pares função/unidade"
                         ))
-                        .on_toggle(Msg::Expand)
+                        .on_toggle(Msg::Expand),
+                    checkbox(self.allow_isa_heuristic)
+                        .label(self.t(
+                            "Allow ISA-5.1 heuristic fallback when not found in Tag DB / Registry",
+                            "Permitir heurística ISA-5.1 quando não encontrado na Base de Tags / Registro"
+                        ))
+                        .on_toggle(Msg::ToggleIsaHeuristic)
                 ]
                 .spacing(12);
                 for i in self
@@ -1525,19 +1749,72 @@ impl App {
                     .iter()
                     .filter(|i| i.function.is_empty())
                 {
+                    let db_match = self.tags_ui.db.get(&i.tag).filter(|r| {
+                        !matches!(
+                            r.status,
+                            pid_tags::TagStatus::Struck | pid_tags::TagStatus::Future
+                        )
+                    });
                     let matches = domain::candidates(&i.tag, &self.registry)
                         .iter()
                         .map(|m| format!("{} [{}]", m.function_tag_norm, m.unit_canonical))
                         .collect::<Vec<_>>()
                         .join("; ");
-                    c = c.push(text(format!("{} → {}", i.tag, matches)));
+                    let preview_label = if let Some(rec) = db_match {
+                        let fn_part = rec
+                            .function_tag()
+                            .map(str::to_string)
+                            .or_else(|| {
+                                self.allow_isa_heuristic
+                                    .then(|| domain::infer_isa_hmi_function(&i.tag))
+                                    .flatten()
+                            })
+                            .unwrap_or_else(|| "—".into());
+                        let unit_part = self
+                            .catalog
+                            .normalize(&rec.engineering_unit)
+                            .unwrap_or_else(|| rec.engineering_unit.trim().to_string());
+                        if unit_part.is_empty() {
+                            format!("{fn_part} ({})", self.t("Tag DB", "Base de Tags"))
+                        } else {
+                            format!(
+                                "{fn_part} [{unit_part}] ({})",
+                                self.t("Tag DB", "Base de Tags")
+                            )
+                        }
+                    } else if !matches.is_empty() {
+                        matches
+                    } else if self.allow_isa_heuristic {
+                        match (
+                            domain::infer_isa_hmi_function(&i.tag),
+                            domain::infer_isa_default_unit(&i.tag, &self.catalog),
+                        ) {
+                            (Some(f), Some(u)) => format!("{f} [{u}] (ISA-5.1)"),
+                            (Some(f), None) => format!("{f} (ISA-5.1)"),
+                            _ => "—".into(),
+                        }
+                    } else {
+                        "—".into()
+                    };
+                    c = c.push(text(format!("{} → {}", i.tag, preview_label)));
                 }
                 c.push(
-                    button(self.t(
-                        "Prepare mapping preview",
-                        "Preparar prévia de vínculos",
-                    ))
-                    .on_press_maybe(ready.then_some(Msg::Map)),
+                    row![
+                        button(self.t(
+                            "Auto-assign (Tag DB → Registry → ISA-5.1)",
+                            "Atribuir automaticamente (Base → Registro → ISA-5.1)"
+                        ))
+                        .on_press_maybe(
+                            (ready && !self.project.instruments.is_empty())
+                                .then_some(Msg::AutoAssignNow)
+                        ),
+                        button(self.t(
+                            "Prepare registry-only preview",
+                            "Preparar prévia somente do registro",
+                        ))
+                        .on_press_maybe(ready.then_some(Msg::Map))
+                    ]
+                    .spacing(12),
                 )
                 .into()
             }

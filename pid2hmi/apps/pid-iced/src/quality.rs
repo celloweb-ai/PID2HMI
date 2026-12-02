@@ -206,6 +206,7 @@ mod tests {
             unit: unit.into(),
             description: String::new(),
             alarms: None,
+            assignment_source: String::new(),
             decision: decision.into(),
             layer: "INSTRUMENTS".into(),
             handle: "1A".into(),

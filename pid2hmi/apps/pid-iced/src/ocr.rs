@@ -68,6 +68,7 @@ pub fn candidates_to_project(name: String, candidates: &[OcrTagCandidate]) -> Pr
                 unit: String::new(),
                 description: String::new(),
                 alarms: None,
+                assignment_source: String::new(),
                 decision: "pending".to_string(),
                 layer: if cand.rotated {
                     "OCR_ROTATED".to_string()
