@@ -81,9 +81,9 @@ mod tests {
         let d = SymbolDictionary::with_all();
         assert!(d
             .find_by_id("P06")
-            .map_or(false, |s| s.isa_letters.contains("PSV")));
+            .is_some_and(|s| s.isa_letters.contains("PSV")));
         assert!(d
             .find_by_id("P07")
-            .map_or(false, |s| s.isa_letters.contains("PCV")));
+            .is_some_and(|s| s.isa_letters.contains("PCV")));
     }
 }
