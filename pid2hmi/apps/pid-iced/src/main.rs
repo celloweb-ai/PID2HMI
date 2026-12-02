@@ -1,10 +1,16 @@
 mod domain;
 mod pdf;
+mod preview;
+mod quality;
+
 use domain::{Catalog, Mapping, Project};
 use iced::widget::{
-    button, checkbox, column, container, row, scrollable, text, text_input, Column,
+    button, canvas, checkbox, column, container, row, scrollable, text, text_input, Column,
 };
 use iced::{Element, Length, Task, Theme};
+use preview::{PreviewCanvas, PreviewEvent, PreviewLayout, PreviewState, RenderedSvg};
+use quality::{QualityReport, UnitConflictKind};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Page {
@@ -51,6 +57,7 @@ enum Msg {
     Search(String),
     Name(String),
     Select(usize),
+    InspectInReview(usize),
     Decision(&'static str),
     Open(Kind),
     Loaded(Kind, Result<Option<(String, String)>, String>),
@@ -63,6 +70,15 @@ enum Msg {
     Save,
     Accepted(bool),
     Saved(Result<bool, String>),
+    Preview(PreviewEvent),
+    PreviewZoomIn,
+    PreviewZoomOut,
+    PreviewResetView,
+    PreviewToggleLayer(String),
+    PreviewToggleSvg(bool),
+    PreviewToggleVectors(bool),
+    PreviewToggleGrid(bool),
+    PreviewSvgRendered(u64, Result<RenderedSvg, String>),
 }
 struct App {
     page: Page,
@@ -79,6 +95,8 @@ struct App {
     staged: Option<Project>,
     expand: bool,
     accepted_only: bool,
+    preview: PreviewState,
+    preview_layout: Arc<PreviewLayout>,
 }
 impl Default for App {
     fn default() -> Self {
@@ -97,6 +115,8 @@ impl Default for App {
             staged: None,
             expand: false,
             accepted_only: true,
+            preview: PreviewState::default(),
+            preview_layout: Arc::new(PreviewLayout::default()),
         }
     }
 }
@@ -119,17 +139,58 @@ impl App {
         self.status = message.clone();
         self.events.push(message);
     }
+    fn refresh_preview(&mut self) -> Task<Msg> {
+        let layout = preview::build_layout(&self.project);
+        self.preview.sync_layers(&layout.layers);
+        self.preview.clear_all_caches();
+        let svg = preview::build_preview_svg(&layout, &self.preview.hidden_layers, self.dark);
+        self.preview.svg_source = svg.clone();
+        self.preview.svg_error = None;
+        self.preview_layout = Arc::new(layout);
+
+        if self.project.instruments.is_empty() {
+            self.preview.rendered_svg = None;
+            self.preview.rendering_svg = false;
+            return Task::none();
+        }
+
+        let revision = self.preview.next_revision();
+        self.preview.rendering_svg = true;
+        Task::perform(
+            preview::rasterize_svg_async(revision, svg, 1280),
+            |(r, res)| Msg::PreviewSvgRendered(r, res),
+        )
+    }
     fn update(&mut self, message: Msg) -> Task<Msg> {
         match message {
             Msg::Nav(p) => {
                 self.page = p;
                 self.query.clear();
+                if p == Page::Preview
+                    && !self.project.instruments.is_empty()
+                    && self.preview.rendered_svg.is_none()
+                    && !self.preview.rendering_svg
+                {
+                    return self.refresh_preview();
+                }
             }
             Msg::Language => self.pt = !self.pt,
-            Msg::Theme => self.dark = !self.dark,
+            Msg::Theme => {
+                self.dark = !self.dark;
+                return self.refresh_preview();
+            }
             Msg::Search(s) => self.query = s,
             Msg::Name(s) => self.project.name = s,
-            Msg::Select(n) => self.selected = Some(n),
+            Msg::Select(n) => {
+                self.selected = Some(n);
+                self.preview.clear_overlay();
+            }
+            Msg::InspectInReview(n) => {
+                self.selected = Some(n);
+                self.page = Page::Review;
+                self.query.clear();
+                self.preview.clear_overlay();
+            }
             Msg::Expand(b) => self.expand = b,
             Msg::Accepted(b) => self.accepted_only = b,
             Msg::Decision(d) => {
@@ -141,6 +202,7 @@ impl App {
                         "{}: {d}",
                         self.t("Review decision", "Decisão de revisão")
                     ));
+                    return self.refresh_preview();
                 }
             }
             Msg::OpenPdf => {
@@ -191,9 +253,9 @@ impl App {
                                 }),
                         };
                         match result {
-       Ok(()) => self.log(self.t("Loaded. DXF requires confirmation; replacing catalog clears registry, not project mappings.", "Carregado. DXF exige confirmação; substituir catálogo limpa o registro, não vínculos do projeto.").into()),
-       Err(e) => self.log(e),
-      }
+                            Ok(()) => self.log(self.t("Loaded. DXF requires confirmation; replacing catalog clears registry, not project mappings.", "Carregado. DXF exige confirmação; substituir catálogo limpa o registro, não vínculos do projeto.").into()),
+                            Err(e) => self.log(e),
+                        }
                     }
                 }
             }
@@ -204,6 +266,7 @@ impl App {
                 if let Some(p) = self.staged.take() {
                     self.project = p;
                     self.selected = None;
+                    self.preview.reset_view();
                     self.page = Page::Review;
                     self.log(
                         self.t(
@@ -212,6 +275,7 @@ impl App {
                         )
                         .into(),
                     );
+                    return self.refresh_preview();
                 }
             }
             Msg::Cancel => self.staged = None,
@@ -253,6 +317,67 @@ impl App {
                     Err(e) => self.log(e),
                 }
             }
+            Msg::Preview(event) => match event {
+                PreviewEvent::Pan(delta) => self.preview.apply_pan(delta),
+                PreviewEvent::ZoomAt {
+                    factor,
+                    anchor,
+                    bounds,
+                } => self.preview.apply_zoom_at(factor, anchor, bounds),
+                PreviewEvent::Select(idx) => {
+                    self.selected = Some(idx);
+                    self.preview.clear_overlay();
+                }
+            },
+            Msg::PreviewZoomIn => self.preview.apply_zoom_centered(1.25),
+            Msg::PreviewZoomOut => self.preview.apply_zoom_centered(1.0 / 1.25),
+            Msg::PreviewResetView => self.preview.reset_view(),
+            Msg::PreviewToggleLayer(layer) => {
+                self.preview.toggle_layer(&layer);
+                let svg = preview::build_preview_svg(
+                    &self.preview_layout,
+                    &self.preview.hidden_layers,
+                    self.dark,
+                );
+                self.preview.svg_source = svg.clone();
+                if !self.project.instruments.is_empty() {
+                    let revision = self.preview.next_revision();
+                    self.preview.rendering_svg = true;
+                    return Task::perform(
+                        preview::rasterize_svg_async(revision, svg, 1280),
+                        |(r, res)| Msg::PreviewSvgRendered(r, res),
+                    );
+                }
+            }
+            Msg::PreviewToggleSvg(show) => {
+                self.preview.show_svg_backdrop = show;
+                self.preview.clear_all_caches();
+            }
+            Msg::PreviewToggleVectors(show) => {
+                self.preview.show_vector_layers = show;
+                self.preview.clear_all_caches();
+            }
+            Msg::PreviewToggleGrid(show) => {
+                self.preview.show_grid = show;
+                self.preview.clear_all_caches();
+            }
+            Msg::PreviewSvgRendered(rev, result) => {
+                if rev != self.preview.svg_revision {
+                    return Task::none();
+                }
+                self.preview.rendering_svg = false;
+                match result {
+                    Ok(rendered) => {
+                        self.preview.rendered_svg = Some(rendered);
+                        self.preview.svg_error = None;
+                        self.preview.clear_svg_cache();
+                    }
+                    Err(e) => {
+                        self.preview.rendered_svg = None;
+                        self.preview.svg_error = Some(e);
+                    }
+                }
+            }
         }
         Task::none()
     }
@@ -287,6 +412,387 @@ impl App {
             }
         }
         table.into()
+    }
+    fn view_overview(&self) -> Element<'_, Msg> {
+        let accepted = self
+            .project
+            .instruments
+            .iter()
+            .filter(|i| i.decision == "accepted")
+            .count();
+        let pending = self
+            .project
+            .instruments
+            .iter()
+            .filter(|i| i.decision != "accepted" && i.decision != "rejected")
+            .count();
+        column![
+            text(format!(
+                "{}: {}",
+                self.t("Project", "Projeto"),
+                if self.project.name.is_empty() {
+                    self.t("(unnamed)", "(sem nome)")
+                } else {
+                    self.project.name.as_str()
+                }
+            )),
+            text(format!(
+                "{}: {}",
+                self.t("Instruments", "Instrumentos"),
+                self.project.instruments.len()
+            ))
+            .size(24),
+            row![
+                text(format!("{}: {accepted}", self.t("Accepted", "Aceitos"))),
+                text(format!("{}: {pending}", self.t("Pending", "Pendentes"))),
+                text(format!(
+                    "{}: {}",
+                    self.t("Registry rows", "Linhas do registro"),
+                    self.registry.len()
+                )),
+                text(format!(
+                    "{}: {}",
+                    self.t("Unit catalog", "Catálogo de unidades"),
+                    self.catalog.units.len()
+                )),
+            ]
+            .spacing(20),
+            text(self.t(
+                "Source → parser → review → registry → explicit HMI mapping → graphical SVG preview → export",
+                "Origem → parser → revisão → registro → vínculo HMI explícito → prévia gráfica SVG → exportação"
+            )),
+            text(self.t(
+                "Semantic ISA validation and commissioning require independent engineering sign-off.",
+                "Validação semântica ISA e comissionamento exigem aprovação independente de engenharia."
+            ))
+        ]
+        .spacing(18)
+        .into()
+    }
+    fn view_quality(&self) -> Element<'_, Msg> {
+        let report = QualityReport::compute(&self.project, &self.registry, &self.catalog);
+        let mut c = column![
+            text(self.t(
+                "Engineering review & data quality metrics (live from current project, registry and unit catalog).",
+                "Métricas reais de revisão e qualidade (calculadas do projeto, registro HMI e catálogo atuais)."
+            )),
+            row![
+                container(column![
+                    text(self.t("Total tags", "Total de tags")).size(12),
+                    text(format!("{}", report.total)).size(24),
+                ])
+                .padding(12)
+                .style(container::rounded_box),
+                container(column![
+                    text(self.t("Accepted", "Aceitos")).size(12),
+                    text(format!(
+                        "{} ({:.1}%)",
+                        report.accepted,
+                        report.accepted_pct()
+                    ))
+                    .size(22),
+                ])
+                .padding(12)
+                .style(container::rounded_box),
+                container(column![
+                    text(self.t("Rejected", "Rejeitados")).size(12),
+                    text(format!(
+                        "{} ({:.1}%)",
+                        report.rejected,
+                        report.rejected_pct()
+                    ))
+                    .size(22),
+                ])
+                .padding(12)
+                .style(container::rounded_box),
+                container(column![
+                    text(self.t("Pending", "Pendentes")).size(12),
+                    text(format!(
+                        "{} ({:.1}%)",
+                        report.pending,
+                        report.pending_pct()
+                    ))
+                    .size(22),
+                ])
+                .padding(12)
+                .style(container::rounded_box),
+            ]
+            .spacing(12),
+            row![
+                container(column![
+                    text(self.t("Mapped HMI functions", "Funções HMI vinculadas")).size(12),
+                    text(format!(
+                        "{} ({:.1}%)",
+                        report.mapped,
+                        report.mapped_pct()
+                    ))
+                    .size(20),
+                ])
+                .padding(12)
+                .style(container::rounded_box),
+                container(column![
+                    text(self.t("Orphan tags (no HMI function)", "Tags órfãs (sem função HMI)"))
+                        .size(12),
+                    text(format!(
+                        "{} ({} {})",
+                        report.orphans.len(),
+                        report.orphans_missing_in_registry,
+                        self.t("absent from CSV", "ausentes no CSV")
+                    ))
+                    .size(20),
+                ])
+                .padding(12)
+                .style(container::rounded_box),
+                container(column![
+                    text(self.t("Unit conflicts / alerts", "Conflitos / alertas de unidade"))
+                        .size(12),
+                    text(format!("{}", report.unit_conflicts.len())).size(20),
+                ])
+                .padding(12)
+                .style(container::rounded_box),
+            ]
+            .spacing(12),
+        ]
+        .spacing(16);
+
+        c = c.push(
+            text(format!(
+                "{} ({})",
+                self.t("Orphan tags", "Tags órfãs"),
+                report.orphans.len()
+            ))
+            .size(18),
+        );
+        if report.orphans.is_empty() {
+            c = c.push(text(self.t(
+                "No orphan tags in current project.",
+                "Nenhuma tag órfã no projeto atual.",
+            )));
+        } else {
+            for orphan in report.orphans.into_iter().take(40) {
+                let badge = if orphan.missing_in_registry {
+                    self.t(
+                        "not in active CSV registry",
+                        "ausente no registro CSV ativo",
+                    )
+                } else if report.registry_loaded {
+                    self.t(
+                        "unmapped (candidates in CSV)",
+                        "sem vínculo (candidatas no CSV)",
+                    )
+                } else {
+                    self.t(
+                        "unmapped (no CSV loaded)",
+                        "sem vínculo (CSV não carregado)",
+                    )
+                };
+                c = c.push(
+                    row![
+                        button(text(orphan.tag))
+                            .on_press(Msg::InspectInReview(orphan.index))
+                            .width(180),
+                        text(orphan.layer).width(160),
+                        text(badge),
+                    ]
+                    .spacing(12),
+                );
+            }
+        }
+
+        c = c.push(
+            text(format!(
+                "{} ({})",
+                self.t("Unit conflicts", "Conflitos de unidade"),
+                report.unit_conflicts.len()
+            ))
+            .size(18),
+        );
+        if report.unit_conflicts.is_empty() {
+            c = c.push(text(self.t(
+                "No unit conflicts detected.",
+                "Nenhum conflito de unidade detectado.",
+            )));
+        } else {
+            for conflict in report.unit_conflicts.into_iter().take(40) {
+                let detail = match &conflict.kind {
+                    UnitConflictKind::UnknownOrNonCanonical {
+                        assigned,
+                        canonical: Some(canon),
+                    } => format!(
+                        "{}: '{}' → '{}'",
+                        self.t("Non-canonical unit", "Unidade não canônica"),
+                        assigned,
+                        canon
+                    ),
+                    UnitConflictKind::UnknownOrNonCanonical {
+                        assigned,
+                        canonical: None,
+                    } => format!(
+                        "{}: '{}'",
+                        self.t("Unit outside catalog", "Unidade fora do catálogo"),
+                        assigned
+                    ),
+                    UnitConflictKind::RegistryAmbiguity { units } => format!(
+                        "{}: {}",
+                        self.t(
+                            "Multiple active units in registry",
+                            "Múltiplas unidades ativas no registro"
+                        ),
+                        units.join(" vs ")
+                    ),
+                    UnitConflictKind::RegistryMismatch {
+                        assigned,
+                        registry_units,
+                    } => format!(
+                        "{}: '{}' ≠ [{}]",
+                        self.t(
+                            "Assigned unit differs from registry",
+                            "Unidade atribuída diverge do registro"
+                        ),
+                        assigned,
+                        registry_units.join(", ")
+                    ),
+                    UnitConflictKind::MissingUnitOnAccepted => self
+                        .t(
+                            "Accepted tag without engineering unit",
+                            "Tag aceita sem unidade de engenharia",
+                        )
+                        .to_string(),
+                };
+                c = c.push(
+                    row![
+                        button(text(conflict.tag))
+                            .on_press(Msg::InspectInReview(conflict.index))
+                            .width(180),
+                        text(conflict.function).width(160),
+                        text(detail),
+                    ]
+                    .spacing(12),
+                );
+            }
+        }
+
+        c.into()
+    }
+    fn view_preview(&self) -> Element<'_, Msg> {
+        if self.project.instruments.is_empty() {
+            return column![
+                text(self.t(
+                    "Interactive SVG + Canvas preview (resvg 0.50.0 + per-layer iced::widget::canvas::Cache).",
+                    "Prévia gráfica interativa SVG + Canvas (resvg 0.50.0 + iced::widget::canvas::Cache por camada)."
+                )),
+                text(self.t(
+                    "Import a DXF or PDF file and confirm the project to inspect layers, pan/zoom and rendered SVG.",
+                    "Importe um arquivo DXF ou PDF e confirme o projeto para inspecionar camadas, pan/zoom e SVG renderizado."
+                ))
+            ]
+            .spacing(14)
+            .into();
+        }
+
+        let render_info = if self.preview.rendering_svg {
+            self.t("Rendering SVG via resvg…", "Renderizando SVG via resvg…")
+                .to_string()
+        } else if let Some(err) = &self.preview.svg_error {
+            format!("SVG error: {err}")
+        } else if let Some(rendered) = &self.preview.rendered_svg {
+            format!(
+                "resvg {}×{} px · zoom {:.0}%",
+                rendered.width,
+                rendered.height,
+                self.preview.zoom * 100.0
+            )
+        } else {
+            format!("zoom {:.0}%", self.preview.zoom * 100.0)
+        };
+
+        let toolbar = row![
+            button(text("+")).on_press(Msg::PreviewZoomIn),
+            button(text("−")).on_press(Msg::PreviewZoomOut),
+            button(text(self.t("Reset", "Resetar"))).on_press(Msg::PreviewResetView),
+            checkbox(self.preview.show_svg_backdrop)
+                .label(self.t("SVG (resvg)", "SVG (resvg)"))
+                .on_toggle(Msg::PreviewToggleSvg),
+            checkbox(self.preview.show_vector_layers)
+                .label(self.t("Vector layers", "Camadas vetoriais"))
+                .on_toggle(Msg::PreviewToggleVectors),
+            checkbox(self.preview.show_grid)
+                .label(self.t("Grid", "Grade"))
+                .on_toggle(Msg::PreviewToggleGrid),
+            text(render_info),
+        ]
+        .spacing(12);
+
+        let mut layer_row = row![text(self.t("Layers:", "Camadas:"))].spacing(10);
+        for layer in &self.preview_layout.layers {
+            let visible = self.preview.is_layer_visible(layer);
+            let layer_name = layer.clone();
+            layer_row = layer_row.push(
+                checkbox(visible)
+                    .label(layer.as_str())
+                    .on_toggle(move |_| Msg::PreviewToggleLayer(layer_name.clone())),
+            );
+        }
+
+        let canvas_widget = canvas(PreviewCanvas {
+            state: &self.preview,
+            layout: Arc::clone(&self.preview_layout),
+            selected: self.selected,
+            dark: self.dark,
+        })
+        .width(Length::Fill)
+        .height(Length::Fixed(480.0));
+
+        let mut out = column![
+            toolbar,
+            layer_row,
+            container(Element::from(canvas_widget).map(Msg::Preview))
+                .padding(4)
+                .style(container::rounded_box),
+            text(self.t(
+                "Drag to pan · Mouse wheel to zoom · Click an instrument bubble to select.",
+                "Arraste para mover (pan) · Roda do mouse para zoom · Clique em uma bolha para selecionar."
+            ))
+            .size(12),
+        ]
+        .spacing(12);
+
+        if let Some(idx) = self.selected {
+            if let Some(inst) = self.project.instruments.get(idx) {
+                let ready = !self.busy && self.staged.is_none();
+                out = out.push(
+                    container(
+                        row![
+                            text(format!(
+                                "{} · {} · {} [{}] · ({:?}, {:?}) · {}",
+                                inst.tag,
+                                inst.layer,
+                                if inst.function.is_empty() {
+                                    "—"
+                                } else {
+                                    inst.function.as_str()
+                                },
+                                inst.unit,
+                                inst.x,
+                                inst.y,
+                                inst.decision
+                            ))
+                            .width(Length::Fill),
+                            button(self.t("Accept", "Aceitar"))
+                                .on_press_maybe(ready.then_some(Msg::Decision("accepted"))),
+                            button(self.t("Reject", "Rejeitar"))
+                                .on_press_maybe(ready.then_some(Msg::Decision("rejected"))),
+                            button(self.t("Review", "Revisar")).on_press(Msg::InspectInReview(idx)),
+                        ]
+                        .spacing(10),
+                    )
+                    .padding(10)
+                    .style(container::rounded_box),
+                );
+            }
+        }
+
+        out.into()
     }
     fn view(&self) -> Element<'_, Msg> {
         let ready = !self.busy && self.staged.is_none();
@@ -332,44 +838,180 @@ impl App {
             body = body.push(container(column![text(format!("{}: {} · {}",self.t("Pending replacement — records", "Substituição pendente — registros"),p.instruments.len(),p.name)),text(p.instruments.iter().take(12).map(|i|i.tag.as_str()).collect::<Vec<_>>().join(", ")),text(self.t("Imported tags remain pending. No automatic HMI function or unit assignment.","Tags importadas ficam pendentes. Sem atribuição automática de função HMI ou unidade.")),row![button(self.t("Confirm replacement","Confirmar substituição")).on_press(Msg::Confirm),button(self.t("Cancel","Cancelar")).on_press(Msg::Cancel)].spacing(12)].spacing(10)).padding(16).style(container::rounded_box));
         }
         let content: Element<'_, Msg> = match self.page {
-   Page::Overview | Page::Quality => {
-    let accepted = self.project.instruments.iter().filter(|i|i.decision == "accepted").count();
-    column![text(format!("{}: {}",self.t("Project","Projeto"),self.project.name)),text(format!("{}: {}",self.t("Instruments","Instrumentos"),self.project.instruments.len())).size(24),text(format!("{}: {accepted}",self.t("Accepted","Aceitos"))),text(self.t("Source → parser → review → registry → explicit HMI mapping → JSON", "Origem → parser → revisão → registro → vínculo HMI explícito → JSON")),text(self.t("Semantic ISA validation and commissioning are not evaluated.", "Validação semântica ISA e comissionamento não avaliados."))].spacing(20).into()
-   },
-   Page::Projects => column![text_input(self.t("Project name","Nome do projeto"),&self.project.name).on_input(Msg::Name),text(self.t("One in-memory project. Save JSON before replacing it.","Um projeto em memória. Salve JSON antes de substituí-lo."))].spacing(12).into(),
-   Page::Import => column![text(self.t("Local UTF-8 ASCII DXF, up to 2 MB; no BLOCKS section.","DXF ASCII UTF-8 local, até 2 MB; sem seção BLOCKS.")),button(self.t("Choose DXF file","Selecionar arquivo DXF")).on_press_maybe(ready.then_some(Msg::Open(Kind::Dxf))),button(self.t("Choose PDF file","Selecionar arquivo PDF")).on_press_maybe(ready.then_some(Msg::OpenPdf)),text(self.t("PDF: local Poppler pdftotext required; max 2 MB / 20 pages. Text candidates only; no OCR, symbols or topology. Spatial matches may be incomplete or wrong.","PDF: requer Poppler pdftotext local; máximo 2 MB / 20 páginas. Somente candidatas textuais; sem OCR, símbolos ou topologia. Associações espaciais podem estar incompletas ou incorretas.")),text(self.t("Tags remain candidates. Function and unit are not inferred.","Tags permanecem candidatas. Função e unidade não são inferidas."))].spacing(18).into(),
-   Page::Review => {
-    let mut c = column![text_input(self.t("Search tags","Buscar tags"),&self.query).on_input(Msg::Search),self.table()].spacing(14);
-    if let Some(i) = self.selected.and_then(|n|self.project.instruments.get(n)) {
-     c = c.push(text(format!("{} · {} · handle {} · X={:?} Y={:?}",i.tag,i.layer,i.handle,i.x,i.y)))
-      .push(row![button(self.t("Accept","Aceitar")).on_press_maybe(ready.then_some(Msg::Decision("accepted"))),button(self.t("Reject","Rejeitar")).on_press_maybe(ready.then_some(Msg::Decision("rejected"))),button(self.t("Pending","Pendente")).on_press_maybe(ready.then_some(Msg::Decision("pending")))].spacing(10));
-     for s in &i.pdf_sources {
-      c = c.push(text(format!("PDF · p.{} · {} · bbox {:?} · {} · {}",s.page,s.method,s.bbox,s.coordinates,s.raw_text.replace('\n'," / "))));
-     }
-    } c.into()
-   },
-   Page::Registry => {
-    let mut c = column![button(self.t("Load registry CSV","Carregar CSV do registro")).on_press_maybe(ready.then_some(Msg::Open(Kind::Registry))),text("tag_no_norm,function_tag_norm,unit_canonical,description,status")].spacing(12);
-    for m in &self.registry { c = c.push(text(format!("{} → {} [{}] · {} · {}",m.tag_no_norm,m.function_tag_norm,m.unit_canonical,m.status,m.description))); } c.into()
-   },
-   Page::Units => {
-    let mut c = column![text(self.t("Aliases only. No value conversion. bar ≠ barg.","Somente aliases. Sem conversão de valores. bar ≠ barg.")),button(self.t("Replace catalog JSON (clears registry)","Substituir catálogo JSON (limpa registro)")).on_press_maybe(ready.then_some(Msg::Open(Kind::Units)))].spacing(12);
-    for u in &self.catalog.units { c = c.push(text(format!("{} ← {}",u.canonical,u.aliases.join(", ")))); } c.into()
-   },
-   Page::Mapping => {
-    let mut c = column![text(self.t("Active rows only; no heuristics. Existing mappings preserved.","Somente ativos; sem heurística. Vínculos existentes preservados.")),checkbox(self.expand).label(self.t("Expand multiple function/unit pairs","Expandir múltiplos pares função/unidade")).on_toggle(Msg::Expand)].spacing(12);
-    for i in self.project.instruments.iter().filter(|i|i.function.is_empty()) {
-     let matches = domain::candidates(&i.tag,&self.registry).iter().map(|m|format!("{} [{}]",m.function_tag_norm,m.unit_canonical)).collect::<Vec<_>>().join("; ");
-     c = c.push(text(format!("{} → {}",i.tag,matches)));
-    }
-    c.push(button(self.t("Prepare mapping preview","Preparar prévia de vínculos")).on_press_maybe(ready.then_some(Msg::Map))).into()
-   },
-   Page::Export => column![checkbox(self.accepted_only).label(self.t("Accepted only","Somente aceitos")).on_toggle(Msg::Accepted),button(self.t("Save project JSON…","Salvar JSON do projeto…")).on_press_maybe((!self.busy).then_some(Msg::Save)),text(self.t("Desktop DTO JSON only; not CLI PidModel or previous Leptos JSON. Target exporters not connected.","Somente DTO JSON desktop; não é PidModel CLI nem JSON Leptos anterior. Exportadores de destino não conectados."))].spacing(18).into(),
-   Page::Activity => { let mut c = Column::new().spacing(10); for e in self.events.iter().rev() { c = c.push(text(e)); } c.into() },
-   Page::Symbols => text(self.t("Symbol catalog integration pending; no certified ISA symbol library bundled.","Integração ao catálogo de símbolos pendente; sem biblioteca ISA certificada incluída.")).into(),
-   Page::Preview => column![text(self.t("Graphical canvas port pending. Table fallback; original coordinates available in review and JSON.","Canvas gráfico pendente. Prévia em tabela; coordenadas originais na revisão e JSON.")),self.table()].spacing(18).into(),
-   Page::Settings => text(self.t("Language/theme are session settings. No telemetry or live plant connection. No accessibility certification. JSON restore, persistent settings, undo and graphical canvas remain pending.","Idioma/tema valem para a sessão. Sem telemetria ou conexão com a planta. Sem certificação de acessibilidade. Restauração JSON, preferências persistentes, desfazer e canvas gráfico pendentes.")).into(),
-  };
+            Page::Overview => self.view_overview(),
+            Page::Quality => self.view_quality(),
+            Page::Projects => column![
+                text_input(self.t("Project name", "Nome do projeto"), &self.project.name)
+                    .on_input(Msg::Name),
+                text(self.t(
+                    "One in-memory project. Save JSON before replacing it.",
+                    "Um projeto em memória. Salve JSON antes de substituí-lo."
+                ))
+            ]
+            .spacing(12)
+            .into(),
+            Page::Import => column![
+                text(self.t(
+                    "Local UTF-8 ASCII DXF, up to 2 MB; no BLOCKS section.",
+                    "DXF ASCII UTF-8 local, até 2 MB; sem seção BLOCKS."
+                )),
+                button(self.t("Choose DXF file", "Selecionar arquivo DXF"))
+                    .on_press_maybe(ready.then_some(Msg::Open(Kind::Dxf))),
+                button(self.t("Choose PDF file", "Selecionar arquivo PDF"))
+                    .on_press_maybe(ready.then_some(Msg::OpenPdf)),
+                text(self.t(
+                    "PDF: local Poppler pdftotext required; max 2 MB / 20 pages. Text candidates only; no OCR, symbols or topology. Spatial matches may be incomplete or wrong.",
+                    "PDF: requer Poppler pdftotext local; máximo 2 MB / 20 páginas. Somente candidatas textuais; sem OCR, símbolos ou topologia. Associações espaciais podem estar incompletas ou incorretas."
+                )),
+                text(self.t(
+                    "Tags remain candidates. Function and unit are not inferred.",
+                    "Tags permanecem candidatas. Função e unidade não são inferidas."
+                ))
+            ]
+            .spacing(18)
+            .into(),
+            Page::Review => {
+                let mut c = column![
+                    text_input(self.t("Search tags", "Buscar tags"), &self.query)
+                        .on_input(Msg::Search),
+                    self.table()
+                ]
+                .spacing(14);
+                if let Some(i) = self.selected.and_then(|n| self.project.instruments.get(n)) {
+                    c = c
+                        .push(text(format!(
+                            "{} · {} · handle {} · X={:?} Y={:?}",
+                            i.tag, i.layer, i.handle, i.x, i.y
+                        )))
+                        .push(
+                            row![
+                                button(self.t("Accept", "Aceitar"))
+                                    .on_press_maybe(ready.then_some(Msg::Decision("accepted"))),
+                                button(self.t("Reject", "Rejeitar"))
+                                    .on_press_maybe(ready.then_some(Msg::Decision("rejected"))),
+                                button(self.t("Pending", "Pendente"))
+                                    .on_press_maybe(ready.then_some(Msg::Decision("pending")))
+                            ]
+                            .spacing(10),
+                        );
+                    for s in &i.pdf_sources {
+                        c = c.push(text(format!(
+                            "PDF · p.{} · {} · bbox {:?} · {} · {}",
+                            s.page,
+                            s.method,
+                            s.bbox,
+                            s.coordinates,
+                            s.raw_text.replace('\n', " / ")
+                        )));
+                    }
+                }
+                c.into()
+            }
+            Page::Registry => {
+                let mut c = column![
+                    button(self.t("Load registry CSV", "Carregar CSV do registro"))
+                        .on_press_maybe(ready.then_some(Msg::Open(Kind::Registry))),
+                    text("tag_no_norm,function_tag_norm,unit_canonical,description,status")
+                ]
+                .spacing(12);
+                for m in &self.registry {
+                    c = c.push(text(format!(
+                        "{} → {} [{}] · {} · {}",
+                        m.tag_no_norm,
+                        m.function_tag_norm,
+                        m.unit_canonical,
+                        m.status,
+                        m.description
+                    )));
+                }
+                c.into()
+            }
+            Page::Units => {
+                let mut c = column![
+                    text(self.t(
+                        "Aliases only. No value conversion. bar ≠ barg.",
+                        "Somente aliases. Sem conversão de valores. bar ≠ barg."
+                    )),
+                    button(self.t(
+                        "Replace catalog JSON (clears registry)",
+                        "Substituir catálogo JSON (limpa registro)"
+                    ))
+                    .on_press_maybe(ready.then_some(Msg::Open(Kind::Units)))
+                ]
+                .spacing(12);
+                for u in &self.catalog.units {
+                    c = c.push(text(format!("{} ← {}", u.canonical, u.aliases.join(", "))));
+                }
+                c.into()
+            }
+            Page::Mapping => {
+                let mut c = column![
+                    text(self.t(
+                        "Active rows only; no heuristics. Existing mappings preserved.",
+                        "Somente ativos; sem heurística. Vínculos existentes preservados."
+                    )),
+                    checkbox(self.expand)
+                        .label(self.t(
+                            "Expand multiple function/unit pairs",
+                            "Expandir múltiplos pares função/unidade"
+                        ))
+                        .on_toggle(Msg::Expand)
+                ]
+                .spacing(12);
+                for i in self
+                    .project
+                    .instruments
+                    .iter()
+                    .filter(|i| i.function.is_empty())
+                {
+                    let matches = domain::candidates(&i.tag, &self.registry)
+                        .iter()
+                        .map(|m| format!("{} [{}]", m.function_tag_norm, m.unit_canonical))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    c = c.push(text(format!("{} → {}", i.tag, matches)));
+                }
+                c.push(
+                    button(self.t(
+                        "Prepare mapping preview",
+                        "Preparar prévia de vínculos",
+                    ))
+                    .on_press_maybe(ready.then_some(Msg::Map)),
+                )
+                .into()
+            }
+            Page::Export => column![
+                checkbox(self.accepted_only)
+                    .label(self.t("Accepted only", "Somente aceitos"))
+                    .on_toggle(Msg::Accepted),
+                button(self.t("Save project JSON…", "Salvar JSON do projeto…"))
+                    .on_press_maybe((!self.busy).then_some(Msg::Save)),
+                text(self.t(
+                    "Desktop DTO JSON only; not CLI PidModel or previous Leptos JSON. Target exporters will be connected in Phase 3.",
+                    "Somente DTO JSON desktop; não é PidModel CLI nem JSON Leptos anterior. Exportadores de destino serão conectados na Fase 3."
+                ))
+            ]
+            .spacing(18)
+            .into(),
+            Page::Activity => {
+                let mut c = Column::new().spacing(10);
+                for e in self.events.iter().rev() {
+                    c = c.push(text(e));
+                }
+                c.into()
+            }
+            Page::Symbols => text(self.t(
+                "Symbol catalog integration scheduled for Phase 3; no certified ISA symbol library bundled.",
+                "Integração da biblioteca de símbolos prevista para a Fase 3; sem biblioteca ISA certificada incluída."
+            ))
+            .into(),
+            Page::Preview => self.view_preview(),
+            Page::Settings => text(self.t(
+                "Language/theme are session settings. No telemetry or live plant connection. No accessibility certification. Preview uses resvg (Apache-2.0 OR MIT) and per-layer Iced Canvas caches.",
+                "Idioma/tema valem para a sessão. Sem telemetria ou conexão com a planta. Sem certificação de acessibilidade. A prévia usa resvg (Apache-2.0 OR MIT) e caches Iced Canvas por camada."
+            ))
+            .into(),
+        };
         body = body.push(content).push(
             text(self.t(
                 "ENGINEERING REVIEW · Not a live control system",
