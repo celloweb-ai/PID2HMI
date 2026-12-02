@@ -50,6 +50,12 @@ enum Kind {
     Units,
 }
 #[derive(Debug, Clone)]
+enum LoadedPayload {
+    Cad(Project),
+    Registry(Vec<Mapping>),
+    Units(Catalog),
+}
+#[derive(Debug, Clone)]
 enum Msg {
     Nav(Page),
     Language,
@@ -60,7 +66,7 @@ enum Msg {
     InspectInReview(usize),
     Decision(&'static str),
     Open(Kind),
-    Loaded(Kind, Result<Option<(String, String)>, String>),
+    Loaded(Result<Option<LoadedPayload>, String>),
     OpenPdf,
     PdfLoaded(Result<Option<Project>, String>),
     Confirm,
@@ -228,34 +234,41 @@ impl App {
                     return Task::none();
                 }
                 self.busy = true;
-                return Task::perform(read_file(kind), move |r| Msg::Loaded(kind, r));
+                let catalog = self.catalog.clone();
+                return Task::perform(open_and_parse(kind, catalog), Msg::Loaded);
             }
-            Msg::Loaded(kind, result) => {
+            Msg::Loaded(result) => {
                 self.busy = false;
                 match result {
                     Err(e) => self.log(e),
                     Ok(None) => {}
-                    Ok(Some((name, content))) => {
-                        let result: Result<(), String> = match kind {
-                            Kind::Dxf => domain::parse_dxf(&name, &content).map(|p| {
-                                self.staged = Some(p);
-                            }),
-                            Kind::Registry => domain::registry(&content, &self.catalog).map(|r| {
-                                self.registry = r;
-                            }),
-                            Kind::Units => serde_json::from_str::<Catalog>(&content)
-                                .map_err(|e| e.to_string())
-                                .and_then(|c| {
-                                    c.validate()?;
-                                    self.catalog = c;
-                                    self.registry.clear();
-                                    Ok(())
-                                }),
-                        };
-                        match result {
-                            Ok(()) => self.log(self.t("Loaded. DXF requires confirmation; replacing catalog clears registry, not project mappings.", "Carregado. DXF exige confirmação; substituir catálogo limpa o registro, não vínculos do projeto.").into()),
-                            Err(e) => self.log(e),
-                        }
+                    Ok(Some(LoadedPayload::Cad(project))) => {
+                        self.staged = Some(project);
+                        self.log(
+                            self.t(
+                                "CAD file parsed in background. Confirm replacement.",
+                                "Arquivo CAD processado em segundo plano. Confirme a substituição.",
+                            )
+                            .into(),
+                        );
+                    }
+                    Ok(Some(LoadedPayload::Registry(rows))) => {
+                        self.registry = rows;
+                        self.log(
+                            self.t("HMI registry CSV loaded.", "CSV do registro HMI carregado.")
+                                .into(),
+                        );
+                    }
+                    Ok(Some(LoadedPayload::Units(catalog))) => {
+                        self.catalog = catalog;
+                        self.registry.clear();
+                        self.log(
+                            self.t(
+                                "Unit catalog replaced (registry cleared; project mappings preserved).",
+                                "Catálogo de unidades substituído (registro limpo; vínculos do projeto preservados).",
+                            )
+                            .into(),
+                        );
                     }
                 }
             }
@@ -299,13 +312,8 @@ impl App {
                 if self.accepted_only {
                     p.instruments.retain(|i| i.decision == "accepted");
                 }
-                match serde_json::to_string_pretty(&p) {
-                    Ok(content) => {
-                        self.busy = true;
-                        return Task::perform(save_file(content), Msg::Saved);
-                    }
-                    Err(e) => self.log(e.to_string()),
-                }
+                self.busy = true;
+                return Task::perform(save_project_json(p), Msg::Saved);
             }
             Msg::Saved(result) => {
                 self.busy = false;
@@ -852,10 +860,10 @@ impl App {
             .into(),
             Page::Import => column![
                 text(self.t(
-                    "Local UTF-8 ASCII DXF, up to 2 MB; no BLOCKS section.",
-                    "DXF ASCII UTF-8 local, até 2 MB; sem seção BLOCKS."
+                    "CAD DXF (ASCII/Binary) & DWG (R12–R2018+) via acadrust + mmap, up to 64 MB (configurable); resolves BLOCKS, INSERT and ATTRIB.",
+                    "CAD DXF (ASCII/Binário) e DWG (R12–R2018+) via acadrust + mmap, até 64 MB (configurável); resolve BLOCKS, INSERT e ATTRIB."
                 )),
-                button(self.t("Choose DXF file", "Selecionar arquivo DXF"))
+                button(self.t("Choose DXF / DWG file", "Selecionar arquivo DXF / DWG"))
                     .on_press_maybe(ready.then_some(Msg::Open(Kind::Dxf))),
                 button(self.t("Choose PDF file", "Selecionar arquivo PDF"))
                     .on_press_maybe(ready.then_some(Msg::OpenPdf)),
@@ -1026,36 +1034,48 @@ impl App {
         .into()
     }
 }
-async fn read_file(kind: Kind) -> Result<Option<(String, String)>, String> {
-    let (label, extension) = match kind {
-        Kind::Dxf => ("DXF", "dxf"),
-        Kind::Registry => ("CSV", "csv"),
-        Kind::Units => ("JSON", "json"),
+async fn open_and_parse(kind: Kind, catalog: Catalog) -> Result<Option<LoadedPayload>, String> {
+    let dialog = match kind {
+        Kind::Dxf => rfd::AsyncFileDialog::new().add_filter("CAD (DXF / DWG)", &["dxf", "dwg"]),
+        Kind::Registry => rfd::AsyncFileDialog::new().add_filter("CSV", &["csv"]),
+        Kind::Units => rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]),
     };
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .add_filter(label, &[extension])
-        .pick_file()
-        .await
-    else {
+    let Some(file) = dialog.pick_file().await else {
         return Ok(None);
     };
-    if std::fs::metadata(file.path())
-        .map_err(|e| e.to_string())?
-        .len()
-        > 2_000_000
-    {
-        return Err("Maximum 2 MB / Máximo de 2 MB".into());
-    }
-    let name = file.file_name();
-    let bytes = file.read().await;
-    if bytes.len() > 2_000_000 {
-        return Err("Maximum 2 MB / Máximo de 2 MB".into());
-    }
-    let source =
-        String::from_utf8(bytes).map_err(|_| "UTF-8 required / UTF-8 obrigatório".to_string())?;
-    Ok(Some((name, source)))
+    let path = file.path().to_path_buf();
+    tokio::task::spawn_blocking(move || match kind {
+        Kind::Dxf => domain::parse_cad_file(&path).map(LoadedPayload::Cad),
+        Kind::Registry => {
+            let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+            if meta.len() > domain::DEFAULT_MAX_TEXT_BYTES {
+                return Err(format!(
+                    "CSV exceeds {} MB limit / CSV excede o limite de {} MB",
+                    domain::DEFAULT_MAX_TEXT_BYTES / (1024 * 1024),
+                    domain::DEFAULT_MAX_TEXT_BYTES / (1024 * 1024)
+                ));
+            }
+            let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            domain::registry(&content, &catalog).map(LoadedPayload::Registry)
+        }
+        Kind::Units => {
+            let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+            if meta.len() > domain::DEFAULT_MAX_TEXT_BYTES {
+                return Err(format!(
+                    "JSON exceeds {} MB limit / JSON excede o limite de {} MB",
+                    domain::DEFAULT_MAX_TEXT_BYTES / (1024 * 1024),
+                    domain::DEFAULT_MAX_TEXT_BYTES / (1024 * 1024)
+                ));
+            }
+            let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            domain::parse_units_catalog(&content).map(LoadedPayload::Units)
+        }
+    })
+    .await
+    .map_err(|e| format!("File worker failed / Worker de arquivo interrompido: {e}"))?
+    .map(Some)
 }
-async fn save_file(content: String) -> Result<bool, String> {
+async fn save_project_json(project: Project) -> Result<bool, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_file_name("pid2hmi-project.json")
         .add_filter("JSON", &["json"])
@@ -1064,9 +1084,12 @@ async fn save_file(content: String) -> Result<bool, String> {
     else {
         return Ok(false);
     };
-    file.write(content.as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
+    let bytes = tokio::task::spawn_blocking(move || {
+        serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("JSON save worker failed: {e}"))??;
+    file.write(&bytes).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 fn main() -> iced::Result {
