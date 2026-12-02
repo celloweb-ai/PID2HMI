@@ -15,6 +15,7 @@ members = [
   "crates/hmi-export-rapidscada",
   "crates/hmi-export-jointjs",
   "crates/hmi-export-pivision",
+  "crates/pid-dexpi",
   "crates/pid-report",
   "crates/pid-cli",
 ]
@@ -24,6 +25,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 geo = { version = "0.33.1", default-features = false }
 petgraph = "0.8.3"
+quick-xml = "0.42.0"
 regex = { version = "1", features = ["std"] }
 rstar = "0.14.0"
 serde = { version = "1", features = ["derive"] }
