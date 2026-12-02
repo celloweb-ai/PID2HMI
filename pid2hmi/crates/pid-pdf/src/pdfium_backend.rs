@@ -108,7 +108,10 @@ pub fn extract_with_pdfium(bytes: &[u8]) -> Result<PdfDocument> {
                 }
                 PdfPageObject::Image(image) => {
                     stats.image_objects += 1;
-                    if let (Ok(w), Ok(h)) = (image.width(), image.height()) {
+                    if let (Ok(w), Ok(h)) = (
+                        PdfPageObjectCommon::width(image),
+                        PdfPageObjectCommon::height(image),
+                    ) {
                         image_area += (w.value as f64) * (h.value as f64);
                     }
                 }
