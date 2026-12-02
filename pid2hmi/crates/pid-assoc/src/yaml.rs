@@ -27,8 +27,8 @@ pub struct LinkEntry {
 
 pub fn load_links_yaml(path: &Path) -> Result<TagSymbolAssociator, std::io::Error> {
     let text = std::fs::read_to_string(path)?;
-    let file: LinksFile =
-        serde_yaml::from_str(&text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let file: LinksFile = serde_yaml::from_str(&text)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
     let mut assoc = TagSymbolAssociator::new();
     for entry in file.links {
         let tag = IsaTag {
@@ -38,7 +38,10 @@ pub fn load_links_yaml(path: &Path) -> Result<TagSymbolAssociator, std::io::Erro
             raw: entry.tag_raw.clone(),
         };
         let _ = assoc.associate(tag, &entry.symbol_id, entry.confidence, &entry.trace);
-        let _ = assoc.set_decision(&entry.tag_raw, entry.decision.parse().unwrap_or(Decision::Pendente));
+        let _ = assoc.set_decision(
+            &entry.tag_raw,
+            entry.decision.parse().unwrap_or(Decision::Pendente),
+        );
     }
     Ok(assoc)
 }
@@ -58,7 +61,7 @@ pub fn save_links_yaml(path: &Path, assoc: &TagSymbolAssociator) -> Result<(), s
         })
         .collect();
     let file = LinksFile { links: entries };
-    let text =
-        serde_yaml::to_string(&file).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let text = serde_yaml::to_string(&file)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
     std::fs::write(path, text)
 }

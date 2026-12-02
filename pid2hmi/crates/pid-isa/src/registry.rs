@@ -309,8 +309,18 @@ mod tests {
             entry("PIT-3326-41", "PI-3326-41", "barg", RegistryStatus::Active),
             entry("PIT-2071-08", "PI-2071-08", "barg", RegistryStatus::Active),
             entry("PIT-2071-08", "PI-2071-08A", "barg", RegistryStatus::Active),
-            entry("PIT-2071-08", "PK-2071-08", "bar/min", RegistryStatus::Active),
-            entry("FIT-1435-06A", "FIC-1435-06A", "m3/h", RegistryStatus::FutureScope),
+            entry(
+                "PIT-2071-08",
+                "PK-2071-08",
+                "bar/min",
+                RegistryStatus::Active,
+            ),
+            entry(
+                "FIT-1435-06A",
+                "FIC-1435-06A",
+                "m3/h",
+                RegistryStatus::FutureScope,
+            ),
             entry("FIT-1561-01", "FI-1561-01", "m3/h", RegistryStatus::Active),
             entry("FIT-1561-01", "FI-1561-01", "m3/h", RegistryStatus::Active),
             entry("TIT-1001-09", "TI-1001-09", "degC", RegistryStatus::Active),
@@ -321,8 +331,14 @@ mod tests {
     #[test]
     fn resolve_com_uma_unica_funcao() {
         let r = sample();
-        assert_eq!(r.resolve_hmi_tag("PIT-3326-41"), HmiResolution::Registry("PI-3326-41".to_string()));
-        assert_eq!(r.resolve_hmi_tag("PIT 3326-41"), HmiResolution::Registry("PI-3326-41".to_string()));
+        assert_eq!(
+            r.resolve_hmi_tag("PIT-3326-41"),
+            HmiResolution::Registry("PI-3326-41".to_string())
+        );
+        assert_eq!(
+            r.resolve_hmi_tag("PIT 3326-41"),
+            HmiResolution::Registry("PI-3326-41".to_string())
+        );
     }
 
     #[test]
@@ -341,13 +357,19 @@ mod tests {
     #[test]
     fn linhas_ativas_tem_prioridade_sobre_tachadas() {
         let r = sample();
-        assert_eq!(r.resolve_hmi_tag("TIT-1001-09"), HmiResolution::Registry("TI-1001-09".to_string()));
+        assert_eq!(
+            r.resolve_hmi_tag("TIT-1001-09"),
+            HmiResolution::Registry("TI-1001-09".to_string())
+        );
     }
 
     #[test]
     fn sem_linhas_ativas_usa_as_demais() {
         let r = sample();
-        assert_eq!(r.resolve_hmi_tag("FIT-1435-06A"), HmiResolution::Registry("FIC-1435-06A".to_string()));
+        assert_eq!(
+            r.resolve_hmi_tag("FIT-1435-06A"),
+            HmiResolution::Registry("FIC-1435-06A".to_string())
+        );
     }
 
     #[test]
@@ -367,7 +389,11 @@ mod tests {
             hmi_function: "PI-2071-08".to_string(),
             unit: "barg".to_string(),
         };
-        let b = TagKey { hmi_function: "PK-2071-08".to_string(), unit: "bar/min".to_string(), ..a.clone() };
+        let b = TagKey {
+            hmi_function: "PK-2071-08".to_string(),
+            unit: "bar/min".to_string(),
+            ..a.clone()
+        };
         assert!(keys.contains(&a));
         assert!(keys.contains(&b));
         assert_ne!(a, b);
@@ -376,10 +402,22 @@ mod tests {
     #[test]
     fn tag_fora_do_registro_usa_heuristica() {
         let r = sample();
-        assert_eq!(r.resolve_hmi_tag("LIT-9999-01"), HmiResolution::Heuristic("LI-9999-01".to_string()));
-        assert_eq!(r.resolve_hmi_tag("PT-9-1"), HmiResolution::Heuristic("PI-9-1".to_string()));
-        assert_eq!(r.resolve_hmi_tag("PDIT-9-1"), HmiResolution::Heuristic("PDI-9-1".to_string()));
-        assert_eq!(r.resolve_hmi_tag("PCV-3326-04"), HmiResolution::Heuristic("PCV-3326-04".to_string()));
+        assert_eq!(
+            r.resolve_hmi_tag("LIT-9999-01"),
+            HmiResolution::Heuristic("LI-9999-01".to_string())
+        );
+        assert_eq!(
+            r.resolve_hmi_tag("PT-9-1"),
+            HmiResolution::Heuristic("PI-9-1".to_string())
+        );
+        assert_eq!(
+            r.resolve_hmi_tag("PDIT-9-1"),
+            HmiResolution::Heuristic("PDI-9-1".to_string())
+        );
+        assert_eq!(
+            r.resolve_hmi_tag("PCV-3326-04"),
+            HmiResolution::Heuristic("PCV-3326-04".to_string())
+        );
         assert_eq!(r.resolve_hmi_tag("???"), HmiResolution::Unknown);
     }
 
@@ -415,7 +453,10 @@ mod tests {
         assert_eq!(e[0].description, "PRD RR, PR - P1");
         assert_eq!(e[0].status, RegistryStatus::Active);
         assert_eq!(r.lookup("TIT-1001-09")[0].description, "EQ. \"HCV\" TEMP");
-        assert_eq!(r.lookup("FIT-1435-06A")[0].status, RegistryStatus::FutureScope);
+        assert_eq!(
+            r.lookup("FIT-1435-06A")[0].status,
+            RegistryStatus::FutureScope
+        );
     }
 
     #[test]
@@ -431,8 +472,17 @@ mod tests {
     #[test]
     fn status_a_partir_do_texto() {
         assert_eq!(RegistryStatus::from_text("Ativo"), RegistryStatus::Active);
-        assert_eq!(RegistryStatus::from_text("Tachado / Exclu\u{00ed}do"), RegistryStatus::Struck);
-        assert_eq!(RegistryStatus::from_text("Future Scope (Tachado)"), RegistryStatus::FutureScope);
-        assert_eq!(RegistryStatus::from_text("outro"), RegistryStatus::Other("outro".to_string()));
+        assert_eq!(
+            RegistryStatus::from_text("Tachado / Exclu\u{00ed}do"),
+            RegistryStatus::Struck
+        );
+        assert_eq!(
+            RegistryStatus::from_text("Future Scope (Tachado)"),
+            RegistryStatus::FutureScope
+        );
+        assert_eq!(
+            RegistryStatus::from_text("outro"),
+            RegistryStatus::Other("outro".to_string())
+        );
     }
 }

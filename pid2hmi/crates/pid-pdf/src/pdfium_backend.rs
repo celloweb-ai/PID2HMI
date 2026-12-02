@@ -12,9 +12,7 @@ use pdfium_render::prelude::{PdfPageObject, PdfPageObjectCommon, PdfPathSegmentT
 use crate::classify::classify_page;
 use crate::error::{PdfError, Result};
 use crate::path::{path_to_entities, Affine, PathSeg};
-use crate::types::{
-    Origin, PageStats, PdfDocument, PdfEntity, PdfEntityKind, PdfPage, SourceRef,
-};
+use crate::types::{Origin, PageStats, PdfDocument, PdfEntity, PdfEntityKind, PdfPage, SourceRef};
 
 fn bind() -> Result<Pdfium> {
     let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path("./"))
@@ -78,9 +76,7 @@ pub fn extract_with_pdfium(bytes: &[u8]) -> Result<PdfDocument> {
                         match seg.segment_type() {
                             PdfPathSegmentType::MoveTo => segs.push(PathSeg::MoveTo(x, y)),
                             PdfPathSegmentType::LineTo => segs.push(PathSeg::LineTo(x, y)),
-                            PdfPathSegmentType::BezierTo => {
-                                segs.push(PathSeg::BezierPoint(x, y))
-                            }
+                            PdfPathSegmentType::BezierTo => segs.push(PathSeg::BezierPoint(x, y)),
                             _ => {}
                         }
                         if seg.is_close() {

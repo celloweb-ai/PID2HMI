@@ -2,8 +2,8 @@
 
 pub mod review;
 
-pub use review::{ReviewApp, ReviewPanel};
 pub use pid_model::Decision;
+pub use review::{ReviewApp, ReviewPanel};
 
 use hmi_core::Exporter;
 use pid_isa::IsaTag;
@@ -28,11 +28,18 @@ impl ReviewApp {
     pub fn carregar(&mut self, instrumentos: Vec<Instrument>) {
         self.instrumentos = instrumentos;
         self.decisoes.clear();
-        self.selecionado = if instrumentos.is_empty() { None } else { Some(0) };
+        self.selecionado = if instrumentos.is_empty() {
+            None
+        } else {
+            Some(0)
+        };
     }
 
     pub fn decisao(&self, indice: usize) -> ModelDecision {
-        *self.decisoes.get(&indice).unwrap_or(&ModelDecision::Pendente)
+        *self
+            .decisoes
+            .get(&indice)
+            .unwrap_or(&ModelDecision::Pendente)
     }
 
     pub fn set_decisao(&mut self, indice: usize, decisao: ModelDecision) {
@@ -66,24 +73,26 @@ impl eframe::App for ReviewApp {
             .default_width(260.0)
             .show(ctx, |ui| {
                 ui.heading("Instrumentos");
-                egui::Grid::new("grid_instrumentos").striped(true).show(ui, |ui| {
-                    for (i, inst) in self.instrumentos.iter().enumerate() {
-                        let selecionado = self.selecionado == Some(i);
-                        let valida = self.validar_tag(i);
-                        let decisao = self.decisao(i);
-                        let label = if valida {
-                            inst.tag.raw.clone()
-                        } else {
-                            format!("{} (tag invalida)", inst.tag.raw)
-                        };
-                        if ui.selectable_label(selecionado, &label).clicked() {
-                            self.selecionado = Some(i);
+                egui::Grid::new("grid_instrumentos")
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (i, inst) in self.instrumentos.iter().enumerate() {
+                            let selecionado = self.selecionado == Some(i);
+                            let valida = self.validar_tag(i);
+                            let decisao = self.decisao(i);
+                            let label = if valida {
+                                inst.tag.raw.clone()
+                            } else {
+                                format!("{} (tag invalida)", inst.tag.raw)
+                            };
+                            if ui.selectable_label(selecionado, &label).clicked() {
+                                self.selecionado = Some(i);
+                            }
+                            ui.label(&inst.layer);
+                            ui.label(format!("{:?}", decisao));
+                            ui.end_row();
                         }
-                        ui.label(&inst.layer);
-                        ui.label(format!("{:?}", decisao));
-                        ui.end_row();
-                    }
-                });
+                    });
                 ui.separator();
                 if ui.button("Carregar exemplo").clicked() {
                     self.carregar(vec![

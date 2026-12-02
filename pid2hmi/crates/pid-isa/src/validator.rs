@@ -58,7 +58,8 @@ pub fn check_tag(tag: &IsaTag) -> TagReport {
         if is_succeeding_user_choice(letter) {
             warnings.push(TagWarning::UserChoiceSucceedingLetter { letter, position });
         }
-        let allowed = is_succeeding_letter(letter) || (position == 1 && is_variable_modifier(letter));
+        let allowed =
+            is_succeeding_letter(letter) || (position == 1 && is_variable_modifier(letter));
         if !allowed {
             warnings.push(TagWarning::LetterNotAllowedHere { letter, position });
         }
@@ -117,9 +118,21 @@ mod tests {
     #[test]
     fn instrumentos_comuns_nao_geram_aviso() {
         for texto in [
-            "PIT-1001-08", "TIT-1001-09", "FIT-1561-01", "LIT-3326-17", "PDIT-1001-01", "LT-1001-01",
-            "AIT-7201-03", "VT-1001-01", "PDIC-1001-01", "PK-2071-08", "FQI-1040-51", "ZSO-1001-01",
-            "PCV-3326-04", "SDV-3326-08", "LS-1150A1-01",
+            "PIT-1001-08",
+            "TIT-1001-09",
+            "FIT-1561-01",
+            "LIT-3326-17",
+            "PDIT-1001-01",
+            "LT-1001-01",
+            "AIT-7201-03",
+            "VT-1001-01",
+            "PDIC-1001-01",
+            "PK-2071-08",
+            "FQI-1040-51",
+            "ZSO-1001-01",
+            "PCV-3326-04",
+            "SDV-3326-08",
+            "LS-1150A1-01",
         ] {
             let r = check_tag(&parse_tag(texto).expect("tag valida"));
             assert_eq!(r.kind, TagKind::Instrument, "{}", texto);
@@ -129,7 +142,12 @@ mod tests {
 
     #[test]
     fn designacoes_de_alarme_sao_classificadas() {
-        for texto in ["LALL-1150A1-01", "PAHH-1150A1-01", "LAH-1001-01", "TAL-1001-01"] {
+        for texto in [
+            "LALL-1150A1-01",
+            "PAHH-1150A1-01",
+            "LAH-1001-01",
+            "TAL-1001-01",
+        ] {
             let r = check_tag(&parse_tag(texto).expect("tag valida"));
             assert_eq!(r.kind, TagKind::AlarmDesignation, "{}", texto);
         }
@@ -144,11 +162,17 @@ mod tests {
         let pump = check_tag(&parse_tag("PBE-3371A-01").expect("tag valida"));
         assert_eq!(
             pump.warnings,
-            vec![TagWarning::UserChoiceSucceedingLetter { letter: 'B', position: 1 }]
+            vec![TagWarning::UserChoiceSucceedingLetter {
+                letter: 'B',
+                position: 1
+            }]
         );
 
         let dens = check_tag(&parse_tag("DT-1001").expect("tag valida"));
-        assert_eq!(dens.warnings, vec![TagWarning::UserChoiceFirstLetter { letter: 'D' }]);
+        assert_eq!(
+            dens.warnings,
+            vec![TagWarning::UserChoiceFirstLetter { letter: 'D' }]
+        );
     }
 
     #[test]
@@ -156,7 +180,10 @@ mod tests {
         let r = check_tag(&parse_tag("PCJ-1001").expect("tag valida"));
         assert_eq!(
             r.warnings,
-            vec![TagWarning::LetterNotAllowedHere { letter: 'J', position: 2 }]
+            vec![TagWarning::LetterNotAllowedHere {
+                letter: 'J',
+                position: 2
+            }]
         );
     }
 }

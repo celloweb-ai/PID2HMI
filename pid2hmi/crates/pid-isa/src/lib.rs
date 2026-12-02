@@ -4,17 +4,19 @@
 
 pub mod registry;
 pub mod scan;
-pub mod tag;
 pub mod tables;
+pub mod tag;
 pub mod validator;
 
 pub use registry::{
     heuristic_hmi_letters, HmiResolution, RegistryEntry, RegistryStatus, TagKey, TagRegistry,
 };
 pub use scan::{find_tags, find_tags_with, ScanOptions, TagMatch};
-pub use tag::{diagnose_tag, normalize_tag_text, parse_tag, IsaTag, TagParts};
 pub use tables::Tables;
-pub use validator::{check_tag, is_alarm_designation, validate_tag, TagKind, TagReport, TagWarning};
+pub use tag::{diagnose_tag, normalize_tag_text, parse_tag, IsaTag, TagParts};
+pub use validator::{
+    check_tag, is_alarm_designation, validate_tag, TagKind, TagReport, TagWarning,
+};
 
 pub type Result<T, E = IsaError> = std::result::Result<T, E>;
 

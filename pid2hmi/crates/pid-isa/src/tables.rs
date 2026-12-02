@@ -167,8 +167,14 @@ mod tests {
     fn primeiras_letras_cobrem_o_alfabeto() {
         let t = Tables::new();
         assert_eq!(t.measured_variables.len(), 26);
-        assert_eq!(t.measured_variable('P').map(|m| m.name.as_str()), Some("Pressure"));
-        assert_eq!(t.measured_variable('K').map(|m| m.name.as_str()), Some("Time, schedule"));
+        assert_eq!(
+            t.measured_variable('P').map(|m| m.name.as_str()),
+            Some("Pressure")
+        );
+        assert_eq!(
+            t.measured_variable('K').map(|m| m.name.as_str()),
+            Some("Time, schedule")
+        );
         assert!(t.measured_variable('p').is_none());
     }
 
@@ -181,7 +187,10 @@ mod tests {
         for c in ['I', 'C', 'R', 'T', 'A', 'H', 'L', 'S', 'V', 'Z', 'K', 'Q'] {
             assert!(is_succeeding_letter(c), "{}", c);
         }
-        assert_eq!(t.succeeding_letter('T').map(|m| m.name.as_str()), Some("Transmit"));
+        assert_eq!(
+            t.succeeding_letter('T').map(|m| m.name.as_str()),
+            Some("Transmit")
+        );
     }
 
     #[test]
@@ -192,7 +201,10 @@ mod tests {
             assert!(is_variable_modifier(c), "{}", c);
         }
         assert!(!is_variable_modifier('I'));
-        assert_eq!(t.variable_modifier('K').map(|m| m.name.as_str()), Some("Time rate of change"));
+        assert_eq!(
+            t.variable_modifier('K').map(|m| m.name.as_str()),
+            Some("Time rate of change")
+        );
     }
 
     #[test]

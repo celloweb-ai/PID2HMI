@@ -24,13 +24,12 @@ impl Drawing {
     }
 
     pub fn entities_by_layer(&self, layer: &str) -> Vec<&DxfEntity> {
-        self.entities.iter()
-            .filter(|e| e.layer == layer)
-            .collect()
+        self.entities.iter().filter(|e| e.layer == layer).collect()
     }
 
     pub fn entities_by_type(&self, r#type: &str) -> Vec<&DxfEntity> {
-        self.entities.iter()
+        self.entities
+            .iter()
             .filter(|e| e.r#type == r#type)
             .collect()
     }

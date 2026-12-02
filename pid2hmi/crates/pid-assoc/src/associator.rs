@@ -63,7 +63,13 @@ impl TagSymbolAssociator {
 
     /// Associa uma tag a um simbolo do dicionario.
     /// Retorna erro se a tag ja estiver associada, em qualquer grafia (`FT 101` = `FT-101`).
-    pub fn associate(&mut self, tag: IsaTag, symbol_id: &str, confidence: f64, trace: &str) -> LinkResult<TagSymbolLink> {
+    pub fn associate(
+        &mut self,
+        tag: IsaTag,
+        symbol_id: &str,
+        confidence: f64,
+        trace: &str,
+    ) -> LinkResult<TagSymbolLink> {
         let key = tag.full_code();
         if self.links.contains_key(&key) {
             return Err(LinkError::DuplicateTag(key));
@@ -103,12 +109,18 @@ impl TagSymbolAssociator {
 
     /// Retorna apenas links com decisao Aceito.
     pub fn accepted(&self) -> Vec<&TagSymbolLink> {
-        self.links.values().filter(|l| l.decision == Decision::Aceito).collect()
+        self.links
+            .values()
+            .filter(|l| l.decision == Decision::Aceito)
+            .collect()
     }
 
     /// Retorna apenas links com decisao Rejeitado.
     pub fn rejected(&self) -> Vec<&TagSymbolLink> {
-        self.links.values().filter(|l| l.decision == Decision::Rejeitado).collect()
+        self.links
+            .values()
+            .filter(|l| l.decision == Decision::Rejeitado)
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -155,7 +167,8 @@ mod tests {
     #[test]
     fn mesma_tag_em_grafias_diferentes_e_duplicada() {
         let mut a = TagSymbolAssociator::new();
-        a.associate(parse_tag("FT-101").unwrap(), "S26", 0.9, "x").unwrap();
+        a.associate(parse_tag("FT-101").unwrap(), "S26", 0.9, "x")
+            .unwrap();
         let r = a.associate(parse_tag("FT 101").unwrap(), "S27", 0.8, "y");
         assert!(matches!(r, Err(LinkError::DuplicateTag(c)) if c == "FT-101"));
         assert_eq!(a.len(), 1);
@@ -164,7 +177,8 @@ mod tests {
     #[test]
     fn busca_e_decisao_aceitam_outras_grafias() {
         let mut a = TagSymbolAssociator::new();
-        a.associate(parse_tag("FT-101").unwrap(), "S26", 0.9, "x").unwrap();
+        a.associate(parse_tag("FT-101").unwrap(), "S26", 0.9, "x")
+            .unwrap();
         assert!(a.find_by_tag("FT 101").is_some());
         assert!(a.find_by_tag("FT-102").is_none());
         a.set_decision("FT 101", Decision::Aceito).unwrap();

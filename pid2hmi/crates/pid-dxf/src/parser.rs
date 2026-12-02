@@ -65,7 +65,8 @@ fn parse_pairs(content: &str) -> Result<Vec<DxfPair>> {
             continue;
         }
 
-        let code: i32 = code_line.parse()
+        let code: i32 = code_line
+            .parse()
             .map_err(|_| DxfError::UnexpectedGroupCode(0))?;
 
         i += 1;
@@ -97,22 +98,46 @@ fn parse_entity(pairs: &[DxfPair], index: usize) -> Result<DxfEntity> {
         }
 
         match pair.code {
-            8 => { entity.layer = pair.value.clone(); }
-            5 => { entity.handle = pair.value.clone(); }
-            10 => { entity.start_x = Some(pair.value.parse().unwrap_or(0.0)); entity.center_x = entity.start_x; }
-            20 => { entity.start_y = Some(pair.value.parse().unwrap_or(0.0)); entity.center_y = entity.start_y; }
-            11 => { entity.end_x = Some(pair.value.parse().unwrap_or(0.0)); }
-            21 => { entity.end_y = Some(pair.value.parse().unwrap_or(0.0)); }
-            40 => { entity.radius = Some(pair.value.parse().unwrap_or(0.0)); }
-            2 => { if entity.r#type == "INSERT" { entity.block_name = Some(pair.value.clone()); } else if entity.r#type == "ATTRIB" { entity.set_attribute("tag", &pair.value); } }
-            1 => {
-                match entity.r#type.as_str() {
-                    "ATTRIB" => entity.set_attribute("value", &pair.value),
-                    "TEXT" | "MTEXT" => entity.set_attribute("text", &pair.value),
-                    _ => {}
+            8 => {
+                entity.layer = pair.value.clone();
+            }
+            5 => {
+                entity.handle = pair.value.clone();
+            }
+            10 => {
+                entity.start_x = Some(pair.value.parse().unwrap_or(0.0));
+                entity.center_x = entity.start_x;
+            }
+            20 => {
+                entity.start_y = Some(pair.value.parse().unwrap_or(0.0));
+                entity.center_y = entity.start_y;
+            }
+            11 => {
+                entity.end_x = Some(pair.value.parse().unwrap_or(0.0));
+            }
+            21 => {
+                entity.end_y = Some(pair.value.parse().unwrap_or(0.0));
+            }
+            40 => {
+                entity.radius = Some(pair.value.parse().unwrap_or(0.0));
+            }
+            2 => {
+                if entity.r#type == "INSERT" {
+                    entity.block_name = Some(pair.value.clone());
+                } else if entity.r#type == "ATTRIB" {
+                    entity.set_attribute("tag", &pair.value);
                 }
             }
-            3 => { if entity.r#type == "MTEXT" { entity.set_attribute("text_chunk", &pair.value); } }
+            1 => match entity.r#type.as_str() {
+                "ATTRIB" => entity.set_attribute("value", &pair.value),
+                "TEXT" | "MTEXT" => entity.set_attribute("text", &pair.value),
+                _ => {}
+            },
+            3 => {
+                if entity.r#type == "MTEXT" {
+                    entity.set_attribute("text_chunk", &pair.value);
+                }
+            }
             _ => {}
         }
 
@@ -255,7 +280,10 @@ EOF
         let dxf = "  0\nMTEXT\n  8\nL\n 10\n1.0\n 20\n2.0\n  3\n{\\fArial|b0;FT-101}\\P\n  1\nPT-102\n  0\nEOF\n";
         let drawing = parse_dxf(dxf).expect("Deve parsear MTEXT");
         assert_eq!(drawing.entities.len(), 1);
-        assert_eq!(drawing.entities[0].text_content().as_deref(), Some("FT-101\nPT-102"));
+        assert_eq!(
+            drawing.entities[0].text_content().as_deref(),
+            Some("FT-101\nPT-102")
+        );
     }
 
     #[test]

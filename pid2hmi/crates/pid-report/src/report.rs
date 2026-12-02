@@ -7,7 +7,10 @@ pub struct ConferenceReport {
 
 impl ConferenceReport {
     pub fn new(total: usize, mapped: usize) -> Self {
-        ConferenceReport { total_tags: total, mapped_tags: mapped }
+        ConferenceReport {
+            total_tags: total,
+            mapped_tags: mapped,
+        }
     }
 
     /// Percentual de cobertura, limitado a 100.0.

@@ -49,7 +49,11 @@ impl JointJsExporter {
     }
 
     /// Monta o objeto JSON com opcoes de exportacao.
-    pub fn to_value_with_options(&self, model: &PidModel, options: &ExportOptions) -> Result<Value> {
+    pub fn to_value_with_options(
+        &self,
+        model: &PidModel,
+        options: &ExportOptions,
+    ) -> Result<Value> {
         if !(self.scale.is_finite() && self.scale > 0.0) {
             bail!("escala invalida: {}", self.scale);
         }
@@ -102,7 +106,8 @@ impl JointJsExporter {
                 data["symbol"] = json!(inst.symbol);
                 data["confidence"] = json!(inst.confidence);
                 data["origin"] = json!(inst.origin);
-                data["decision"] = json!(format!("{:?}", inst.decision.unwrap_or(Decision::Pendente)));
+                data["decision"] =
+                    json!(format!("{:?}", inst.decision.unwrap_or(Decision::Pendente)));
             }
 
             cells.push(json!({
@@ -181,7 +186,10 @@ mod tests {
 
     #[test]
     fn instrumento_vira_circulo_com_rotulo_da_tag() {
-        let v = exportar(&JointJsExporter::default(), &modelo(vec![inst("FT-101", 500.0, 300.0)]));
+        let v = exportar(
+            &JointJsExporter::default(),
+            &modelo(vec![inst("FT-101", 500.0, 300.0)]),
+        );
         let c = &v["cells"][0];
         assert_eq!(c["id"], "FT-101");
         assert_eq!(c["type"], "standard.Circle");
@@ -192,7 +200,10 @@ mod tests {
 
     #[test]
     fn unico_instrumento_fica_na_margem() {
-        let v = exportar(&JointJsExporter::default(), &modelo(vec![inst("FT-101", 500.0, 300.0)]));
+        let v = exportar(
+            &JointJsExporter::default(),
+            &modelo(vec![inst("FT-101", 500.0, 300.0)]),
+        );
         assert_eq!(v["cells"][0]["position"]["x"].as_f64(), Some(40.0));
         assert_eq!(v["cells"][0]["position"]["y"].as_f64(), Some(40.0));
     }
@@ -225,7 +236,9 @@ mod tests {
         // para exercitar a defesa do exportador.
         let mut m = PidModel::new();
         m.instruments = vec![inst("FT-101", 0.0, 0.0), inst("FT101", 10.0, 10.0)];
-        let erro = JointJsExporter::default().export(&m).expect_err("deve falhar");
+        let erro = JointJsExporter::default()
+            .export(&m)
+            .expect_err("deve falhar");
         assert!(erro.to_string().contains("FT-101"));
     }
 

@@ -79,7 +79,11 @@ mod tests {
     #[test]
     fn psv_e_reguladores() {
         let d = SymbolDictionary::with_all();
-        assert!(d.find_by_id("P06").map_or(false, |s| s.isa_letters.contains("PSV")));
-        assert!(d.find_by_id("P07").map_or(false, |s| s.isa_letters.contains("PCV")));
+        assert!(d
+            .find_by_id("P06")
+            .map_or(false, |s| s.isa_letters.contains("PSV")));
+        assert!(d
+            .find_by_id("P07")
+            .map_or(false, |s| s.isa_letters.contains("PCV")));
     }
 }

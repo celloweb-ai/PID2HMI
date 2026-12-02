@@ -30,7 +30,10 @@ impl Exporter for PiVisionExporter {
             );
             svg.push_str(&format!(
                 "<circle data-tag=\"{}\" data-confidence=\"{:.2}\" cx=\"{}\" cy=\"{}\" r=\"20\" />",
-                escape_attribute(&inst.full_code()), inst.confidence, inst.x, inst.y
+                escape_attribute(&inst.full_code()),
+                inst.confidence,
+                inst.x,
+                inst.y
             ));
         }
         svg.push_str("</svg>");

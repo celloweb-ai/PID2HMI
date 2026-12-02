@@ -43,7 +43,10 @@ impl SpatialIndex {
     }
 
     pub fn nearest(&self, point: &Point) -> Option<&Point> {
-        self.points.iter()
-            .min_by(|a, b| a.distance_to(point).partial_cmp(&b.distance_to(point)).unwrap())
+        self.points.iter().min_by(|a, b| {
+            a.distance_to(point)
+                .partial_cmp(&b.distance_to(point))
+                .unwrap()
+        })
     }
 }

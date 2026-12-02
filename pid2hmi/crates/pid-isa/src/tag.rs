@@ -67,7 +67,10 @@ impl TagParts {
 impl IsaTag {
     /// Codigo normalizado, sempre com hifen (ex.: `FQI-5`, `LI-3326-17`).
     pub fn full_code(&self) -> String {
-        format!("{}{}-{}", self.measured_variable, self.modifier, self.suffix)
+        format!(
+            "{}{}-{}",
+            self.measured_variable, self.modifier, self.suffix
+        )
     }
 
     /// Letras de funcao completas (ex.: `PCV`, `PBE`).
@@ -152,7 +155,10 @@ pub fn diagnose_tag(normalized: &str) -> TagErrorKind {
         return TagErrorKind::TrailingSeparator;
     }
     let bytes = normalized.as_bytes();
-    if bytes.windows(2).any(|w| w[0] == b'-' && w[1].is_ascii_uppercase()) {
+    if bytes
+        .windows(2)
+        .any(|w| w[0] == b'-' && w[1].is_ascii_uppercase())
+    {
         return TagErrorKind::MultipleWords;
     }
     TagErrorKind::Malformed
@@ -304,7 +310,13 @@ mod tests {
 
     #[test]
     fn full_code_e_estavel_ao_reinterpretar() {
-        for texto in ["PCV-3326-04", "LS-1150A1-01", "PI-4170--03", "LI 3326-17", "FQI5"] {
+        for texto in [
+            "PCV-3326-04",
+            "LS-1150A1-01",
+            "PI-4170--03",
+            "LI 3326-17",
+            "FQI5",
+        ] {
             let a = parse_tag(texto).expect("tag valida");
             let b = parse_tag(&a.full_code()).expect("full_code valido");
             assert_eq!(a.full_code(), b.full_code(), "{}", texto);
@@ -313,18 +325,27 @@ mod tests {
 
     #[test]
     fn sufixo_simples_nao_tem_sequencia() {
-        let p = parse_tag("FIC-201").expect("tag valida").parts().expect("partes");
+        let p = parse_tag("FIC-201")
+            .expect("tag valida")
+            .parts()
+            .expect("partes");
         assert_eq!(p.area, "201");
         assert_eq!(p.sequence, None);
     }
 
     #[test]
     fn malha_ou_area_conforme_o_numero_de_campos() {
-        let simples = parse_tag("FIC-201").expect("tag valida").parts().expect("partes");
+        let simples = parse_tag("FIC-201")
+            .expect("tag valida")
+            .parts()
+            .expect("partes");
         assert_eq!(simples.loop_number(), Some("201"));
         assert_eq!(simples.area_code(), None);
 
-        let composta = parse_tag("PCV-3326-04").expect("tag valida").parts().expect("partes");
+        let composta = parse_tag("PCV-3326-04")
+            .expect("tag valida")
+            .parts()
+            .expect("partes");
         assert_eq!(composta.loop_number(), None);
         assert_eq!(composta.area_code(), Some("3326"));
     }
@@ -349,7 +370,10 @@ mod tests {
         assert_eq!(motivo("FIC-"), TagErrorKind::MissingNumber);
         assert_eq!(motivo("FIC-201-"), TagErrorKind::TrailingSeparator);
         assert_eq!(motivo("ICSS MCC XY 3371A-99"), TagErrorKind::MultipleWords);
-        assert_eq!(motivo("LG/LIT 3326-17"), TagErrorKind::InvalidCharacter('/'));
+        assert_eq!(
+            motivo("LG/LIT 3326-17"),
+            TagErrorKind::InvalidCharacter('/')
+        );
     }
 
     #[test]

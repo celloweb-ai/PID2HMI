@@ -1,8 +1,8 @@
 //! Leitura de arquivos DXF para P&ID.
 
+pub mod block_resolver;
 pub mod drawing;
 pub mod entity;
-pub mod block_resolver;
 pub mod error;
 pub mod parser;
 
