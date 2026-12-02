@@ -4,7 +4,7 @@
 
 O dicionário em formato legível por máquina está em [`simbolos_hmi_isa51.yaml`](simbolos_hmi_isa51.yaml).
 
-## Como usar no PID2HMI
+## Como usar no P&Id2HMI
 
 | Uso | Crate |
 |---|---|
