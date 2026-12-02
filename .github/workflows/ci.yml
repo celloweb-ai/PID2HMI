@@ -175,3 +175,24 @@ jobs:
           components: rustfmt
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+  ocr-ort-check:
+    name: OCR ort-sys (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: pid2hmi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pid2hmi
+          key: ocr-${{ matrix.os }}
+      - name: Build and test pid-ocr with oar-ocr (ort-sys)
+        run: cargo test -p pid-ocr --features oar-ocr --all-targets

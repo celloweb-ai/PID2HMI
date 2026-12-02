@@ -1,5 +1,6 @@
 mod domain;
 mod export;
+mod ocr;
 mod pdf;
 mod preview;
 mod quality;
@@ -73,6 +74,8 @@ enum Msg {
     Loaded(Result<Option<LoadedPayload>, String>),
     OpenPdf,
     PdfLoaded(Result<Option<Project>, String>),
+    OpenOcr,
+    OcrLoaded(Result<Option<Project>, String>),
     Confirm,
     Cancel,
     Expand(bool),
@@ -263,6 +266,30 @@ impl App {
                     Ok(Some(p)) => {
                         self.staged = Some(p);
                         self.log(self.t("PDF preview ready. Confirm replacement; spatial matches and compounds require review.", "Prévia PDF pronta. Confirme a substituição; associações espaciais e tags compostas exigem revisão.").into());
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.log(e),
+                }
+            }
+            Msg::OpenOcr => {
+                if self.busy || self.staged.is_some() {
+                    return Task::none();
+                }
+                self.busy = true;
+                return Task::perform(ocr::choose_scanned_image(), Msg::OcrLoaded);
+            }
+            Msg::OcrLoaded(result) => {
+                self.busy = false;
+                match result {
+                    Ok(Some(p)) => {
+                        self.staged = Some(p);
+                        self.log(
+                            self.t(
+                                "OCR (PP-OCRv5 + textline orientation) preview ready. Confirm replacement and review rotated tags.",
+                                "Prévia OCR (PP-OCRv5 + orientação de linha) pronta. Confirme a substituição e revise as tags rotacionadas.",
+                            )
+                            .into(),
+                        );
                     }
                     Ok(None) => {}
                     Err(e) => self.log(e),
@@ -946,6 +973,22 @@ impl App {
                     "PDF: native pure-Rust pdf_oxide extraction (no Poppler required); up to 64 MB / 100 pages. Detects scanned pages and traced/outlined vector text requiring OCR.",
                     "PDF: extração nativa em Rust puro via pdf_oxide (sem Poppler); até 64 MB / 100 páginas. Detecta páginas escaneadas e texto traçado em contornos vetoriais que exigem OCR."
                 )),
+                button(self.t(
+                    "Choose scanned P&ID image (OCR)",
+                    "Selecionar imagem P&ID escaneada (OCR)"
+                ))
+                .on_press_maybe(ready.then_some(Msg::OpenOcr)),
+                text(if pid_ocr::ocr_backend_enabled() {
+                    self.t(
+                        "OCR active (oar-ocr Apache-2.0): PP-OCRv5 + PP-LCNet_x1_0_textline_ori for 90°/270° rotated tags (PID2HMI_OCR_MODELS_DIR).",
+                        "OCR ativo (oar-ocr Apache-2.0): PP-OCRv5 + PP-LCNet_x1_0_textline_ori para tags rotacionados em 90°/270° (PID2HMI_OCR_MODELS_DIR).",
+                    )
+                } else {
+                    self.t(
+                        "OCR optional backend (oar-ocr PP-OCRv5 + PP-LCNet_x1_0_textline_ori): build with `--features ocr` and set PID2HMI_OCR_MODELS_DIR.",
+                        "Backend OCR opcional (oar-ocr PP-OCRv5 + PP-LCNet_x1_0_textline_ori): compile com `--features ocr` e defina PID2HMI_OCR_MODELS_DIR.",
+                    )
+                }),
                 text(self.t(
                     "Tags remain candidates. Function and unit are not inferred.",
                     "Tags permanecem candidatas. Função e unidade não são inferidas."

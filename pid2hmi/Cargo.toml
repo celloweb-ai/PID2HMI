@@ -16,6 +16,7 @@ members = [
   "crates/hmi-export-jointjs",
   "crates/hmi-export-pivision",
   "crates/pid-dexpi",
+  "crates/pid-ocr",
   "crates/pid-report",
   "crates/pid-cli",
 ]
