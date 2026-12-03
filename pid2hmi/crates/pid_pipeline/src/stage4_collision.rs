@@ -3,9 +3,9 @@
 //! Runs up to 8 deterministic passes classifying `Pinned` vs `Floating` elements, resolving:
 //! - Off-page connector title auto-abbreviation & bottom-right sheet badge alignment
 //! - PSV label placement to the right (`cx + 28`, `text-anchor="start"`) when content sits to its left
-//! - Spec break elevation (`y - 78`) and midpoint centering between adjacent valves
+//! - Spec break elevation (`y - 86`) and midpoint centering between adjacent valves
 //! - Motor vs lateral MCC/PSD box clearance (`>= motor.max_x + 35 px`)
-//! - Line number label candidate search with zero intersection against actuators & chips
+//! - Line number label & state label (`LO`/`NC`) clearance against ALL actuators, chips, AND dashed `SignalEdge` segments
 //! - Instrument `data_box` non-overlap strictly inside their assigned zone bounds
 
 use crate::ir::ValveKind;
@@ -56,6 +56,27 @@ pub fn abbreviate_connector_title(title: &str, max_w: f64) -> String {
     current
 }
 
+/// Collects thin bounding rectangles for every dashed `SignalEdge` segment (Bug 3 fix: prevents
+/// pipe line labels and `LO`/`NC` state labels from colliding with control/impulse signal traces).
+fn collect_signal_segment_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
+    let mut out = Vec::new();
+    for (s_idx, sig) in plan.signals.iter().enumerate() {
+        for (p_idx, win) in sig.points.windows(2).enumerate() {
+            let (x1, y1) = win[0];
+            let (x2, y2) = win[1];
+            let min_x = x1.min(x2) - 4.0;
+            let min_y = y1.min(y2) - 4.0;
+            let w = (x1 - x2).abs().max(2.0) + 8.0;
+            let h = (y1 - y2).abs().max(2.0) + 8.0;
+            out.push((
+                format!("signal-seg:{}-{s_idx}-{p_idx}", sig.from_tag),
+                Rect::new(min_x, min_y, w, h),
+            ));
+        }
+    }
+    out
+}
+
 /// Runs deterministic collision resolution on `plan` and returns a structured `LayoutAudit`.
 pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
     let mut resolved_count = 0usize;
@@ -69,7 +90,7 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
             conn.display_title = abbr;
             resolved_count += 1;
         }
-        let badge_w = 78.0;
+        let badge_w = 82.0;
         let badge_h = 26.0;
         conn.badge_rect = Rect::new(
             conn.rect.max_x() - badge_w - 14.0,
@@ -97,7 +118,7 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         }
     }
 
-    // 3. PSV text placement: if any equipment/instrument/nav sits to the left of PSV, force right side (`cx + 28`, `start`)
+    // 3. PSV text placement: if any equipment/instrument/nav/zone sits to the left of PSV, force right side (`cx + 28`, `start`)
     let left_obstacles: Vec<Rect> = plan
         .equipment
         .iter()
@@ -124,13 +145,18 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         iterations = iter;
         let mut changed_in_pass = false;
 
-        // Collect all pinned obstacle rects
         let pinned = collect_pinned_rects(plan);
 
         // 4a. Separate instrument data_boxes from each other & from pinned rects (staying within zone_bounds)
         for i in 0..plan.instruments.len() {
+            if plan.instruments[i].node.is_local_gauge {
+                continue;
+            }
             let (zmin, zmax) = plan.instruments[i].zone_bounds;
             for j in 0..i {
+                if plan.instruments[j].node.is_local_gauge {
+                    continue;
+                }
                 let a = plan.instruments[i].rect;
                 let b = plan.instruments[j].rect;
                 if a.expanded(MIN_DATA_BOX_GAP * 0.5).intersects(&b) {
@@ -141,7 +167,6 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                         plan.instruments[i].rect.x = zmin;
                         plan.instruments[i].rect.y = b.max_y() + MIN_DATA_BOX_GAP;
                     }
-                    plan.instruments[i].tap_point.0 = plan.instruments[i].rect.cx();
                     changed_in_pass = true;
                     resolved_count += 1;
                 }
@@ -157,15 +182,15 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                             plan.instruments[i].rect.x = try_right;
                         }
                     }
-                    plan.instruments[i].tap_point.0 = plan.instruments[i].rect.cx();
                     changed_in_pass = true;
                     resolved_count += 1;
                 }
             }
         }
 
-        // Rebuild full occupied list including settled instruments and valve tags
+        // Rebuild full occupied list including pinned items, instruments, valve tags, AND dashed signal traces
         let mut occupied: Vec<(String, Rect)> = collect_pinned_rects(plan);
+        occupied.extend(collect_signal_segment_rects(plan));
         for inst in &plan.instruments {
             occupied.push((format!("inst:{}", inst.node.tag), inst.rect));
         }
@@ -176,7 +201,35 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
             }
         }
 
-        // 4b. Spec break labels: elevate to y - 78 & shift to free midpoint between adjacent valves if colliding
+        // 4b. Valve state labels (`LO`/`NC`): ensure no collision with dashed signal lines or nearby labels
+        for v in &mut plan.valves {
+            let state_id = format!("valve-state:{}", v.node.tag);
+            if let Some((sx, sy, sr)) = &mut v.state_label_pos {
+                let collides = occupied.iter().any(|(id, r)| {
+                    id != &state_id && !same_owned_entity(id, &state_id) && sr.intersects(r)
+                });
+                if collides {
+                    let st = v.node.normal_state.as_deref().unwrap_or("");
+                    let cands = [
+                        (v.cx, v.cy - 42.0),
+                        (v.cx + 28.0, v.cy - 28.0),
+                        (v.cx - 28.0, v.cy - 28.0),
+                        (v.cx, v.cy + 58.0),
+                    ];
+                    if let Some((nx, ny, nr)) = pick_zero_overlap_candidate(
+                        st, 15.0, true, "middle", &cands, &occupied, &state_id,
+                    ) {
+                        *sx = nx;
+                        *sy = ny;
+                        *sr = nr;
+                        changed_in_pass = true;
+                        resolved_count += 1;
+                    }
+                }
+            }
+        }
+
+        // 4c. Spec break labels: elevate & shift to free midpoint between adjacent valves if colliding
         let valve_xs: Vec<(f64, f64)> = plan.valves.iter().map(|v| (v.cx, v.cy)).collect();
         for (idx, v) in plan.valves.iter_mut().enumerate() {
             if let Some(sb) = &mut v.spec_break_label {
@@ -184,15 +237,14 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                     .iter()
                     .any(|(id, r)| id != &sb.id && sb.rect.intersects(r));
                 if collides {
-                    // Build midpoint candidates with adjacent valves on same lane
                     let mut cands = sb.candidates.clone();
-                    if idx > 0 && (valve_xs[idx - 1].1 - v.cy).abs() < 10.0 {
-                        cands.insert(0, ((valve_xs[idx - 1].0 + v.cx) * 0.5, v.cy - 78.0));
-                    }
                     if idx + 1 < valve_xs.len() && (valve_xs[idx + 1].1 - v.cy).abs() < 10.0 {
-                        cands.insert(0, ((valve_xs[idx + 1].0 + v.cx) * 0.5, v.cy - 78.0));
+                        cands.insert(0, ((valve_xs[idx + 1].0 + v.cx) * 0.5, v.cy - 86.0));
                     }
-                    cands.push((v.cx, v.cy - 98.0));
+                    if idx > 0 && (valve_xs[idx - 1].1 - v.cy).abs() < 10.0 {
+                        cands.insert(0, ((valve_xs[idx - 1].0 + v.cx) * 0.5, v.cy - 86.0));
+                    }
+                    cands.push((v.cx, v.cy - 104.0));
                     if let Some((nx, ny, nr)) = pick_zero_overlap_candidate(
                         &sb.text,
                         sb.font_size,
@@ -213,7 +265,7 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
             }
         }
 
-        // 4c. Pipe line-number labels: pick first zero-overlap candidate across actuators, chips, instruments, valves
+        // 4d. Pipe line-number labels: pick first zero-overlap candidate across actuators, chips, instruments, valves, AND signals
         for pipe in &mut plan.pipes {
             if let Some(lbl) = &mut pipe.label {
                 let collides = occupied
@@ -221,11 +273,10 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                     .any(|(id, r)| id != &lbl.id && lbl.rect.intersects(r));
                 if collides {
                     let mut cands = lbl.candidates.clone();
-                    // Add fallback offsets along the horizontal segment
-                    for dx in [180.0, -180.0, 260.0, -260.0, 340.0, -340.0] {
+                    for dx in [90.0, -90.0, 165.0, -165.0, 240.0, -240.0, 320.0, -320.0] {
                         cands.push((lbl.x + dx, lbl.y));
-                        cands.push((lbl.x + dx, lbl.y - 30.0));
-                        cands.push((lbl.x + dx, lbl.y + 84.0));
+                        cands.push((lbl.x + dx, lbl.y - 26.0));
+                        cands.push((lbl.x + dx, lbl.y + 82.0));
                     }
                     if let Some((nx, ny, nr)) = pick_zero_overlap_candidate(
                         &lbl.text,
@@ -270,13 +321,13 @@ fn pick_zero_overlap_candidate(
     self_id: &str,
 ) -> Option<(f64, f64, Rect)> {
     for &(cx, cy) in candidates {
-        if cx < 60.0 || cx > 3780.0 || cy < 130.0 || cy > 2110.0 {
+        if !(60.0..=3780.0).contains(&cx) || !(130.0..=2110.0).contains(&cy) {
             continue;
         }
         let cand_rect = text_rect(cx, cy, text, font_size, bold, anchor);
         let overlap_area: f64 = occupied
             .iter()
-            .filter(|(id, _)| id != self_id)
+            .filter(|(id, _)| id != self_id && !same_owned_entity(id, self_id))
             .map(|(_, r)| cand_rect.intersection_area(r))
             .sum();
         if overlap_area <= 0.01 {
@@ -317,7 +368,7 @@ fn collect_pinned_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
     out
 }
 
-/// Checks all placed bounding boxes for any non-zero visual overlap.
+/// Checks all placed bounding boxes (including floating labels vs dashed signals) for any residual visual overlap.
 pub fn audit_overlaps(plan: &LayoutPlan) -> Vec<OverlapWarning> {
     let mut items = collect_pinned_rects(plan);
     for inst in &plan.instruments {
@@ -343,7 +394,6 @@ pub fn audit_overlaps(plan: &LayoutPlan) -> Vec<OverlapWarning> {
         for j in (i + 1)..items.len() {
             let (ref a_id, a_rect) = items[i];
             let (ref b_id, b_rect) = items[j];
-            // Ignore intentional parent-child proximity (e.g. a valve's own actuator & body)
             if same_owned_entity(a_id, b_id) {
                 continue;
             }

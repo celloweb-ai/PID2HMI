@@ -37,7 +37,7 @@ pub struct DisplayMetadata {
     pub primary_tag: String,      // ex: "PBE-1210B"
     pub module_code: String,      // ex: "MODULE 2P"
     pub project_name: String,     // ex: "MODEC / EXXONMOBIL UARU PROJECT"
-    pub equipment_rating: String, // ex: "API 610 S-6 (3x33%)"
+    pub equipment_rating: String, // ex: "API 610 S-6"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -58,6 +58,8 @@ pub struct EquipmentNode {
     pub label: String,
     #[serde(default)]
     pub subtitle: String,
+    #[serde(default)]
+    pub ref_doc: Option<String>,
     #[serde(default)]
     pub kind: EquipmentKind,
     #[serde(default)]
@@ -84,6 +86,10 @@ pub enum ZoneHint {
     BottomLeft,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NavPackageNode {
     pub tag: String,
@@ -91,7 +97,11 @@ pub struct NavPackageNode {
     #[serde(default)]
     pub subtitle: String,
     #[serde(default)]
+    pub extra_lines: Vec<String>,
+    #[serde(default)]
     pub target_sheet: Option<String>,
+    #[serde(default = "default_true")]
+    pub show_nav_button: bool,
     #[serde(default)]
     pub zone_hint: ZoneHint,
     #[serde(default)]
@@ -149,7 +159,7 @@ pub struct ValveNode {
     #[serde(default)]
     pub normal_state: Option<String>, // e.g. "NC", "LO", "LC"
     #[serde(default)]
-    pub spec_break: Option<String>, // e.g. "380 barg | 16 barg"
+    pub spec_break: Option<String>, // e.g. "380 barg (G2) | 16 barg (A2)"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -194,6 +204,12 @@ pub struct InstrumentNode {
     pub alarms: Vec<String>, // ex: ["PAHH", "PAL", "PALL"]
     #[serde(default)]
     pub is_psd: bool, // true -> badge PSD/SIS
+    #[serde(default)]
+    pub is_local_gauge: bool, // true -> circular local field gauge (e.g. PG-1211-09)
+    #[serde(default)]
+    pub detail_note: Option<String>, // ex: "PSD VIB TRIP", "PSD TEMP TRIP"
+    #[serde(default)]
+    pub linked_to: Option<String>, // ex: "8P-CP-6250A" or "FE-1211-11"
     #[serde(default)]
     pub attached_to: AttachmentRef,
     #[serde(default)]
@@ -318,7 +334,6 @@ pub fn classify_pipe_class(line_number: &str, service_code: &str, dest_hint: &st
         || combined.contains("-BD-")
         || combined.contains("FLARE")
         || combined.contains("LUBE")
-        || combined.contains("SEAL")
         || combined.contains("RELIEF")
         || combined.contains("PSV")
     {
@@ -382,13 +397,12 @@ pub fn model_from_simple_instruments(
             || desc_up.contains("PSD")
             || desc_up.contains("SHUTDOWN");
 
-        // Classify valves, flow elements, equipment vs instruments
         if matches!(prefix.as_str(), "XV" | "SDV" | "BDV" | "ESDV" | "SSV") {
             valves.push(ValveNode {
                 tag: tag.clone(),
                 kind: ValveKind::ShutdownActuated {
                     fail_mode: if prefix == "BDV" { "FO" } else { "FC" }.to_string(),
-                    size: "8\"".to_string(),
+                    size: "10\"".to_string(),
                     solenoid_tag: None,
                 },
                 line_ref: "MAIN PROCESS".to_string(),
@@ -410,8 +424,8 @@ pub fn model_from_simple_instruments(
             valves.push(ValveNode {
                 tag: tag.clone(),
                 kind: ValveKind::ControlModulating {
-                    fail_mode: "FC".to_string(),
-                    size: "6\"".to_string(),
+                    fail_mode: "FO".to_string(),
+                    size: "8\"".to_string(),
                 },
                 line_ref: "CONTROL LOOP".to_string(),
                 lane_hint: if prefix == "FV" || prefix == "FCV" {
@@ -463,9 +477,12 @@ pub fn model_from_simple_instruments(
             continue;
         }
 
-        let attached_to = if prefix.starts_with('F') {
-            AttachmentRef::RecycleLine
-        } else if prefix.starts_with('T') || prefix.starts_with('V') || prefix.starts_with('X') {
+        let is_local_gauge = matches!(prefix.as_str(), "PG" | "TG" | "LG");
+        let attached_to = if prefix.starts_with('F')
+            || prefix.starts_with('T')
+            || prefix.starts_with('V')
+            || prefix.starts_with('X')
+        {
             AttachmentRef::MainDischarge
         } else if prefix.starts_with("PD") || prefix.starts_with("DP") || insts.len() % 2 == 0 {
             AttachmentRef::MainSuction
@@ -485,12 +502,14 @@ pub fn model_from_simple_instruments(
             unit: item.unit.trim().to_string(),
             alarms: item.alarms.clone(),
             is_psd,
+            is_local_gauge,
+            detail_note: None,
+            linked_to: None,
             attached_to,
             controls_valve: None,
         });
     }
 
-    // Link controllers (FIC/PIC/LIC/TIC) to matching valves if present
     for inst in &mut insts {
         if let Some((pref, rest)) = inst.tag.split_once('-') {
             let target_valve_prefix = match pref {
@@ -522,6 +541,7 @@ pub fn model_from_simple_instruments(
         tag: primary_tag.clone(),
         label: model.metadata.title.clone(),
         subtitle: "PROCESS EQUIPMENT".to_string(),
+        ref_doc: None,
         kind: EquipmentKind::CentrifugalPump,
         is_primary: true,
         motor_tag: Some(format!("M-{primary_tag}")),
@@ -535,7 +555,7 @@ pub fn model_from_simple_instruments(
             tag: "XV-IN".to_string(),
             kind: ValveKind::ShutdownActuated {
                 fail_mode: "FC".to_string(),
-                size: "8\"".to_string(),
+                size: "12\"".to_string(),
                 solenoid_tag: None,
             },
             line_ref: "MAIN PROCESS".to_string(),
@@ -559,23 +579,23 @@ pub fn model_from_simple_instruments(
         OffPageConnector {
             direction: ConnectorDirection::Inbound,
             title: "PROCESS SUCTION HEADER".to_string(),
-            line_number: "8\"-PO-1001-A1".to_string(),
-            sheet_ref: "0001".to_string(),
+            line_number: "12-PO-A2-0001".to_string(),
+            sheet_ref: "1201".to_string(),
             pipe_class: PipeClass::MainProcess,
             lane_hint: LaneHint::Main,
         },
         OffPageConnector {
             direction: ConnectorDirection::Outbound,
             title: "PROCESS DISCHARGE HEADER".to_string(),
-            line_number: "8\"-PO-1002-A1".to_string(),
-            sheet_ref: "0002".to_string(),
+            line_number: "10-PO-G2-0002".to_string(),
+            sheet_ref: "1201".to_string(),
             pipe_class: PipeClass::MainProcess,
             lane_hint: LaneHint::Main,
         },
         OffPageConnector {
             direction: ConnectorDirection::Outbound,
-            title: "CLOSED DRAIN HEADER".to_string(),
-            line_number: "2\"-DC-1003-A1".to_string(),
+            title: "TO CLOSED DRAIN HDR (2500#)".to_string(),
+            line_number: "02-DC-G2N-0003".to_string(),
             sheet_ref: "3403".to_string(),
             pipe_class: PipeClass::Drain,
             lane_hint: LaneHint::Drain1,
@@ -584,8 +604,8 @@ pub fn model_from_simple_instruments(
 
     model.pipes = vec![
         PipeEdge {
-            id: "pipe-main-in".to_string(),
-            line_number: "8\"-PO-1001-A1".to_string(),
+            id: "pipe-main-suction".to_string(),
+            line_number: "12-PO-A2-0001".to_string(),
             service_code: "PO".to_string(),
             class: PipeClass::MainProcess,
             from: "IN-MAIN".to_string(),
@@ -594,8 +614,8 @@ pub fn model_from_simple_instruments(
             spec_break: None,
         },
         PipeEdge {
-            id: "pipe-main-out".to_string(),
-            line_number: "8\"-PO-1002-A1".to_string(),
+            id: "pipe-main-discharge".to_string(),
+            line_number: "10-PO-G2-0002".to_string(),
             service_code: "PO".to_string(),
             class: PipeClass::MainProcess,
             from: primary_tag,
@@ -605,7 +625,7 @@ pub fn model_from_simple_instruments(
         },
         PipeEdge {
             id: "pipe-drain-1".to_string(),
-            line_number: "2\"-DC-1003-A1".to_string(),
+            line_number: "02-DC-G2N-0003".to_string(),
             service_code: "DC".to_string(),
             class: PipeClass::Drain,
             from: "EQUIP-DRAIN".to_string(),
@@ -636,9 +656,8 @@ pub fn model_from_simple_instruments(
     model
 }
 
-/// Golden JSON fixture representing a real UARU FPSO circulation pump P&ID (`PBE-1210B`):
-/// 7 off-page connectors, 12 instruments, 15 valves, 3 drain branches, duplex filter `SPS`,
-/// auxiliary seal/lube tank `ZZZ`, VMS & MCC navigation packages, and process design specs.
+/// Ground-truth engineering JSON model for MODEC / ExxonMobil UARU FPSO P&ID
+/// `4103-MI20-90DP-1211-001 (Rev AB)` — **FLOWLINE CIRCULATION PUMP B (`PBE-1210B`)**.
 pub const PBE_1210B_FIXTURE_JSON: &str = r##"{
   "metadata": {
     "doc_number": "4103-MI20-90DP-1211-001",
@@ -647,227 +666,267 @@ pub const PBE_1210B_FIXTURE_JSON: &str = r##"{
     "primary_tag": "PBE-1210B",
     "module_code": "MODULE 2P",
     "project_name": "MODEC / EXXONMOBIL UARU PROJECT",
-    "equipment_rating": "API 610 S-6 (3x33%)"
+    "equipment_rating": "API 610 S-6"
   },
   "equipment": [
     {
       "tag": "PBE-1210B",
       "label": "FLOWLINE CIRCULATION PUMP B",
-      "subtitle": "API 610 BB5 MULTI-STAGE · 350 m³/h · ΔP 345 bar",
+      "subtitle": "API 610 S-6 · 484 m³/h (3×33%) · ΔP 270.8 bar · 5553.2 kW",
+      "ref_doc": null,
       "kind": "centrifugal_pump",
       "is_primary": true,
-      "motor_tag": "M-1210B",
-      "motor_power": "6.6 kV · 4200 kW",
-      "nozzles": ["N1", "N2"],
+      "motor_tag": "PBE-1210B",
+      "motor_power": "5553.2 kW",
+      "nozzles": ["N1 12\"", "N2 8\""],
       "zone_hint": "main_process"
     },
     {
-      "tag": "SPS-1210B",
-      "label": "DUPLEX SUCTION STRAINER",
-      "subtitle": "BASKET FILTER 200 µm",
+      "tag": "SPS-121103A/B",
+      "label": "DUPLEX BASKET STRAINER",
+      "subtitle": "DUPLEX BASKET STRAINER",
+      "ref_doc": null,
       "kind": "duplex_filter",
       "is_primary": false,
       "motor_tag": null,
       "motor_power": null,
-      "nozzles": ["IN", "OUT"],
+      "nozzles": ["A", "B"],
       "zone_hint": "main_process"
     },
     {
-      "tag": "ZZZ-1210B",
-      "label": "SEAL OIL / LUBE PACKAGE",
-      "subtitle": "API 682 PLAN 53B ACCUMULATOR",
+      "tag": "ZZZ-1211B",
+      "label": "RUNDOWN TANK",
+      "subtitle": "RUNDOWN TANK",
+      "ref_doc": "REF: 4103-MI20-90DP-1212-001",
       "kind": "vertical_vessel",
       "is_primary": false,
       "motor_tag": null,
       "motor_power": null,
-      "nozzles": ["S1", "S2"],
+      "nozzles": ["LO-OUT", "LO-RET"],
       "zone_hint": "top_mid"
     }
   ],
   "nav_packages": [
     {
-      "tag": "VMS-1210B",
-      "title": "VIBRATION & BEARING VMS",
-      "subtitle": "BENTLY NEVADA 3500 · DE/NDE",
-      "target_sheet": "1215",
+      "tag": "PBE-1210B AUX",
+      "title": "PBE-1210B AUX",
+      "subtitle": "REF: 4103-94-1220-G12-0002-001",
+      "extra_lines": ["MODEC P&IDs: 1212 / 1213 / 1214 / 1215"],
+      "target_sheet": null,
+      "show_nav_button": true,
       "zone_hint": "top_left",
       "is_motor_panel": false,
       "is_psd": false,
-      "status_chips": ["VIB OK", "TEMP OK"]
+      "status_chips": []
     },
     {
-      "tag": "MCC-1210B",
-      "title": "MOTOR MCC / ICSS INTERLOCK",
-      "subtitle": "6.6 kV SWITCHGEAR · ESD TRIP",
-      "target_sheet": "1219",
+      "tag": "8P-CP-6250A",
+      "title": "8P-CP-6250A",
+      "subtitle": "VIBRATION MONITORING UCP",
+      "extra_lines": ["PSD VIB / BEARING TEMP INTERFACE"],
+      "target_sheet": null,
+      "show_nav_button": true,
+      "zone_hint": "top_left",
+      "is_motor_panel": false,
+      "is_psd": true,
+      "status_chips": []
+    },
+    {
+      "tag": "ZZZ-1210B",
+      "title": "ZZZ-1210B",
+      "subtitle": "FLOWLINE CIRC. PUMP PACKAGE",
+      "extra_lines": [
+        "REF: 4103-MI20-90DP-1212-001",
+        "VENDOR: 4103-94-1220-G12-0002-001"
+      ],
+      "target_sheet": null,
+      "show_nav_button": true,
+      "zone_hint": "top_mid",
+      "is_motor_panel": false,
+      "is_psd": false,
+      "status_chips": []
+    },
+    {
+      "tag": "PBE-1210B",
+      "title": "PBE-1210B",
+      "subtitle": "MCC / ICSS",
+      "extra_lines": [],
+      "target_sheet": null,
+      "show_nav_button": false,
+      "zone_hint": "main_process",
+      "is_motor_panel": true,
+      "is_psd": false,
+      "status_chips": ["RUN / STOP"]
+    },
+    {
+      "tag": "XY-1210B-99",
+      "title": "XY-1210B-99",
+      "subtitle": "PSD PUMP TRIP · TYPE 4",
+      "extra_lines": [],
+      "target_sheet": null,
+      "show_nav_button": false,
       "zone_hint": "main_process",
       "is_motor_panel": true,
       "is_psd": true,
-      "status_chips": ["RUN / STOP", "PSD TRIP"]
+      "status_chips": ["PSD TRIP"]
     }
   ],
   "valves": [
     {
-      "tag": "HV-1211-01",
+      "tag": "1211-001",
       "kind": { "type": "manual_isolation" },
-      "line_ref": "12\"-PO-121101-A15",
+      "line_ref": "12-PO-A2-120101-6H1",
       "lane_hint": "main",
       "order": 1,
-      "normal_state": "LO",
+      "normal_state": null,
       "spec_break": null
     },
     {
-      "tag": "XV-1211-01B",
-      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "12\"", "solenoid_tag": "XY-1211-01B" },
-      "line_ref": "12\"-PO-121101-A15",
+      "tag": "XV-1211-01",
+      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "12\"", "solenoid_tag": "XY-1211-01" },
+      "line_ref": "12-PO-A2-120101-6H1",
       "lane_hint": "main",
       "order": 2,
       "normal_state": null,
       "spec_break": null
     },
     {
-      "tag": "HV-1211-02",
-      "kind": { "type": "manual_isolation" },
-      "line_ref": "12\"-PO-121102-A15",
-      "lane_hint": "main",
-      "order": 3,
-      "normal_state": "LO",
-      "spec_break": "380 barg | 16 barg"
-    },
-    {
-      "tag": "NRV-1211-03",
+      "tag": "1211-031",
       "kind": { "type": "check_non_return" },
-      "line_ref": "10\"-PO-121105-F38",
+      "line_ref": "10-PO-G2-121110-6H1",
       "lane_hint": "main",
       "order": 4,
       "normal_state": null,
       "spec_break": null
     },
     {
-      "tag": "XV-1211-04B",
-      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "10\"", "solenoid_tag": "XY-1211-04B" },
-      "line_ref": "10\"-PO-121105-F38",
+      "tag": "1211-032",
+      "kind": { "type": "check_non_return" },
+      "line_ref": "10-PO-G2-121110-6H1",
       "lane_hint": "main",
       "order": 5,
       "normal_state": null,
       "spec_break": null
     },
     {
-      "tag": "HV-1211-05",
-      "kind": { "type": "manual_isolation" },
-      "line_ref": "10\"-PO-121105-F38",
+      "tag": "XV-1211-13",
+      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "10\"", "solenoid_tag": "XY-1211-13" },
+      "line_ref": "10-PO-G2-121110-6H1",
       "lane_hint": "main",
       "order": 6,
-      "normal_state": "LO",
+      "normal_state": null,
       "spec_break": null
     },
     {
-      "tag": "HV-1211-10",
+      "tag": "1211-034",
       "kind": { "type": "manual_isolation" },
-      "line_ref": "4\"-PO-121110-F38",
-      "lane_hint": "recycle",
-      "order": 1,
-      "normal_state": "LO",
+      "line_ref": "10-PO-G2-121110-6H1",
+      "lane_hint": "main",
+      "order": 7,
+      "normal_state": "NC",
       "spec_break": null
     },
     {
       "tag": "FV-1211-11A",
-      "kind": { "type": "control_modulating", "fail_mode": "FO", "size": "4\"" },
-      "line_ref": "4\"-PO-121110-F38",
+      "kind": { "type": "control_modulating", "fail_mode": "FO", "size": "8\"" },
+      "line_ref": "10-PO-G2-121105-6H1",
+      "lane_hint": "recycle",
+      "order": 1,
+      "normal_state": null,
+      "spec_break": null
+    },
+    {
+      "tag": "XV-1211-28",
+      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "10\"", "solenoid_tag": "XY-1211-28" },
+      "line_ref": "10-PO-G2-121105-6H1",
       "lane_hint": "recycle",
       "order": 2,
       "normal_state": null,
-      "spec_break": null
+      "spec_break": "380 barg (G2) | 16 barg (A2)"
     },
     {
-      "tag": "XV-1211-12B",
-      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "4\"", "solenoid_tag": "XY-1211-12B" },
-      "line_ref": "4\"-PO-121110-F38",
+      "tag": "1211-022",
+      "kind": { "type": "manual_isolation" },
+      "line_ref": "10-PO-A2-121111",
       "lane_hint": "recycle",
       "order": 3,
-      "normal_state": null,
+      "normal_state": "LO",
       "spec_break": null
     },
     {
-      "tag": "HV-1211-13",
-      "kind": { "type": "manual_isolation" },
-      "line_ref": "4\"-PO-121110-F38",
-      "lane_hint": "recycle",
-      "order": 4,
-      "normal_state": "NC",
-      "spec_break": null
-    },
-    {
-      "tag": "PSV-1211-01",
-      "kind": { "type": "pressure_safety_angle", "setpoint": "380 barg", "note": "THERMAL / DISCHARGE RELIEF" },
-      "line_ref": "3\"-FL-121120-A15",
+      "tag": "PSV-1211-04",
+      "kind": { "type": "pressure_safety_angle", "setpoint": "14.9 barg", "note": "REVERSE FLOW" },
+      "line_ref": "10-FL-A2N-121107",
       "lane_hint": "flare",
       "order": 1,
       "normal_state": null,
       "spec_break": null
     },
     {
-      "tag": "HV-1211-20",
+      "tag": "1211-010",
       "kind": { "type": "manual_isolation" },
-      "line_ref": "3\"-FL-121120-A15",
+      "line_ref": "10-FL-A2N-121107",
       "lane_hint": "flare",
       "order": 2,
       "normal_state": "LO",
       "spec_break": null
     },
     {
-      "tag": "HV-1211-31",
+      "tag": "1211-014",
       "kind": { "type": "manual_isolation" },
-      "line_ref": "2\"-DC-121131-A15",
+      "line_ref": "02-DF-G2-121127-6H1",
       "lane_hint": "drain1",
       "order": 1,
+      "normal_state": null,
+      "spec_break": null
+    },
+    {
+      "tag": "1211-018",
+      "kind": { "type": "manual_isolation" },
+      "line_ref": "02-DF-G2-121127-6H1",
+      "lane_hint": "drain1",
+      "order": 2,
+      "normal_state": null,
+      "spec_break": null
+    },
+    {
+      "tag": "1211-019",
+      "kind": { "type": "manual_isolation" },
+      "line_ref": "02-DC-G2N-121128",
+      "lane_hint": "drain1",
+      "order": 3,
       "normal_state": "NC",
       "spec_break": null
     },
     {
-      "tag": "HV-1211-32",
+      "tag": "1211-040",
       "kind": { "type": "manual_isolation" },
-      "line_ref": "2\"-DO-121132-A15",
-      "lane_hint": "drain2",
-      "order": 1,
-      "normal_state": "NC",
-      "spec_break": null
-    },
-    {
-      "tag": "HV-1211-33",
-      "kind": { "type": "manual_isolation" },
-      "line_ref": "1.5\"-DF-121133-A15",
+      "line_ref": "02-PO-G2-121112",
       "lane_hint": "drain3",
       "order": 1,
+      "normal_state": null,
+      "spec_break": null
+    },
+    {
+      "tag": "1211-041",
+      "kind": { "type": "manual_isolation" },
+      "line_ref": "02-DC-G2N-121113",
+      "lane_hint": "drain3",
+      "order": 2,
       "normal_state": "NC",
       "spec_break": null
     }
   ],
   "instruments": [
     {
-      "tag": "PI-1211-01",
-      "transmitter_tag": "PIT",
-      "unit": "barg",
-      "alarms": ["PAL", "PALL"],
-      "is_psd": true,
-      "attached_to": { "kind": "main_suction" },
-      "controls_valve": null
-    },
-    {
       "tag": "PDI-1211-02",
       "transmitter_tag": "PDIT",
       "unit": "bar",
-      "alarms": ["PDAH", "PDAHH"],
+      "alarms": ["PDAH"],
       "is_psd": false,
-      "attached_to": { "kind": "main_suction" },
-      "controls_valve": null
-    },
-    {
-      "tag": "TI-1211-03",
-      "transmitter_tag": "TIT",
-      "unit": "°C",
-      "alarms": ["TAH", "TAHH"],
-      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": null,
+      "linked_to": "SPS-121103A/B",
       "attached_to": { "kind": "main_suction" },
       "controls_valve": null
     },
@@ -875,26 +934,71 @@ pub const PBE_1210B_FIXTURE_JSON: &str = r##"{
       "tag": "PI-1211-05",
       "transmitter_tag": "PIT",
       "unit": "barg",
-      "alarms": ["PAHH", "PAH", "PAL", "PALL"],
+      "alarms": ["PAHH", "PAL", "PALL"],
       "is_psd": true,
-      "attached_to": { "kind": "main_discharge" },
+      "is_local_gauge": false,
+      "detail_note": null,
+      "linked_to": null,
+      "attached_to": { "kind": "main_suction" },
       "controls_valve": null
     },
     {
-      "tag": "TI-1211-06",
+      "tag": "TI-1211-15",
       "transmitter_tag": "TIT",
       "unit": "°C",
-      "alarms": ["TAH", "TAHH"],
+      "alarms": ["TAHH"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": null,
+      "linked_to": null,
+      "attached_to": { "kind": "main_suction" },
+      "controls_valve": null
+    },
+    {
+      "tag": "TI-1211-12",
+      "transmitter_tag": "TIT",
+      "unit": "°C",
+      "alarms": ["TAH"],
       "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": null,
+      "linked_to": null,
       "attached_to": { "kind": "main_discharge" },
       "controls_valve": null
     },
     {
-      "tag": "FI-1211-07",
-      "transmitter_tag": "FIT",
-      "unit": "m³/h",
-      "alarms": ["FAL", "FALL"],
+      "tag": "PI-1211-07",
+      "transmitter_tag": "PIT",
+      "unit": "barg",
+      "alarms": ["PAHH", "PALL"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": null,
+      "linked_to": null,
+      "attached_to": { "kind": "main_discharge" },
+      "controls_valve": null
+    },
+    {
+      "tag": "PG-1211-09",
+      "transmitter_tag": "PG",
+      "unit": "barg",
+      "alarms": [],
       "is_psd": false,
+      "is_local_gauge": true,
+      "detail_note": "LOCAL",
+      "linked_to": null,
+      "attached_to": { "kind": "main_discharge" },
+      "controls_valve": null
+    },
+    {
+      "tag": "PI-1211-10",
+      "transmitter_tag": "PIT",
+      "unit": "barg",
+      "alarms": ["PAH", "PAL"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": null,
+      "linked_to": null,
       "attached_to": { "kind": "main_discharge" },
       "controls_valve": null
     },
@@ -902,135 +1006,114 @@ pub const PBE_1210B_FIXTURE_JSON: &str = r##"{
       "tag": "FIC-1211-11A",
       "transmitter_tag": "FIT",
       "unit": "m³/h",
-      "alarms": ["FAL", "FAH"],
+      "alarms": ["FAL"],
       "is_psd": false,
-      "attached_to": { "kind": "recycle_line" },
+      "is_local_gauge": false,
+      "detail_note": null,
+      "linked_to": "FE-1211-11",
+      "attached_to": { "kind": "main_discharge" },
       "controls_valve": "FV-1211-11A"
     },
     {
-      "tag": "PI-1211-14",
-      "transmitter_tag": "PIT",
-      "unit": "barg",
-      "alarms": ["PAH"],
-      "is_psd": false,
-      "attached_to": { "kind": "recycle_line" },
-      "controls_valve": null
-    },
-    {
-      "tag": "LI-1211-41",
-      "transmitter_tag": "LIT",
-      "unit": "%",
-      "alarms": ["LAL", "LALL"],
+      "tag": "FI-1211-11B",
+      "transmitter_tag": "FIT",
+      "unit": "m³/h",
+      "alarms": ["FALL"],
       "is_psd": true,
-      "attached_to": { "kind": "aux_zone", "zone": "top_mid" },
+      "is_local_gauge": false,
+      "detail_note": null,
+      "linked_to": "FE-1211-11",
+      "attached_to": { "kind": "main_discharge" },
       "controls_valve": null
     },
     {
-      "tag": "PI-1211-42",
-      "transmitter_tag": "PIT",
-      "unit": "barg",
-      "alarms": ["PAL", "PAH"],
-      "is_psd": false,
-      "attached_to": { "kind": "aux_zone", "zone": "top_mid" },
-      "controls_valve": null
-    },
-    {
-      "tag": "VI-1211-51",
-      "transmitter_tag": "VIT",
+      "tag": "VAHH-1210B-99",
+      "transmitter_tag": "VMS",
       "unit": "mm/s",
-      "alarms": ["VAH", "VAHH"],
+      "alarms": ["PSD VIB TRIP"],
       "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "PSD VIB TRIP",
+      "linked_to": "8P-CP-6250A",
       "attached_to": { "kind": "aux_zone", "zone": "top_left" },
       "controls_valve": null
     },
     {
-      "tag": "TI-1211-52",
-      "transmitter_tag": "TIT",
+      "tag": "TAHH-1210B-99",
+      "transmitter_tag": "VMS",
       "unit": "°C",
-      "alarms": ["TAH", "TAHH"],
-      "is_psd": false,
+      "alarms": ["PSD TEMP TRIP"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "PSD TEMP TRIP",
+      "linked_to": "8P-CP-6250A",
       "attached_to": { "kind": "aux_zone", "zone": "top_left" },
       "controls_valve": null
     }
   ],
   "flow_elements": [
     {
-      "tag": "FE-1211-07",
+      "tag": "FE-1211-11",
       "element_type": "FE",
-      "line_ref": "10\"-PO-121105-F38",
+      "line_ref": "10-PO-G2-121110-6H1",
       "lane_hint": "main",
-      "order": 5
-    },
-    {
-      "tag": "FE-1211-11A",
-      "element_type": "FE",
-      "line_ref": "4\"-PO-121110-F38",
-      "lane_hint": "recycle",
       "order": 1
     }
   ],
   "connectors": [
     {
       "direction": "inbound",
-      "title": "FLOWLINE CIRCULATION SUCTION HEADER",
-      "line_number": "12\"-PO-121101-A15",
+      "title": "FROM CIRC. HEATER / CARGO PUMP",
+      "line_number": "12-PO-A2-120101-6H1",
       "sheet_ref": "1201",
       "pipe_class": "main_process",
       "lane_hint": "main"
     },
     {
-      "direction": "inbound",
-      "title": "SEAL FLUSH OIL DISTRIBUTION SUPPLY",
-      "line_number": "1.5\"-LO-121140-A15",
+      "direction": "outbound",
+      "title": "TO LP FLARE HEADER",
+      "line_number": "10-FL-A2N-121107",
       "sheet_ref": "3011",
       "pipe_class": "aux_relief_lube",
       "lane_hint": "flare"
     },
     {
       "direction": "outbound",
-      "title": "HP FLARE RELIEF COLLECTION HEADER",
-      "line_number": "3\"-FL-121120-A15",
-      "sheet_ref": "3403",
-      "pipe_class": "aux_relief_lube",
-      "lane_hint": "flare"
-    },
-    {
-      "direction": "outbound",
-      "title": "MINIMUM FLOW RECYCLE RETURN HEADER",
-      "line_number": "4\"-PO-121110-F38",
+      "title": "TO CARGO OIL TANK",
+      "line_number": "10-PO-A2-121111",
       "sheet_ref": "1201",
       "pipe_class": "main_process",
       "lane_hint": "recycle"
     },
     {
       "direction": "outbound",
-      "title": "FLOWLINE CIRCULATION DISCHARGE HEADER",
-      "line_number": "10\"-PO-121105-F38",
-      "sheet_ref": "1212",
+      "title": "TO SERVICE HDR & RISER DIST.",
+      "line_number": "10-PO-G2-121110-6H1",
+      "sheet_ref": "1201",
       "pipe_class": "main_process",
       "lane_hint": "main"
     },
     {
       "direction": "outbound",
-      "title": "CLOSED DRAIN COLLECTION HEADER",
-      "line_number": "2\"-DC-121131-A15",
-      "sheet_ref": "3414",
+      "title": "TO CLOSED DRAIN HDR (2500#)",
+      "line_number": "02-DC-G2N-121128",
+      "sheet_ref": "3403",
       "pipe_class": "drain",
       "lane_hint": "drain1"
     },
     {
       "direction": "outbound",
-      "title": "OPEN HAZARDOUS DRAIN HEADER",
-      "line_number": "2\"-DO-121132-A15",
-      "sheet_ref": "3415",
+      "title": "TO HAZARDOUS OPEN DRAIN HDR",
+      "line_number": "04-DO-A2-121102",
+      "sheet_ref": "3414",
       "pipe_class": "drain",
       "lane_hint": "drain2"
     },
     {
       "direction": "outbound",
-      "title": "PUMP CASING DRAIN HEADER",
-      "line_number": "1.5\"-DF-121133-A15",
-      "sheet_ref": "3416",
+      "title": "TO CLOSED DRAIN HDR (2500#)",
+      "line_number": "02-DC-G2N-121113",
+      "sheet_ref": "3403",
       "pipe_class": "drain",
       "lane_hint": "drain3"
     }
@@ -1038,71 +1121,121 @@ pub const PBE_1210B_FIXTURE_JSON: &str = r##"{
   "pipes": [
     {
       "id": "p-suction",
-      "line_number": "12\"-PO-121101-A15",
+      "line_number": "12-PO-A2-120101-6H1",
       "service_code": "PO",
       "class": "main_process",
       "from": "IN-1201",
       "to": "PBE-1210B",
       "lane_hint": "main",
-      "spec_break": "380 barg | 16 barg"
+      "spec_break": null
     },
     {
       "id": "p-discharge",
-      "line_number": "10\"-PO-121105-F38",
+      "line_number": "10-PO-G2-121110-6H1",
       "service_code": "PO",
       "class": "main_process",
       "from": "PBE-1210B",
-      "to": "OUT-1212",
+      "to": "OUT-1201-SVC",
       "lane_hint": "main",
       "spec_break": null
     },
     {
       "id": "p-recycle",
-      "line_number": "4\"-PO-121110-F38",
+      "line_number": "10-PO-G2-121105-6H1",
       "service_code": "PO",
       "class": "main_process",
       "from": "PBE-1210B",
-      "to": "OUT-RECYCLE",
+      "to": "OUT-1201-COT",
+      "lane_hint": "recycle",
+      "spec_break": "380 barg (G2) | 16 barg (A2)"
+    },
+    {
+      "id": "p-recycle-out",
+      "line_number": "10-PO-A2-121111",
+      "service_code": "PO",
+      "class": "main_process",
+      "from": "1211-022",
+      "to": "OUT-1201-COT",
       "lane_hint": "recycle",
       "spec_break": null
     },
     {
+      "id": "p-psv-suction",
+      "line_number": "08-PO-A2-121125",
+      "service_code": "PO",
+      "class": "aux_relief_lube",
+      "from": "SUCTION-TEE",
+      "to": "PSV-1211-04",
+      "lane_hint": "flare",
+      "spec_break": null
+    },
+    {
       "id": "p-flare",
-      "line_number": "3\"-FL-121120-A15",
+      "line_number": "10-FL-A2N-121107",
       "service_code": "FL",
       "class": "aux_relief_lube",
-      "from": "PSV-1211-01",
-      "to": "OUT-3403",
+      "from": "PSV-1211-04",
+      "to": "OUT-3011",
+      "lane_hint": "flare",
+      "spec_break": null
+    },
+    {
+      "id": "p-lube-down",
+      "line_number": "03-LO-AS-121123",
+      "service_code": "LO",
+      "class": "aux_relief_lube",
+      "from": "ZZZ-1211B",
+      "to": "ZZZ-1210B",
+      "lane_hint": "flare",
+      "spec_break": null
+    },
+    {
+      "id": "p-lube-ret",
+      "line_number": "03-LO-AS-121124",
+      "service_code": "LO",
+      "class": "aux_relief_lube",
+      "from": "ZZZ-1210B",
+      "to": "ZZZ-1211B",
       "lane_hint": "flare",
       "spec_break": null
     },
     {
       "id": "p-drain-1",
-      "line_number": "2\"-DC-121131-A15",
+      "line_number": "02-DF-G2-121127-6H1",
+      "service_code": "DF",
+      "class": "drain",
+      "from": "DISCH-TEE",
+      "to": "OUT-3403-1",
+      "lane_hint": "drain1",
+      "spec_break": null
+    },
+    {
+      "id": "p-drain-1-out",
+      "line_number": "02-DC-G2N-121128",
       "service_code": "DC",
       "class": "drain",
-      "from": "PBE-1210B",
-      "to": "OUT-3414",
+      "from": "1211-019",
+      "to": "OUT-3403-1",
       "lane_hint": "drain1",
       "spec_break": null
     },
     {
       "id": "p-drain-2",
-      "line_number": "2\"-DO-121132-A15",
+      "line_number": "03-DO-A2-121126",
       "service_code": "DO",
       "class": "drain",
-      "from": "SPS-1210B",
-      "to": "OUT-3415",
+      "from": "PBE-1210B-BASE",
+      "to": "OUT-3414",
       "lane_hint": "drain2",
       "spec_break": null
     },
     {
       "id": "p-drain-3",
-      "line_number": "1.5\"-DF-121133-A15",
-      "service_code": "DF",
+      "line_number": "02-PO-G2-121112",
+      "service_code": "DC",
       "class": "drain",
-      "from": "PBE-1210B",
-      "to": "OUT-3416",
+      "from": "PBE-1210B-CASING",
+      "to": "OUT-3403-3",
       "lane_hint": "drain3",
       "spec_break": null
     }
@@ -1116,17 +1249,17 @@ pub const PBE_1210B_FIXTURE_JSON: &str = r##"{
     }
   ],
   "design_specs": [
-    ["RATED FLOW", "350 m³/h (3×33%)"],
-    ["DIFFERENTIAL PRESSURE", "345 bar (MAWP 380 barg)"],
-    ["MOTOR RATING", "4200 kW · 6.6 kV · 3600 RPM"],
-    ["MATERIAL / CLASS", "API 610 S-6 · SUPER DUPLEX"],
-    ["PSD INTERLOCK", "XV-1211-01B / 04B · 5s DELAY"],
-    ["SEAL PLAN", "API 682 PLAN 53B (ZZZ-1210B)"]
+    ["RATED FLOW", "484 m³/h (3×33%)"],
+    ["DIFFERENTIAL PRESSURE", "270.8 bar"],
+    ["MOTOR POWER", "5553.2 kW"],
+    ["MATERIAL / CLASS", "API 610 S-6"],
+    ["SUCTION RELIEF", "PSV-1211-04 — SET @ 14.9 barg (REVERSE FLOW TO LP FLARE)"],
+    ["PSD INTERLOCKS", "XV-1211-01 / 13 / 28 (5s DELAY) | PAHH/PALL | FALL | VAHH / TAHH"]
   ]
 }"##;
 
-/// Parses and returns the golden `PBE-1210B` circulation pump `HmiModel` fixture.
+/// Parses and returns the ground-truth `PBE-1210B` (`4103-MI20-90DP-1211-001 Rev AB`) `HmiModel`.
 pub fn sample_pbe_1210b_model() -> HmiModel {
     serde_json::from_str(PBE_1210B_FIXTURE_JSON)
-        .expect("embedded PBE-1210B golden fixture JSON must be valid")
+        .expect("embedded PBE-1210B ground-truth JSON must be valid")
 }

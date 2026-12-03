@@ -229,10 +229,87 @@ where
     Ok(output)
 }
 
+/// Convenience helper generating the 4K Experion PKS SVG for the ground-truth `PBE-1210B`
+/// (`4103-MI20-90DP-1211-001 Rev AB`) P&ID model.
+pub fn generate_pbe1210b_experion_4k_svg() -> String {
+    let model = sample_pbe_1210b_model();
+    let (_plan, _audit, rendered) =
+        render_model_preview_sync(&model).expect("PBE-1210B SVG generation must succeed");
+    rendered.svg
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn test_pbe1210b_svg_matches_real_pid_ground_truth() {
+        let svg = generate_pbe1210b_experion_4k_svg();
+
+        // Proibir terminantemente qualquer resquício do fixture alucinado antigo
+        for forbidden in [
+            "350 m",
+            "345 bar",
+            "4200 kW",
+            "PLAN 53B",
+            "PSV-1211-01",
+            "HP FLARE",
+            "XV-1211-01B",
+            "XV-1211-04B",
+            "XV-1211-12B",
+            "SPS-1210B",
+            "SEAL FLUSH OIL",
+            "PI-1211-14",
+            "SH 1212",
+        ] {
+            assert!(
+                !svg.contains(forbidden),
+                "Mock antigo encontrado no SVG: {forbidden}"
+            );
+        }
+
+        // Exigir presença obrigatória dos dados reais do P&ID 4103-MI20-90DP-1211-001 Rev AB
+        for required in [
+            "484 m",
+            "270.8 bar",
+            "5553.2 kW",
+            "API 610 S-6",
+            "PSV-1211-04",
+            "14.9 barg",
+            "LP FLARE",
+            "3011",
+            "SPS-121103A/B",
+            "XV-1211-01",
+            "XV-1211-13",
+            "XV-1211-28",
+            "FV-1211-11A",
+            "FE-1211-11",
+            "FIC-1211-11A",
+            "FI-1211-11B",
+            "PDI-1211-02",
+            "PI-1211-05",
+            "TI-1211-15",
+            "TI-1211-12",
+            "PI-1211-07",
+            "PG-1211-09",
+            "PI-1211-10",
+            "ZZZ-1211B",
+            "ZZZ-1210B",
+            "8P-CP-6250A",
+            "VAHH-1210B-99",
+            "TAHH-1210B-99",
+            "XY-1210B-99",
+            "CARGO OIL TANK",
+            "3403",
+            "3414",
+        ] {
+            assert!(
+                svg.contains(required),
+                "Tag/dado real ausente no SVG: {required}"
+            );
+        }
+    }
 
     #[test]
     fn golden_pbe_1210b_layout_and_collision_has_zero_overlaps() {
@@ -247,37 +324,66 @@ mod tests {
 
         assert!(
             audit.residual_overlaps.is_empty(),
-            "Expected zero residual overlaps on PBE-1210B golden fixture, got: {:?}",
+            "Expected zero residual overlaps on PBE-1210B real fixture, got: {:?}",
             audit.residual_overlaps
         );
 
-        // Verify PSV label sits to the right of PSV because ZZZ/instruments sit to its left
+        // Verify PSV-1211-04 label sits to the right (cx + 28, start)
         let psv = plan
             .valves
             .iter()
-            .find(|v| v.node.tag == "PSV-1211-01")
-            .expect("PSV-1211-01 present");
+            .find(|v| v.node.tag == "PSV-1211-04")
+            .expect("PSV-1211-04 present");
         assert_eq!(psv.label_anchor, "start");
         assert!(psv.label_x >= psv.cx + 28.0);
 
-        // Verify Motor vs MCC lateral box clearance >= 35px
+        // Verify Bug 1 fix: PDI-1211-02 has dual impulse taps (upstream + downstream of SPS-121103A/B)
+        let pdi = plan
+            .instruments
+            .iter()
+            .find(|i| i.node.tag == "PDI-1211-02")
+            .expect("PDI-1211-02 present");
+        assert_eq!(
+            pdi.tap_points.len(),
+            2,
+            "PDI-1211-02 must have dual impulse taps"
+        );
+        assert!(pdi.tap_points[0].0 < pdi.tap_points[1].0);
+
+        // Verify Bug 4 fix: Drain 3 vertical x < Drain 2 vertical x (zero "X" crossing below pump)
+        let d2 = plan
+            .pipes
+            .iter()
+            .find(|p| p.id == "pipe-drain-2")
+            .expect("drain-2");
+        let d3 = plan
+            .pipes
+            .iter()
+            .find(|p| p.id == "pipe-drain-3")
+            .expect("drain-3");
+        let x_baseplate = d2.points[1].0;
+        let x_casing = d3.points[1].0;
+        assert!(
+            x_casing < x_baseplate,
+            "Casing drain drop ({x_casing}) must sit strictly left of baseplate drain drop ({x_baseplate})"
+        );
+
+        // Verify Motor vs MCC/PSD lateral boxes clearance >= 35px
         let pump = plan
             .equipment
             .iter()
             .find(|e| e.node.tag == "PBE-1210B")
             .expect("primary pump");
         let motor_max_x = pump.motor_rect.expect("motor rect").max_x();
-        let mcc = plan
-            .nav_packages
-            .iter()
-            .find(|p| p.node.is_motor_panel)
-            .expect("MCC panel");
-        assert!(
-            mcc.rect.min_x() >= motor_max_x + 35.0,
-            "MCC box min_x ({}) must be >= motor.max_x + 35 ({})",
-            mcc.rect.min_x(),
-            motor_max_x + 35.0
-        );
+        for mcc in plan.nav_packages.iter().filter(|p| p.node.is_motor_panel) {
+            assert!(
+                mcc.rect.min_x() >= motor_max_x + 35.0,
+                "Motor panel {} min_x ({}) must be >= motor.max_x + 35 ({})",
+                mcc.node.tag,
+                mcc.rect.min_x(),
+                motor_max_x + 35.0
+            );
+        }
     }
 
     #[test]
@@ -311,8 +417,13 @@ mod tests {
         assert!(!rendered.svg.contains("#FF0000"));
         assert!(!rendered.svg.contains("#00FF00"));
 
-        // Verify OverlayManifest populated for all instruments + actuated valve chips + package chips
-        assert!(rendered.overlay_manifest.overlays.len() >= model.instruments.len());
+        // Verify OverlayManifest populated for all non-local instruments + actuated valve chips + package chips
+        let dcs_inst_count = model
+            .instruments
+            .iter()
+            .filter(|i| !i.is_local_gauge)
+            .count();
+        assert!(rendered.overlay_manifest.overlays.len() >= dcs_inst_count);
         assert_eq!(rendered.overlay_manifest.canvas_width, 3840);
         assert_eq!(rendered.overlay_manifest.canvas_height, 2160);
         assert_eq!(rendered.overlay_manifest.pi_vision_width, 3072);
@@ -339,12 +450,9 @@ mod tests {
             let mut buf = vec![0u8; reader.output_buffer_size()];
             reader.next_frame(&mut buf).expect("read 4K pixels");
 
-            // Top-left corner inside DCS header gradient (#434E59 = 67, 78, 89)
             assert!(buf[0] >= 55 && buf[0] <= 80 && buf[1] >= 65 && buf[1] <= 90);
-            // Bottom-left corner (0, 2159) == exact ASM Silver #C0C0C0 (192, 192, 192)
             let bl = ((2159 * 3840) as usize) * 3;
             assert_eq!((buf[bl], buf[bl + 1], buf[bl + 2]), (0xC0, 0xC0, 0xC0));
-            // Bottom-right corner (3839, 2159) == exact #C0C0C0
             let br = ((2159 * 3840 + 3839) as usize) * 3;
             assert_eq!((buf[br], buf[br + 1], buf[br + 2]), (0xC0, 0xC0, 0xC0));
         }
@@ -361,12 +469,9 @@ mod tests {
             let mut buf = vec![0u8; reader.output_buffer_size()];
             reader.next_frame(&mut buf).expect("read 3072 pixels");
 
-            // Top header pinned at y=0 (dark DCS steel gradient)
             assert!(buf[0] >= 55 && buf[0] <= 80);
-            // Bottom margin row y=1790 (inside the 78px bottom breathing space) == exact #C0C0C0
             let bm = ((1790 * 3072 + 1500) as usize) * 3;
             assert_eq!((buf[bm], buf[bm + 1], buf[bm + 2]), (0xC0, 0xC0, 0xC0));
-            // Bottom-right corner (3071, 1805) == exact #C0C0C0
             let br = ((1805 * 3072 + 3071) as usize) * 3;
             assert_eq!((buf[br], buf[br + 1], buf[br + 2]), (0xC0, 0xC0, 0xC0));
         }
@@ -389,7 +494,7 @@ mod tests {
 
     #[test]
     fn stage1_watermark_stripping_and_tile_slicing_work() {
-        let raw = "UNCONTROLLED WHEN PRINTED\n4103-MI20-90DP-1211-001\nREV AB\nMODULE 2P\nPI-1211-05\nXV-1211-01B";
+        let raw = "UNCONTROLLED WHEN PRINTED\n4103-MI20-90DP-1211-001\nREV AB\nMODULE 2P\nPI-1211-05\nXV-1211-01";
         let (cleaned, hints) = stage1_ingest::parse_vector_text_hints(raw);
         assert_eq!(hints.watermarks_stripped, 1);
         assert!(!cleaned.contains("UNCONTROLLED"));
@@ -398,7 +503,6 @@ mod tests {
         assert_eq!(hints.module_code.as_deref(), Some("MODULE 2P"));
         assert!(hints.detected_tags.contains(&"PI-1211-05".to_string()));
 
-        // Verify 8 overlapping tiles slice cleanly from an in-memory image
         let img = image::DynamicImage::new_rgb8(800, 600);
         let tiles = stage1_ingest::slice_image_into_tiles(&img, None).expect("slice 8 tiles");
         assert_eq!(tiles.len(), 8);
@@ -409,7 +513,8 @@ mod tests {
     fn stage2_reconciler_deduplicates_and_classifies_pipes() {
         let mut p1 = sample_pbe_1210b_model();
         let p2 = sample_pbe_1210b_model();
-        p1.instruments[0].tag = "pi–1211–01".to_string(); // unicode en-dash + lowercase
+        let expected_inst_count = p2.instruments.len();
+        p1.instruments[0].tag = "pdi–1211–02".to_string(); // unicode en-dash + lowercase
 
         let (merged, audit) = reconcile_and_validate_models(
             vec![(TileKind::TileTopLeft, p1), (TileKind::TileBotMid, p2)],
@@ -417,17 +522,17 @@ mod tests {
             "FALLBACK",
         );
         assert!(audit.deduplicated_entities > 0);
-        assert_eq!(merged.instruments.len(), 12);
+        assert_eq!(merged.instruments.len(), expected_inst_count);
         assert_eq!(
-            classify_pipe_class("2\"-DC-121131-A15", "DC", ""),
+            classify_pipe_class("02-DC-G2N-121128", "DC", ""),
             PipeClass::Drain
         );
         assert_eq!(
-            classify_pipe_class("3\"-FL-121120-A15", "FL", ""),
+            classify_pipe_class("10-FL-A2N-121107", "FL", ""),
             PipeClass::AuxReliefLube
         );
         assert_eq!(
-            classify_pipe_class("12\"-PO-121101-A15", "PO", ""),
+            classify_pipe_class("12-PO-A2-120101-6H1", "PO", ""),
             PipeClass::MainProcess
         );
     }
