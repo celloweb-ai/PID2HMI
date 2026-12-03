@@ -1,10 +1,23 @@
-import { useState } from "react";
-import { AlertTriangle, CheckCircle2, Download, FolderOutput, FileOutput } from "lucide-react";
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileOutput,
+  FolderOutput,
+  Layers,
+  Settings2,
+  Sparkles,
+} from "lucide-react";
+import { isTauriRuntime } from "../api";
 import type {
   ActiveNav,
   AppSnapshot,
   ExportTarget,
   ExportTargetInfo,
+  PipelineProgress,
+  VlmConfigInput,
 } from "../types";
 import { tr, type Lang } from "../i18n";
 
@@ -12,6 +25,12 @@ interface ExportStepProps {
   snapshot: AppSnapshot;
   targets: ExportTargetInfo[];
   onExport: (target: ExportTarget, acceptedOnly: boolean, includeMetadata: boolean) => Promise<void>;
+  onExportExperionZip: (
+    acceptedOnly: boolean,
+    vlmConfig: VlmConfigInput | null,
+    pdfiumDir: string | null
+  ) => Promise<void>;
+  onLoadPbeDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
   lang: Lang;
@@ -21,17 +40,62 @@ export function ExportStep({
   snapshot,
   targets,
   onExport,
+  onExportExperionZip,
+  onLoadPbeDemo,
   onNavigate,
   busy,
   lang,
 }: ExportStepProps) {
-  const [selectedTarget, setSelectedTarget] = useState<ExportTarget>("fuxa_svg");
+  const [selectedTarget, setSelectedTarget] = useState<ExportTarget>("experion_4k_pivision_zip");
   const [acceptedOnly, setAcceptedOnly] = useState(true);
   const [includeMetadata, setIncludeMetadata] = useState(true);
+  const [showVlmPanel, setShowVlmPanel] = useState(false);
+  const [vlmEndpoint, setVlmEndpoint] = useState("https://api.openai.com/v1/chat/completions");
+  const [vlmModel, setVlmModel] = useState("gpt-4o");
+  const [vlmApiKey, setVlmApiKey] = useState("");
+  const [pdfiumDir, setPdfiumDir] = useState("");
+  const [progress, setProgress] = useState<PipelineProgress | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    void listen<PipelineProgress>("pid2hmi://pipeline-progress", (event) => {
+      setProgress(event.payload);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const { quality } = snapshot;
   const activeTarget = targets.find((t) => t.id === selectedTarget) ?? targets[0];
   const exportCount = acceptedOnly ? quality.accepted : quality.total;
+  const isExperionTarget =
+    selectedTarget === "experion_4k_pivision_zip" || selectedTarget === "experion_4k_svg";
+
+  const triggerExperionPipeline = async () => {
+    setProgress({
+      stage: "ingest",
+      percent: 5,
+      message: tr(
+        lang,
+        "Iniciando pipeline Experion PKS 4K (resvg / tiny-skia)...",
+        "Starting Experion PKS 4K pipeline (resvg / tiny-skia)..."
+      ),
+    });
+    const vlmCfg: VlmConfigInput | null =
+      vlmApiKey.trim() && vlmEndpoint.trim()
+        ? {
+            endpoint_url: vlmEndpoint.trim(),
+            api_key: vlmApiKey.trim(),
+            model: vlmModel.trim() || "gpt-4o",
+            timeout_secs: 90,
+          }
+        : null;
+    await onExportExperionZip(acceptedOnly, vlmCfg, pdfiumDir.trim() || null);
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-6">
@@ -43,21 +107,158 @@ export function ExportStep({
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             {tr(
               lang,
-              "Escolha o formato de destino compatível com o seu supervisório SCADA/HMI ou relatório de engenharia.",
-              "Choose the target format compatible with your SCADA/HMI system or engineering report."
+              "Escolha o formato de destino compatível com o seu supervisório SCADA/HMI ou gere o pacote completo Experion PKS 4K + AVEVA PI Vision.",
+              "Choose your SCADA/HMI target format or generate the full Experion PKS 4K + AVEVA PI Vision bundle."
             )}
           </p>
         </div>
 
         <button
           type="button"
-          disabled={busy || exportCount === 0}
-          onClick={() => void onExport(selectedTarget, acceptedOnly, includeMetadata)}
+          disabled={busy || (!isExperionTarget && exportCount === 0)}
+          onClick={() => {
+            if (selectedTarget === "experion_4k_pivision_zip") {
+              void triggerExperionPipeline();
+            } else {
+              void onExport(selectedTarget, acceptedOnly, includeMetadata);
+            }
+          }}
           className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Download className="h-4 w-4" />
-          {tr(lang, `Exportar (${exportCount} tags)`, `Export (${exportCount} tags)`)}
+          {selectedTarget === "experion_4k_pivision_zip"
+            ? tr(lang, "Gerar Pacote 4K (.zip)", "Generate 4K Bundle (.zip)")
+            : tr(lang, `Exportar (${exportCount} tags)`, `Export (${exportCount} tags)`)}
         </button>
+      </div>
+
+      {/* Experion PKS 4K + AVEVA PI Vision 6-Stage Pipeline Control Card */}
+      <div className="rounded-xl border border-sky-500/30 bg-sky-500/[0.06] p-4 text-xs dark:border-sky-400/25 dark:bg-sky-500/[0.08]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white">
+              <Layers className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                {tr(
+                  lang,
+                  "Pipeline Experion PKS 4K & AVEVA PI Vision (100% Rust Nativo)",
+                  "Experion PKS 4K & AVEVA PI Vision Pipeline (Pure Native Rust)"
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                {tr(
+                  lang,
+                  "Gera em um único .zip (nível 9): SVG 4K (3840×2160, 9 camadas, solver de colisões) + PNG 4K Lossless RGB8 + PNG 3072×1806 Lossless (escala 0.8 ancorada em y=0 sobre #C0C0C0) + *_overlay_map.json.",
+                  "Packages in one level-9 .zip: 4K SVG (3840×2160, 9 layers, collision solver) + Lossless 4K RGB8 PNG + Lossless 3072×1806 PNG (0.8 scale top-anchored over #C0C0C0) + *_overlay_map.json."
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onLoadPbeDemo()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+              {tr(lang, "Carregar Fixture PBE-1210B", "Load PBE-1210B Fixture")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowVlmPanel((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              {tr(lang, "VLM / PDFium (Opcional)", "VLM / PDFium (Optional)")}
+            </button>
+          </div>
+        </div>
+
+        {/* Optional Stage 1 & 2 VLM + PDFium Settings */}
+        {showVlmPanel && (
+          <div className="mt-3 grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-2 dark:border-slate-800 dark:bg-[#0f1623]">
+            <label className="block">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {tr(lang, "Endpoint VLM (OpenAI-compat)", "VLM Endpoint (OpenAI-compat)")}
+              </span>
+              <input
+                type="text"
+                value={vlmEndpoint}
+                onChange={(e) => setVlmEndpoint(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-slate-700"
+                placeholder="https://api.openai.com/v1/chat/completions"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {tr(lang, "Modelo VLM", "VLM Model")}
+              </span>
+              <input
+                type="text"
+                value={vlmModel}
+                onChange={(e) => setVlmModel(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-slate-700"
+                placeholder="gpt-4o"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {tr(
+                  lang,
+                  "API Key (vazio = conversão determinística offline)",
+                  "API Key (empty = offline deterministic conversion)"
+                )}
+              </span>
+              <input
+                type="password"
+                value={vlmApiKey}
+                onChange={(e) => setVlmApiKey(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-slate-700"
+                placeholder="sk-..."
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {tr(
+                  lang,
+                  "Pasta da pdfium.dll (opcional — padrão: pasta do .exe)",
+                  "pdfium.dll folder (optional — default: next to .exe)"
+                )}
+              </span>
+              <input
+                type="text"
+                value={pdfiumDir}
+                onChange={(e) => setPdfiumDir(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-slate-700"
+                placeholder="C:\PID2HMI\"
+              />
+            </label>
+          </div>
+        )}
+
+        {/* Live 6-Stage Async Progress Bar */}
+        {progress && (
+          <div className="mt-3 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-mono-tech font-semibold text-sky-700 dark:text-sky-300">
+                [{progress.stage.toUpperCase()}] {progress.message}
+              </span>
+              <span className="font-mono-tech font-bold text-slate-700 dark:text-slate-200">
+                {progress.percent}%
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full bg-sky-500 transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(4, progress.percent))}%` }}
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Readiness Bar */}
@@ -136,7 +337,7 @@ export function ExportStep({
                   : tr(lang, "Revisão QA UARU", "UARU QA Attention")}
               </span>
               <span className="font-mono-tech text-[11px] text-slate-500 dark:text-slate-400">
-                {quality.uaru_compliance.document_number} Rev {quality.uaru_compliance.revision} · ASM Silver #C0C0C0 · 1908×1032 · Arial
+                {quality.uaru_compliance.document_number} Rev {quality.uaru_compliance.revision} · ASM Silver #C0C0C0 · 3840×2160 / 3072×1806 · Arial/Segoe UI
               </span>
             </div>
             <div className="font-mono-tech flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
@@ -255,7 +456,7 @@ export function ExportStep({
         })}
       </div>
 
-      {activeTarget && exportCount === 0 && (
+      {activeTarget && !isExperionTarget && exportCount === 0 && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
           {tr(
             lang,

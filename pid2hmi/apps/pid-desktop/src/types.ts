@@ -265,6 +265,8 @@ export type SmartImportResult =
   | { kind: "reference_loaded"; snapshot: AppSnapshot; summary_pt: string; summary_en: string };
 
 export type ExportTarget =
+  | "experion_4k_pivision_zip"
+  | "experion_4k_svg"
   | "fuxa_svg"
   | "normalized_hmi_svg"
   | "pi_vision_static"
@@ -275,6 +277,67 @@ export type ExportTarget =
   | "joint_js_json"
   | "conference_report"
   | "project_json";
+
+export interface OverlapWarning {
+  a_id: string;
+  b_id: string;
+  area_px2: number;
+}
+
+export interface LayoutAudit {
+  iterations: number;
+  resolved_count: number;
+  residual_overlaps: OverlapWarning[];
+}
+
+export interface OverlayBox {
+  tag: string;
+  kind: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pi_vision_x: number;
+  pi_vision_y: number;
+  pi_vision_width: number;
+  pi_vision_height: number;
+  unit: string;
+  alarms: string[];
+  is_psd: boolean;
+}
+
+export interface OverlayManifest {
+  doc_number: string;
+  revision: string;
+  title: string;
+  primary_tag: string;
+  canvas_width: number;
+  canvas_height: number;
+  pi_vision_width: number;
+  pi_vision_height: number;
+  pi_vision_scale: number;
+  overlays: OverlayBox[];
+}
+
+export interface ExperionPreviewDto {
+  svg: string;
+  layout_audit: LayoutAudit;
+  overlay_manifest: OverlayManifest;
+  is_golden_demo: boolean;
+}
+
+export interface PipelineProgress {
+  stage: "ingest" | "extract" | "layout" | "collision_check" | "render_svg" | "export_png_zip";
+  percent: number;
+  message: string;
+}
+
+export interface VlmConfigInput {
+  endpoint_url: string;
+  api_key: string;
+  model: string;
+  timeout_secs?: number;
+}
 
 export interface ExportTargetInfo {
   id: ExportTarget;

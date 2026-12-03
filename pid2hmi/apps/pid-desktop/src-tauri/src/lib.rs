@@ -30,7 +30,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tauri::Emitter;
 use tokio::sync::RwLock;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExperionPreviewDto {
+    pub svg: String,
+    pub layout_audit: pid_pipeline::LayoutAudit,
+    pub overlay_manifest: pid_pipeline::OverlayManifest,
+    pub is_golden_demo: bool,
+}
 
 struct PendingXlsx {
     file_name: String,
@@ -136,6 +145,8 @@ struct BackendState {
     tag_db_path: PathBuf,
     pending_xlsx: Option<PendingXlsx>,
     last_import_report: Option<ImportReportDto>,
+    experion_model: Option<pid_pipeline::HmiModel>,
+    last_source_path: Option<PathBuf>,
     events: Vec<String>,
 }
 
@@ -162,7 +173,12 @@ impl BackendState {
             tag_db_path,
             pending_xlsx: None,
             last_import_report: None,
-            events: vec!["PID2HMI pronto (catálogo industrial ISA-5.1 ativo).".to_string()],
+            experion_model: None,
+            last_source_path: None,
+            events: vec![
+                "PID2HMI pronto (catálogo industrial ISA-5.1 + pipeline Experion 4K ativos)."
+                    .to_string(),
+            ],
         }
     }
 
@@ -198,6 +214,7 @@ impl BackendState {
         }
         self.source_backdrop = backdrop;
         self.pdf_diagnostics = pdf_diagnostics;
+        self.experion_model = None;
         self.source_revision = self.source_revision.saturating_add(1);
         if self.auto_assign_on_import && !raw.instruments.is_empty() {
             let options = self.auto_assign_options();
@@ -647,6 +664,7 @@ async fn import_any_path_inner(
             finish_pid_import(parsed, backdrop, None, "CAD", n_pt, n_en, state).await
         }
         "pdf" => {
+            state.0.write().await.last_source_path = Some(path.clone());
             let fname_clone = file_name.clone();
             let (parsed, backdrop, diagnostics, notice) = tokio::task::spawn_blocking(move || {
                 let backdrop = preview::build_pdf_source_preview(&path)?;
@@ -687,6 +705,7 @@ async fn import_any_path_inner(
             finish_pid_import(parsed, backdrop, diagnostics, "PDF", n_pt, n_en, state).await
         }
         "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
+            state.0.write().await.last_source_path = Some(path.clone());
             let fname_clone = file_name.clone();
             let (parsed, backdrop, notice) = tokio::task::spawn_blocking(move || {
                 let backdrop = preview::build_image_source_preview(&path)?;
@@ -971,14 +990,217 @@ async fn export_project(
     include_metadata: bool,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<Option<String>, String> {
-    let project = state.0.read().await.project.clone();
-    let result =
-        export::export_via_dialog(project, target, accepted_only, include_metadata).await?;
+    let (project, experion_model) = {
+        let s = state.0.read().await;
+        (s.project.clone(), s.experion_model.clone())
+    };
+    let result = export::export_via_dialog(
+        project,
+        target,
+        accepted_only,
+        include_metadata,
+        experion_model,
+    )
+    .await?;
     if let Some(summary) = &result {
         let mut s = state.0.write().await;
         s.log(format!("Exportado: {summary}"));
     }
     Ok(result)
+}
+
+#[tauri::command]
+async fn render_experion_4k_preview(
+    use_golden_demo: bool,
+    accepted_only: bool,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<ExperionPreviewDto, String> {
+    let (project, cached_model) = {
+        let s = state.0.read().await;
+        (s.project.clone(), s.experion_model.clone())
+    };
+    let is_golden = use_golden_demo || (cached_model.is_none() && project.instruments.is_empty());
+
+    tokio::task::spawn_blocking(move || {
+        let model = if is_golden {
+            pid_pipeline::sample_pbe_1210b_model()
+        } else {
+            export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref())
+        };
+        let (_plan, layout_audit, rendered) =
+            pid_pipeline::render_model_preview_sync(&model).map_err(|e| e.to_string())?;
+        Ok::<ExperionPreviewDto, String>(ExperionPreviewDto {
+            svg: rendered.svg,
+            layout_audit,
+            overlay_manifest: rendered.overlay_manifest,
+            is_golden_demo: is_golden,
+        })
+    })
+    .await
+    .map_err(|e| format!("Experion 4K preview worker failed: {e}"))?
+}
+
+#[tauri::command]
+async fn load_pbe_1210b_demo(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
+    let model = pid_pipeline::sample_pbe_1210b_model();
+    let mut instruments = Vec::new();
+    for (idx, inst) in model.instruments.iter().enumerate() {
+        instruments.push(domain::Instrument {
+            tag: inst.tag.clone(),
+            function: inst.transmitter_tag.clone().unwrap_or_default(),
+            unit: inst.unit.clone(),
+            description: format!("{} ({})", model.metadata.title, inst.alarms.join("/")),
+            alarms: None,
+            assignment_source: "pbe_1210b_fixture".to_string(),
+            decision: "accepted".to_string(),
+            layer: if inst.is_psd {
+                "SIS_PSD".to_string()
+            } else {
+                "INSTRUMENTS".to_string()
+            },
+            handle: format!("DEMO-I-{idx}"),
+            x: Some(200.0 + (idx as f64) * 85.0),
+            y: Some(260.0),
+            pdf_sources: Vec::new(),
+        });
+    }
+    for (idx, v) in model.valves.iter().enumerate() {
+        instruments.push(domain::Instrument {
+            tag: v.tag.clone(),
+            function: "VALVE".to_string(),
+            unit: String::new(),
+            description: v.line_ref.clone(),
+            alarms: None,
+            assignment_source: "pbe_1210b_fixture".to_string(),
+            decision: "accepted".to_string(),
+            layer: "VALVES".to_string(),
+            handle: format!("DEMO-V-{idx}"),
+            x: Some(200.0 + (idx as f64) * 75.0),
+            y: Some(460.0),
+            pdf_sources: Vec::new(),
+        });
+    }
+
+    let proj = Project {
+        name: format!("{} ({})", model.metadata.title, model.metadata.primary_tag),
+        instruments,
+    };
+
+    let mut s = state.0.write().await;
+    if !s.project.instruments.is_empty() {
+        s.previous_project = Some(s.project.clone());
+        s.previous_backdrop = Some(s.source_backdrop.clone());
+        s.previous_pdf_diagnostics = Some(s.pdf_diagnostics.clone());
+    }
+    s.project = proj;
+    s.experion_model = Some(model);
+    s.source_backdrop = SourceBackdrop::default();
+    s.pdf_diagnostics = None;
+    s.last_source_path = None;
+    s.source_revision = s.source_revision.saturating_add(1);
+    s.log("Fixture golden PBE-1210B (FLOWLINE CIRCULATION PUMP B) carregada para preview/export Experion PKS 4K.");
+    Ok(s.snapshot())
+}
+
+#[tauri::command]
+async fn export_experion_pipeline_zip(
+    app: tauri::AppHandle,
+    accepted_only: bool,
+    vlm_config: Option<pid_pipeline::VlmConfig>,
+    pdfium_dir: Option<String>,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<Option<String>, String> {
+    let (project, cached_model, source_path) = {
+        let s = state.0.read().await;
+        (
+            s.project.clone(),
+            s.experion_model.clone(),
+            s.last_source_path.clone(),
+        )
+    };
+
+    let default_stem = cached_model
+        .as_ref()
+        .map(|m| m.metadata.primary_tag.clone())
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| {
+            if project.name.trim().is_empty() {
+                "PBE-1210B".to_string()
+            } else {
+                project.name.clone()
+            }
+        });
+    let safe_stem = pid_pipeline::sanitize_stem(&default_stem);
+    let default_zip = format!("{safe_stem}_Experion_PIVision_Bundle.zip");
+
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_file_name(&default_zip)
+        .add_filter("Experion 4K + PI Vision ZIP", &["zip"])
+        .save_file()
+        .await
+    else {
+        return Ok(None);
+    };
+
+    let use_vlm_on_source = vlm_config
+        .as_ref()
+        .is_some_and(|c| !c.api_key.trim().is_empty() && !c.endpoint_url.trim().is_empty())
+        && source_path.as_ref().is_some_and(|p| p.exists());
+
+    let app_for_events = app.clone();
+    let progress_cb = move |p: pid_pipeline::PipelineProgress| {
+        let _ = app_for_events.emit("pid2hmi://pipeline-progress", &p);
+    };
+
+    let output = if use_vlm_on_source {
+        let src = source_path.expect("checked exists");
+        let ingest_cfg = pid_pipeline::IngestConfig {
+            pdfium_dir: pdfium_dir
+                .filter(|d| !d.trim().is_empty())
+                .map(PathBuf::from),
+            ..pid_pipeline::IngestConfig::default()
+        };
+        let fallback_title = if project.name.trim().is_empty() {
+            safe_stem.clone()
+        } else {
+            project.name.clone()
+        };
+        pid_pipeline::run_pipeline_from_pdf(
+            src,
+            ingest_cfg,
+            vlm_config,
+            fallback_title,
+            progress_cb,
+        )
+        .await
+        .map_err(|e| e.to_string())?
+    } else {
+        let model = if cached_model.is_none() && project.instruments.is_empty() {
+            pid_pipeline::sample_pbe_1210b_model()
+        } else {
+            export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref())
+        };
+        pid_pipeline::run_pipeline_from_model(model, safe_stem, progress_cb)
+            .await
+            .map_err(|e| e.to_string())?
+    };
+
+    file.write(&output.bundle.zip_bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let summary = format!(
+        "{} ({} overlays PI Vision · {} colisões residuais · SVG 4K + PNG 3840×2160 + PNG 3072×1806 + JSON)",
+        file.file_name(),
+        output.overlay_manifest.overlays.len(),
+        output.layout_audit.residual_overlaps.len()
+    );
+    state
+        .0
+        .write()
+        .await
+        .log(format!("Pipeline Experion 4K exportado: {summary}"));
+    Ok(Some(summary))
 }
 
 // --- Tag Database (.xlsx) Commands ---
@@ -1270,6 +1492,9 @@ pub fn run() {
             pick_and_load_registry,
             pick_and_load_units,
             export_project,
+            render_experion_4k_preview,
+            load_pbe_1210b_demo,
+            export_experion_pipeline_zip,
             pick_and_import_xlsx_smart,
             switch_xlsx_sheet,
             commit_xlsx_import,

@@ -17,4 +17,5 @@ hmi-export-fuxa = { path = "../hmi-export-fuxa" }
 hmi-export-rapidscada = { path = "../hmi-export-rapidscada" }
 hmi-export-pivision = { path = "../hmi-export-pivision" }
 pid-dexpi = { path = "../pid-dexpi" }
+pid_pipeline = { path = "../pid_pipeline" }
 serde_json = { workspace = true }

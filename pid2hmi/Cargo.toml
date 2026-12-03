@@ -19,6 +19,7 @@ members = [
   "crates/pid-ocr",
   "crates/pid-report",
   "crates/pid-tags",
+  "crates/pid_pipeline",
   "crates/pid-cli",
 ]
 
