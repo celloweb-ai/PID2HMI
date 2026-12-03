@@ -56,7 +56,9 @@ impl ExportTarget {
     pub const fn label_en(self) -> &'static str {
         match self {
             Self::FuxaSvg => "FUXA Dynamic SVG Widget (MIT, >= 1.3.6)",
-            Self::NormalizedHmiSvg => "Normalized HMI Screen (ISA-101 Faceplates SVG)",
+            Self::NormalizedHmiSvg => {
+                "Normalized HMI Screen (UARU ASM Silver / ISA-101 · 1908×1032 SVG)"
+            }
             Self::PiVisionStatic => "AVEVA PI Vision — Static SVG (<= 2 MB) + Tag List",
             Self::PiVisionCustomSymbol => "AVEVA PI Vision — Custom Symbol (AngularJS + HTML)",
             Self::InTouchSvg => "AVEVA InTouch Industrial Graphics (Grouped SVG)",
@@ -71,7 +73,9 @@ impl ExportTarget {
     pub const fn label_pt(self) -> &'static str {
         match self {
             Self::FuxaSvg => "FUXA Widget SVG Dinâmico (MIT, >= 1.3.6)",
-            Self::NormalizedHmiSvg => "Tela HMI Normalizada (Faceplates ISA-101 SVG)",
+            Self::NormalizedHmiSvg => {
+                "Tela HMI Normalizada (UARU ASM Silver / ISA-101 · 1908×1032 SVG)"
+            }
             Self::PiVisionStatic => "AVEVA PI Vision — Fundo Estático (<= 2 MB) + Lista de Tags",
             Self::PiVisionCustomSymbol => "AVEVA PI Vision — Custom Symbol (AngularJS + HTML)",
             Self::InTouchSvg => "AVEVA InTouch Industrial Graphics (SVG Agrupado)",
@@ -87,17 +91,17 @@ impl ExportTarget {
         match self {
             Self::FuxaSvg => {
                 if pt {
-                    format!("Gera widget SVG dinâmico com bloco //!export-start / //!export-end (_pn_, _ps_, _pc_) e hooks putValue/postValue. Requisito: FUXA >= {FUXA_MIN_VERSION}.")
+                    format!("Gera widget SVG dinâmico com bloco //!export-start / //!export-end (_pn_, _ps_, _pc_) em paleta UARU ASM Silver (#C0C0C0) e formatação D3/D2/D1/D0. Requisito: FUXA >= {FUXA_MIN_VERSION}.")
                 } else {
-                    format!("Generates a dynamic SVG widget with //!export-start / //!export-end (_pn_, _ps_, _pc_) and putValue/postValue hooks. Requires FUXA >= {FUXA_MIN_VERSION}.")
+                    format!("Generates a dynamic SVG widget with //!export-start / //!export-end (_pn_, _ps_, _pc_) using UARU ASM Silver (#C0C0C0) palette and D3/D2/D1/D0 formatting. Requires FUXA >= {FUXA_MIN_VERSION}.")
                 }
             }
             Self::NormalizedHmiSvg => {
                 if pt {
-                    "Gera tela HMI normalizada (ISA-101) com faceplates padronizados contendo Tag, Descrição, Unidade, PV, faixa normal de operação e indicadores visuais de alarme (LL, L, H, HH)."
+                    "Gera tela HMI em conformidade com uaru_rules.json (4103-50-6200-G18-0007-001 Rev AB1): 1908×1032, fundo ASM Silver #C0C0C0, caixas #DDDDDD, tipografia Arial, precisão D3/D2/D1/D0, linhas #5F5F5F e atuadores PROC-08 neutralizados (#CECECE)."
                         .to_string()
                 } else {
-                    "Generates an ISA-101 normalized HMI screen with standardized faceplates showing Tag, Description, Engineering Unit, PV, normal operating band, and visual alarm indicators (LL, L, H, HH)."
+                    "Generates an HMI screen compliant with uaru_rules.json (4103-50-6200-G18-0007-001 Rev AB1): 1908×1032, ASM Silver #C0C0C0 background, #DDDDDD data boxes, Arial typography, D3/D2/D1/D0 precision, #5F5F5F lines, and PROC-08 neutralized actuators (#CECECE)."
                         .to_string()
                 }
             }

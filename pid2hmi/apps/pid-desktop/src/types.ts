@@ -83,6 +83,26 @@ export interface OrphanTag {
   missing_in_registry: boolean;
 }
 
+export interface HmiComplianceReport {
+  profile_id: string;
+  document_number: string;
+  revision: string;
+  data_bound_objects: number;
+  max_data_bound_objects: number;
+  estimated_total_objects: number;
+  max_total_objects: number;
+  estimated_groups: number;
+  max_groups_and_embedded_shapes: number;
+  tagnames_over_max: string[];
+  tagnames_over_recommended: string[];
+  non_whitelisted_units: string[];
+  missing_eu_count: number;
+  safety_actuators_neutralized: number;
+  detected_areas: string[];
+  display_name_valid: boolean;
+  compliant: boolean;
+}
+
 export interface QualityReport {
   total: number;
   accepted: number;
@@ -93,6 +113,7 @@ export interface QualityReport {
   orphans: OrphanTag[];
   orphans_missing_in_registry: number;
   unit_conflicts: UnitConflict[];
+  uaru_compliance?: HmiComplianceReport;
 }
 
 export interface CadTextItem {

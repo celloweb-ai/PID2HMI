@@ -355,18 +355,19 @@ pub fn build_preview_svg(
     hidden_layers: &HashSet<String>,
     dark: bool,
 ) -> String {
-    let bg = if dark { "#1B2026" } else { "#F5F7F9" };
-    let border = if dark { "#3B444E" } else { "#CBD4DC" };
-    let text_main = if dark { "#E5EBF1" } else { "#222B33" };
-    let text_sub = if dark { "#A8B5C2" } else { "#55626E" };
+    let _ = dark;
+    let bg = "#C0C0C0";
+    let border = "#5F5F5F";
+    let text_main = "#000000";
+    let text_sub = "#808080";
 
     let mut svg = String::with_capacity(2048);
     svg.push_str(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" data-profile=\"uaru_fpso_experion_r530_ab1\">",
         SVG_WIDTH as u32, SVG_HEIGHT as u32, SVG_WIDTH as u32, SVG_HEIGHT as u32
     ));
     svg.push_str(&format!(
-        "<rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"{bg}\" stroke=\"{border}\" stroke-width=\"1.5\" />",
+        "<rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"{bg}\" stroke=\"{border}\" stroke-width=\"1\" />",
         SVG_WIDTH as u32, SVG_HEIGHT as u32
     ));
 
@@ -378,25 +379,18 @@ pub fn build_preview_svg(
         svg.push_str(&format!("<g data-layer=\"{escaped_layer}\">"));
 
         for item in layout.items.iter().filter(|i| &i.layer == layer) {
+            let is_safety = pid_tags::default_uaru_rules()
+                .safety_actuator_label(&item.tag)
+                .is_some();
             let (fill, stroke, dash, badge) = match item.decision.as_str() {
                 "accepted" => (
-                    if dark { "#2B333C" } else { "#E6EBEF" },
-                    if dark { "#9AA8B5" } else { "#4D5A66" },
+                    if is_safety { "#CECECE" } else { "#DCDCDC" },
+                    "#5F5F5F",
                     "",
                     "OK",
                 ),
-                "rejected" => (
-                    if dark { "#3B2628" } else { "#FBE9EA" },
-                    "#C94A4A",
-                    " stroke-dasharray=\"5 3\"",
-                    "X",
-                ),
-                _ => (
-                    if dark { "#3A3121" } else { "#FFF6E5" },
-                    "#D48806",
-                    " stroke-dasharray=\"4 2\"",
-                    "?",
-                ),
+                "rejected" => ("#DDDDDD", "#EE3124", " stroke-dasharray=\"5 3\"", "X"),
+                _ => ("#DDDDDD", "#FFC627", " stroke-dasharray=\"4 2\"", "?"),
             };
             let tag = escape_xml(&item.tag);
             let func = escape_xml(&item.function);

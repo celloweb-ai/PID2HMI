@@ -551,17 +551,55 @@ export function PreviewStep({
                 : "block h-full w-full rounded"
             }`}
           >
-            {/* Neutral ISA-101 frame when showing HMI-only or CAD Vector */}
+            {/* Neutral UARU ASM Silver (#C0C0C0) frame when showing converted HMI-only view, or neutral backdrop for CAD Vector */}
             {(!showSourceLayer || sourcePreview.kind === "cad_vector") && (
-              <rect
-                x="0"
-                y="0"
-                width={docW}
-                height={docH}
-                fill={dark ? "#111927" : "#f8fafc"}
-                stroke={dark ? "#263245" : "#cbd5e1"}
-                strokeWidth={Math.max(1, markerScale)}
-              />
+              <>
+                <rect
+                  x="0"
+                  y="0"
+                  width={docW}
+                  height={docH}
+                  fill={
+                    viewMode === "hmi" || !hasSource
+                      ? "#C0C0C0"
+                      : dark
+                        ? "#111927"
+                        : "#f8fafc"
+                  }
+                  stroke={
+                    viewMode === "hmi" || !hasSource
+                      ? "#5F5F5F"
+                      : dark
+                        ? "#263245"
+                        : "#cbd5e1"
+                  }
+                  strokeWidth={Math.max(1, markerScale)}
+                />
+                {(viewMode === "hmi" || !hasSource) && (
+                  <g>
+                    <rect
+                      x="0"
+                      y="0"
+                      width={docW}
+                      height={Math.max(26, 28 * markerScale)}
+                      fill="#DDDDDD"
+                      stroke="#5F5F5F"
+                      strokeWidth={Math.max(0.8, 0.9 * markerScale)}
+                    />
+                    <text
+                      x={docW * 0.5}
+                      y={Math.max(17, 18.5 * markerScale)}
+                      textAnchor="middle"
+                      fontFamily="Arial, 'Liberation Sans', sans-serif"
+                      fontSize={Math.max(10, 11.5 * markerScale)}
+                      fontWeight="700"
+                      fill="#000000"
+                    >
+                      {snapshot.project.name || "PID2HMI"} · UARU ASM Silver / ISA-101 (4103-50-6200-G18-0007-001 Rev AB1)
+                    </text>
+                  </g>
+                )}
+              </>
             )}
 
             {/* Real CAD Vector Geometry (DXF / DWG lines, polylines, circles, labels) */}
@@ -606,7 +644,7 @@ export function PreviewStep({
               </g>
             )}
 
-            {/* Interactive Detected Instrument Overlay (exact PDF/OCR boxes + ISA-101 bubbles) */}
+            {/* Interactive Detected Instrument Overlay (exact PDF/OCR boxes + UARU ASM/ISA-101 HMI symbols) */}
             {showOverlayLayer &&
               visibleItems.map((item) => {
                 const isSelected = item.index === selectedIndex;
@@ -619,6 +657,22 @@ export function PreviewStep({
                 const displayLabel = item.function || item.tag;
                 const [topPart, ...rest] = displayLabel.split("-");
                 const bottomPart = rest.join("-");
+                const prefixUpper = topPart.toUpperCase();
+                const safetyActuator =
+                  prefixUpper === "ESDV" ||
+                  prefixUpper === "ESV" ||
+                  prefixUpper === "BDV" ||
+                  prefixUpper === "UZ"
+                    ? "ESD"
+                    : prefixUpper === "SDV" || prefixUpper === "XV"
+                      ? "PSD"
+                      : prefixUpper.startsWith("FGS") ||
+                          ["PGD", "H2S", "O2", "H2", "CO2", "FD", "OPGD", "UGD", "GA", "PB"].includes(
+                            prefixUpper
+                          )
+                        ? "FGS"
+                        : null;
+                const isUaruHmiView = viewMode === "hmi" || !hasSource;
 
                 // For PDF & Image documents with exact bounding boxes, highlight EVERY occurrence on the active page!
                 const pageBoxes: [number, number, number, number][] =
@@ -704,8 +758,19 @@ export function PreviewStep({
                   );
                 }
 
-                // ISA-101 Instrument Bubble (CAD vector overlay & HMI-only schematic view)
+                // UARU ASM Silver / ISA-101 Instrument Symbol (HMI converted view & CAD vector overlay)
                 const r = 19 * markerScale;
+                const hmiStroke = isSelected ? "#0284c7" : isUaruHmiView ? "#5F5F5F" : strokeColor;
+                const hmiFill = isUaruHmiView
+                  ? safetyActuator
+                    ? "#CECECE"
+                    : "#DCDCDC"
+                  : dark
+                    ? "#162033"
+                    : "#ffffff";
+                const hmiFont = isUaruHmiView
+                  ? "Arial, 'Liberation Sans', sans-serif"
+                  : "ui-monospace, monospace";
                 return (
                   <g
                     key={`${item.tag}-${item.index}`}
@@ -721,33 +786,34 @@ export function PreviewStep({
                       <circle
                         r={r * 1.32}
                         fill="none"
-                        stroke="#38bdf8"
-                        strokeWidth={2 * markerScale}
+                        stroke="#0284c7"
+                        strokeWidth={1.6 * markerScale}
                         strokeDasharray={`${4 * markerScale} ${3 * markerScale}`}
                       />
                     )}
                     <circle
                       r={r}
-                      fill={dark ? "#162033" : "#ffffff"}
-                      fillOpacity={0.94}
-                      stroke={strokeColor}
-                      strokeWidth={(isSelected ? 2.4 : 1.7) * markerScale}
+                      fill={hmiFill}
+                      fillOpacity={isUaruHmiView ? 1 : 0.94}
+                      stroke={hmiStroke}
+                      strokeWidth={(isSelected ? 2.2 : 1.5) * markerScale}
                     />
                     <line
                       x1={-r * 0.94}
                       y1="0"
                       x2={r * 0.94}
                       y2="0"
-                      stroke={dark ? "#334155" : "#cbd5e1"}
-                      strokeWidth={0.8 * markerScale}
+                      stroke={isUaruHmiView ? "#5F5F5F" : dark ? "#334155" : "#cbd5e1"}
+                      strokeWidth={0.9 * markerScale}
+                      strokeDasharray={isUaruHmiView ? `${3 * markerScale} ${2 * markerScale}` : undefined}
                     />
                     <text
                       y={-3.5 * markerScale}
                       textAnchor="middle"
                       fontSize={7.8 * markerScale}
                       fontWeight="700"
-                      fontFamily="ui-monospace, monospace"
-                      fill={dark ? "#f1f5f9" : "#0f172a"}
+                      fontFamily={hmiFont}
+                      fill={isUaruHmiView ? "#808080" : dark ? "#f1f5f9" : "#0f172a"}
                     >
                       {topPart.slice(0, 7)}
                     </text>
@@ -755,35 +821,58 @@ export function PreviewStep({
                       y={9.2 * markerScale}
                       textAnchor="middle"
                       fontSize={6.8 * markerScale}
-                      fontFamily="ui-monospace, monospace"
-                      fill={dark ? "#94a3b8" : "#475569"}
+                      fontFamily={hmiFont}
+                      fill={isUaruHmiView ? "#000000" : dark ? "#94a3b8" : "#475569"}
                     >
                       {bottomPart.slice(0, 9)}
                     </text>
+                    {isUaruHmiView && safetyActuator && (
+                      <g transform={`translate(0, ${-r - 8 * markerScale})`}>
+                        <rect
+                          x={-15 * markerScale}
+                          y={-6 * markerScale}
+                          width={30 * markerScale}
+                          height={11 * markerScale}
+                          fill="#CECECE"
+                          stroke="#5F5F5F"
+                          strokeWidth={0.8 * markerScale}
+                        />
+                        <text
+                          y={2.4 * markerScale}
+                          textAnchor="middle"
+                          fontSize={6.5 * markerScale}
+                          fontWeight="700"
+                          fontFamily={hmiFont}
+                          fill="#000000"
+                        >
+                          {safetyActuator}
+                        </text>
+                      </g>
+                    )}
                     {item.unit && (
                       <g transform={`translate(0, ${r + 8 * markerScale})`}>
                         <rect
-                          x={-20 * markerScale}
+                          x={-22 * markerScale}
                           y={-6 * markerScale}
-                          width={40 * markerScale}
+                          width={44 * markerScale}
                           height={11.5 * markerScale}
-                          rx={3 * markerScale}
-                          fill={dark ? "#0f172a" : "#e2e8f0"}
-                          stroke={dark ? "#334155" : "#cbd5e1"}
-                          strokeWidth={0.7 * markerScale}
+                          rx={isUaruHmiView ? 0 : 3 * markerScale}
+                          fill={isUaruHmiView ? "#DDDDDD" : dark ? "#0f172a" : "#e2e8f0"}
+                          stroke={isUaruHmiView ? "#5F5F5F" : dark ? "#334155" : "#cbd5e1"}
+                          strokeWidth={0.75 * markerScale}
                         />
                         <text
                           y={2.5 * markerScale}
                           textAnchor="middle"
                           fontSize={6.8 * markerScale}
-                          fontFamily="ui-monospace, monospace"
-                          fill={dark ? "#38bdf8" : "#0369a1"}
+                          fontFamily={hmiFont}
+                          fill={isUaruHmiView ? "#000000" : dark ? "#38bdf8" : "#0369a1"}
                         >
                           {item.unit.slice(0, 8)}
                         </text>
                       </g>
                     )}
-                    {item.alarms_summary && (
+                    {!isUaruHmiView && item.alarms_summary && (
                       <circle cx={r * 0.78} cy={-r * 0.78} r={3.5 * markerScale} fill="#f59e0b" />
                     )}
                   </g>

@@ -8,6 +8,7 @@ description = "Banco de dados modular de tags, importacao/exportacao Excel (.xls
 [dependencies]
 calamine = { workspace = true }
 chrono = { workspace = true }
+regex = { workspace = true }
 rust_xlsxwriter = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

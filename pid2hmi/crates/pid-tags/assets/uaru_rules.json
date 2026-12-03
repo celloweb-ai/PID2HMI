@@ -1,0 +1,282 @@
+{
+  "schema_version": "1.0.0",
+  "profile_id": "uaru_fpso_experion_r530_ab1",
+  "metadata": {
+    "document_number": "4103-50-6200-G18-0007-001",
+    "document_title": "Detail Design Specification - HMI",
+    "revision": "AB1",
+    "revision_status": "As Built / Post FAT",
+    "revision_date": "2026-08-08",
+    "acceptance_status": "1 - ACCEPTED",
+    "acceptance_date": "2026-09-10",
+    "project": "UARU FPSO (Errea Wittu)",
+    "customer": "MODEC International, Inc.",
+    "end_user": "Esso Exploration & Production Guyana Limited",
+    "supplier": "Honeywell PTE LTD",
+    "dcs_platform": "Experion PKS R530",
+    "standards": [
+      "ASM Guidelines (SB-HMI20004)",
+      "ISA 101",
+      "ANSI/ISA-18.2",
+      "MODEC 4103-MI20-50S1-6002-001 Rev 0"
+    ]
+  },
+  "palette": {
+    "background_snap_tolerance": 6,
+    "neutral": {
+      "display_background": { "rgb": [192, 192, 192], "hex": "#C0C0C0", "role": "Mandatory ASM Silver display background" },
+      "object_frame_background": { "rgb": [221, 221, 221], "hex": "#DDDDDD", "role": "PV/SP/OP dynamic data boxes and title bar fill" },
+      "equipment_fill": { "rgb": [220, 220, 220], "hex": "#DCDCDC", "role": "2D solid fill for vessels, columns, and exchangers" },
+      "tagname_text": { "rgb": [128, 128, 128], "hex": "#808080", "role": "Tagname and TagnameEU text" },
+      "static_text": { "rgb": [0, 0, 0], "hex": "#000000", "role": "Static labels, engineering units, navigation, equipment text" },
+      "process_lines": { "rgb": [95, 95, 95], "hex": "#5F5F5F", "role": "Main process, utility, and instrument signal lines" },
+      "equipment_inactive": { "rgb": [192, 192, 192], "hex": "#C0C0C0", "role": "Target normalized state (Close/Stopped/Not Active)" },
+      "equipment_active": { "rgb": [128, 128, 128], "hex": "#808080", "role": "Active/Open/Running state (neutralize to #C0C0C0 for static background)" },
+      "ce_matrix_normal": { "rgb": [173, 173, 173], "hex": "#ADADAD", "role": "Cause & Effect matrix normal cell" },
+      "ce_matrix_active": { "rgb": [105, 105, 105], "hex": "#696969", "role": "Cause & Effect matrix active trip cell (normalize to #ADADAD)" },
+      "safety_actuator_neutral": { "rgb": [206, 206, 206], "hex": "#CECECE", "role": "Neutralized SIS/FGS actuator box fill (PROC-08)" }
+    },
+    "abnormal_alarms": {
+      "urgent_alarm": { "rgb": [238, 49, 36], "hex": "#EE3124", "shape": "Red square '!' + RecAlm border", "action": "remove" },
+      "high_alarm": { "rgb": [255, 198, 39], "hex": "#FFC627", "shape": "Yellow upward triangle '!' + yellow border", "action": "remove" },
+      "low_alarm": { "rgb": [0, 191, 191], "hex": "#00BFBF", "shape": "Cyan downward triangle '!' + cyan border", "action": "remove" },
+      "critical_alarm_reserved": { "rgb": null, "hex": null, "color_name": "Purple", "shape": "Purple diamond '!' (disabled by default)", "action": "remove_if_present" },
+      "error_bad_pv": { "rgb": [255, 0, 255], "hex": "#FF00FF", "shape": "Magenta RecBad border and/or 20pt '?'", "action": "remove" },
+      "interlock_unavailable": { "rgb": null, "hex": null, "color_name": "Orange", "shape": "Orange border on unavailable equipment ('U')", "action": "remove" },
+      "selection_box": { "rgb": null, "hex": null, "color_name": "Blue", "stroke_pt": 1, "action": "remove" }
+    },
+    "build_mode_offline_fills": {
+      "psd_esd": { "rgb": [255, 224, 196], "hex": "#FFE0C4" },
+      "scada": { "rgb": [180, 235, 235], "hex": "#B4EBEB" },
+      "cda_pcs": { "rgb": [235, 180, 235], "hex": "#EBB4EB" },
+      "fgs": { "rgb": [220, 200, 120], "hex": "#DCC878" }
+    }
+  },
+  "typography": {
+    "primary_font": "Arial",
+    "open_source_metric_fallback": "Liberation Sans",
+    "styles": {
+      "display_title": { "weight": "Bold", "size_pt": 16, "color": "#000000", "background": "#DDDDDD", "align": "center", "language": "en" },
+      "tagname": { "weight": "Bold", "size_pt": 10, "color": "#808080", "background": null, "max_chars": 16, "recommended_chars": 12 },
+      "static_and_eu": { "weight": "Regular", "size_pt": 10, "color": "#000000", "eu_always_visible_policy": true },
+      "dynamic_pv_sp_op": { "weight": "Regular", "size_pt": 12, "color": "#000000", "background": "#DDDDDD", "max_positions": 7, "thousands_separator": false },
+      "digital_error_question_mark": { "weight": "Bold", "size_pt": 20, "color": "#FF00FF" }
+    },
+    "decimal_precision_rules": [
+      { "code": "D3", "min_inclusive": 0.0, "max_exclusive": 1.0, "decimals": 3 },
+      { "code": "D2", "min_inclusive": 1.0, "max_exclusive": 10.0, "decimals": 2 },
+      { "code": "D1", "min_inclusive": 10.0, "max_exclusive": 100.0, "decimals": 1 },
+      { "code": "D0", "min_inclusive": 100.0, "max_exclusive": null, "decimals": 0 }
+    ]
+  },
+  "drawing_rules": {
+    "line_color_hex": "#5F5F5F",
+    "main_process_line_px": 3,
+    "utility_line_px": 2,
+    "instrument_signal_line_px": 1,
+    "instrument_signal_style": "short_dashed",
+    "crossing_rules": {
+      "utility_breaks_before_main": true,
+      "equal_weight_vertical_breaks": true
+    },
+    "flow_direction": {
+      "primary": "left_to_right",
+      "gas": "up",
+      "liquid": "down",
+      "recycle": "right_to_left"
+    },
+    "avoid_3d_gradients": true,
+    "avoid_blinking_lines": true
+  },
+  "geometry_and_crop": {
+    "official_template_px": { "width": 1908, "height": 1032, "aspect_ratio": 1.848837 },
+    "station_resolutions_px": [
+      { "name": "Standard Console", "width": 1920, "height": 1200 },
+      { "name": "4K UHD Console (OWS 3, 4, 5, 7)", "width": 3840, "height": 2160 },
+      { "name": "IOC Console (OWS 11, 13)", "width": 1920, "height": 1080 }
+    ],
+    "strip_experion_station_chrome": [
+      "Menus",
+      "Toolbar",
+      "Command Zone",
+      "Message Zone",
+      "Alarm Line",
+      "Status Line"
+    ],
+    "strip_zone_1_header_shapes": [
+      "UARU_All_Tab_eoc_h_a_01.sha",
+      "UARU_All_Tab_eoc_h_a_02.sha",
+      "UARU_All_DspTitle_eoc_01.sha",
+      "Txt_PID",
+      "All_NavTitle_eoc_01",
+      "All_ButtonAckPage_eoc_01",
+      "All_ButtonNmEuHd_eoc_01",
+      "All_TrdSel_eoc_h_01.sha",
+      "UARU_RemCon_IOC_01.sha",
+      "UARU_RemCon_FPSO_01.sha"
+    ],
+    "preserve_zone_2_navigation_shapes": [
+      "UARU_All_Navigation_lib_r_i_13.sha",
+      "UARU_All_Navigation_lib_l_i_13.sha",
+      "UARU_All_Navigation_lib_i_03.sha"
+    ],
+    "navigation_label_max_chars": 16
+  },
+  "dynamic_elements": {
+    "build_mode_placeholders": ["9999.99 State", "9999.99", "State", "?", "BAD", "Text"],
+    "error_and_null_tokens": ["NaN", "NaN%", "------", "?"],
+    "timer_regexes": ["^\\d{2}:\\d{2}$", "^\\d{2}:\\d{2}:\\d{2}$"],
+    "mode_and_init_flags": ["M", "A", "C", "B", "*", "BYP ENAB"],
+    "override_selector_static_symbols": [">", "<"],
+    "alarm_type_abbreviations": [
+      "HH", "H", "L", "LL",
+      "HH1", "HH2", "H1", "H2", "L1", "L2",
+      "PRC", "NRC", "ROC",
+      "XH", "XL", "DH", "DL",
+      "BAD", "OPH", "OPL",
+      "DVH", "DVL", "DEV",
+      "SI", "CTL", "CMD", "FL", "CH", "SAF",
+      "OV0", "OV1", "OV2", "OFF",
+      "EX1", "EX2", "EX3", "OOR"
+    ],
+    "alarm_suppression_flags": ["D", "INH", "INHB"],
+    "equipment_badges_remove": [
+      "A", "U", "R", "L", "O", "P", "T", "TS",
+      "DTY", "SBY", "PI", "OI", "SI", "INIT", "IL"
+    ],
+    "equipment_badges_red_alert": ["U", "T", "TS"],
+    "digital_textual_states": [
+      "NORMAL", "ALARM", "HEALTHY", "TRIP", "FAULT", "FLT",
+      "ON", "OFF", "OPEN", "CLOSE", "OPENED", "CLOSED",
+      "RUNNING", "STOPPED", "STOP", "START", "TRAVELING",
+      "ACTIVE", "INACTIVE", "BYPASS",
+      "AUTO", "N_AUTO", "MANUAL", "LOCAL", "REMOTE",
+      "SET", "N_SET", "SELECT", "N_SELECT",
+      "ENERG", "N_ENERG", "FWD", "REV",
+      "RESET", "N_RESET", "BASELOAD", "FALLBK",
+      "LOADED", "UNLOADED", "BFLT", "BLCK", "DRTY", "RTS", "N_RTS"
+    ],
+    "level_bar_shapes": {
+      "standard_shapes": [
+        "UARU_CDA_Bar_lib_v_pai_02.sha",
+        "UARU_CDA_Bar_lib_v_psai_02.sha",
+        "UARU_ESD_Bar_lib_v_pai_02.sha",
+        "UARU_XXXX_Scd_Bar_lib_v_pai_02.sha"
+      ],
+      "preserve_components": ["S1: Scale"],
+      "strip_components": ["D2: PV value", "D5: SP Value", "D4: Alarm Rectangle"],
+      "nucleonic_profiler_exceptions": {
+        "package_code": "9907",
+        "shapes": [
+          "UARU_Scd_DPBar_lib_v_pai_02.sha",
+          "UARU_Scd_Tracerco_psmai_06.sha"
+        ],
+        "note": "Multi-phase density profiler uses colored bands; apply dedicated handler to avoid corrupting vessel interior."
+      }
+    }
+  },
+  "safety_topology_proc08": {
+    "valve_types": ["BDV", "SDV", "ESDV", "Deluge", "FGS SDV"],
+    "actuator_labels_neutralize_never_delete": ["ESD", "PSD", "FGS"],
+    "neutral_actuator_fill_hex": "#CECECE",
+    "neutral_actuator_text_hex": "#000000",
+    "preserve_stem_annotations": ["FC", "FO", "FL", "PST"],
+    "sis_override_indicators": ["MOS", "MSUO", "ASUO"],
+    "fgs_detector_types": ["PGD", "H2S", "O2", "H2", "CO2", "FD", "OPGD", "UGD", "GA", "PB"],
+    "ce_matrix": {
+      "max_rows": 21,
+      "max_cols": 30,
+      "preserve_voting_labels": ["2oo3", "2oo2", "1oo2", "2ooN"],
+      "strip_dynamic_labels": ["Degraded Mode", "MOS", "FO", "DEV", "RESET"]
+    }
+  },
+  "engineering_units_whitelist": [
+    "%", "DegC", "bar", "barg", "Barg", "barA", "mbar", "kPa", "MPa", "mmWC",
+    "m3/h", "m3/hr", "Sm3/h", "Nm3/h", "Kg", "Kg/hr", "Kg/m3",
+    "m", "mm", "mm/s pk", "mm/s p",
+    "ppm", "ppmCaCO3", "uS/cm", "µS/cm",
+    "LEL%", "LEL.m", "dB", "CPS", "RH", "Hz",
+    "A", "mA", "V", "kW", "hrs", "Minutes",
+    "MMSCFD", "BOPD", "BWPD"
+  ],
+  "naming_convention": {
+    "display_name_regex": "^L[1-4]-(\\d{2}|\\d{4}[A-Z]?)-(PRO|PKG|PSD|ESD|ASD|FGS|FZ|MOS|SEQ|CAB|MISC)-(\\d{3})$",
+    "sequence_zones": {
+      "topside_min": 1,
+      "topside_max": 500,
+      "marine_min": 501
+    },
+    "shape_name_pattern": "<Project>_<PkgCode>_<Type>_<Function>_<Ref>_<Orientation>_<Functionality>_<Index>.sha",
+    "process_area_codes": {
+      "00": { "group": "Subsea, Mooring & Riser", "name": "Production" },
+      "01": { "group": "Subsea, Mooring & Riser", "name": "Water Injection" },
+      "02": { "group": "Subsea, Mooring & Riser", "name": "Gas Lift / Export" },
+      "03": { "group": "Subsea, Mooring & Riser", "name": "Risers" },
+      "04": { "group": "Subsea, Mooring & Riser", "name": "Umbilicals" },
+      "10": { "group": "Production - Liquid", "name": "Inlet Oil" },
+      "11": { "group": "Production - Liquid", "name": "Crude Oil Treating" },
+      "14": { "group": "Production - Liquid", "name": "Produced Water" },
+      "15": { "group": "Production - Liquid", "name": "Seawater Treatment & Injection" },
+      "20": { "group": "Production - Gas", "name": "Inlet Gas" },
+      "21": { "group": "Production - Gas", "name": "VRU / LP / MP Compression" },
+      "22": { "group": "Production - Gas", "name": "VRU / FGC / LPGC" },
+      "23": { "group": "Production - Gas", "name": "Gas Dehydration & Regeneration" },
+      "24": { "group": "Production - Gas", "name": "Gas Compression HP / Reinjection" },
+      "25": { "group": "Production - Gas", "name": "HP / Reinjection Turbine" },
+      "30": { "group": "Utilities", "name": "Flare & Vent" },
+      "31": { "group": "Utilities", "name": "Fuel Gas" },
+      "33": { "group": "Utilities", "name": "Chemical Injection" },
+      "34": { "group": "Utilities", "name": "Drains" },
+      "35": { "group": "Utilities", "name": "Heat Medium" },
+      "36": { "group": "Utilities", "name": "Cooling Medium" },
+      "37": { "group": "Utilities", "name": "Inert Gas N2" },
+      "40": { "group": "Utilities & Power", "name": "Power Generation Topside" },
+      "41": { "group": "Utilities & Power", "name": "Fuel Marine" },
+      "42": { "group": "Utilities & Power", "name": "Sea Water" },
+      "43": { "group": "Utilities & Power", "name": "Steam & Condensate" },
+      "44": { "group": "Utilities & Power", "name": "Fresh / Potable Water" },
+      "45": { "group": "Utilities & Power", "name": "IA / UA Air" },
+      "46": { "group": "Utilities & Power", "name": "Lube Oil" },
+      "51": { "group": "HSE", "name": "Fire Water" },
+      "52": { "group": "HSE", "name": "Deluge" },
+      "53": { "group": "HSE", "name": "Foam" },
+      "54": { "group": "HSE", "name": "Gaseous Fire" },
+      "60": { "group": "Electrical & Instrumentation", "name": "Power Distribution" },
+      "62": { "group": "Electrical & Instrumentation", "name": "ICSS" },
+      "67": { "group": "Electrical & Instrumentation", "name": "Metering" },
+      "70": { "group": "Hull & Cargo", "name": "Cargo & Ballast" },
+      "71": { "group": "Hull & Cargo", "name": "Cargo Offloading" },
+      "72": { "group": "Hull & Cargo", "name": "IGS & Vent" },
+      "73": { "group": "Hull & Cargo", "name": "Tank Monitoring" },
+      "74": { "group": "Hull & Cargo", "name": "VRCS" },
+      "81": { "group": "Marine & Other", "name": "Living Quarters (LQ)" },
+      "82": { "group": "Marine & Other", "name": "HVAC" },
+      "84": { "group": "Marine & Other", "name": "Lab / Workshop" }
+    }
+  },
+  "third_party_scada_tag_mapping": {
+    "flag_itemname_indirection": true,
+    "packages_with_qdb_indirection": [
+      "RO 4400", "SWT 1500", "STG 4004E", "BOP 4004F", "FGC 2120A",
+      "GTG 4004A", "LPGC 2200A", "HP2GC 2402A", "IGG 7200",
+      "HVAC 6000/8230", "Metering 6700", "Cargo Deepwell 9918"
+    ],
+    "tag_map_columns": ["HMI Tag", "QDB / Historian Tag"]
+  },
+  "experion_native_paths": {
+    "graphics_dir": "C:\\ProgramData\\Honeywell\\ExperionPKS\\Client\\Abstract\\UARU\\Graphic",
+    "shapes_dir": "C:\\ProgramData\\Honeywell\\ExperionPKS\\Client\\Abstract\\UARU\\Shape",
+    "css_dir": "C:\\ProgramData\\Honeywell\\Experion PKS\\Client\\Abstract\\CSS",
+    "css_files": ["sp.css", "Common.css"],
+    "shape_custom_properties": ["cp_PV", "cp_SP", "cp_OP", "cp_AlmObjName", "cp_Valve Type"]
+  },
+  "qa_performance_limits": {
+    "max_data_bound_objects": 700,
+    "max_total_objects": 1200,
+    "max_vector_graphic_objects": 800,
+    "max_groups_and_embedded_shapes": 250,
+    "max_trend_controls": 4,
+    "callup_time_100_params_sec": 1.0,
+    "callup_time_700_params_sec": 2.0
+  }
+}

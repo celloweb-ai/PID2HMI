@@ -55,10 +55,12 @@ pub struct QualityReport {
     pub orphans: Vec<OrphanTag>,
     pub orphans_missing_in_registry: usize,
     pub unit_conflicts: Vec<UnitConflict>,
+    pub uaru_compliance: pid_tags::HmiComplianceReport,
 }
 
 impl QualityReport {
-    /// Calcula métricas de qualidade a partir do projeto, registro HMI e catálogo de unidades.
+    /// Calcula métricas de qualidade a partir do projeto, registro HMI, catálogo de unidades
+    /// e perfil oficial UARU FPSO (`uaru_rules.json` — `4103-50-6200-G18-0007-001` Rev AB1).
     pub fn compute(project: &Project, registry: &[Mapping], catalog: &Catalog) -> Self {
         let mut report = Self {
             total: project.instruments.len(),
@@ -169,6 +171,15 @@ impl QualityReport {
                 });
             }
         }
+
+        let audit_items: Vec<(String, String, String)> = project
+            .instruments
+            .iter()
+            .filter(|i| i.decision != "rejected")
+            .map(|i| (i.tag.clone(), i.function.clone(), i.unit.clone()))
+            .collect();
+        report.uaru_compliance =
+            pid_tags::default_uaru_rules().audit_instruments(&project.name, &audit_items);
 
         report
     }

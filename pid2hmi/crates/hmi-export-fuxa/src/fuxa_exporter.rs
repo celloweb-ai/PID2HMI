@@ -8,8 +8,8 @@ use pid_model::{Instrument, PidModel};
 /// Versão mínima recomendada do FUXA para suporte completo a widgets SVG com script `//!export-start`.
 pub const FUXA_MIN_VERSION: &str = "1.3.6";
 
-const CANVAS_W: f64 = 1280.0;
-const CANVAS_H: f64 = 720.0;
+const CANVAS_W: f64 = 1908.0;
+const CANVAS_H: f64 = 1032.0;
 const MARGIN: f64 = 72.0;
 
 pub struct FuxaExporter;
@@ -133,17 +133,26 @@ impl Exporter for FuxaExporter {
              <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{CANVAS_W:.0}\" height=\"{CANVAS_H:.0}\" viewBox=\"0 0 {CANVAS_W:.0} {CANVAS_H:.0}\">\n"
         ));
         svg.push_str(&format!(
-            "  <title>PID2HMI FUXA Dynamic Widget (FUXA &gt;= {FUXA_MIN_VERSION})</title>\n\
-             <rect x=\"0\" y=\"0\" width=\"{CANVAS_W:.0}\" height=\"{CANVAS_H:.0}\" fill=\"#F2F4F7\" stroke=\"#CBD4DC\" stroke-width=\"1.5\" />\n"
+            "  <title>PID2HMI FUXA Dynamic Widget (UARU ASM Silver / FUXA &gt;= {FUXA_MIN_VERSION})</title>\n\
+             <rect x=\"0\" y=\"0\" width=\"{CANVAS_W:.0}\" height=\"{CANVAS_H:.0}\" fill=\"#C0C0C0\" stroke=\"#5F5F5F\" stroke-width=\"1\" />\n"
         ));
 
         let mut export_vars = String::new();
         let mut put_branches = String::new();
         let mut init_calls = String::new();
 
-        export_vars.push_str("let _pc_normal = '#5E6A74';\n");
-        export_vars.push_str("let _pc_alarm = '#C94A4A';\n");
-        export_vars.push_str("let _ps_title = 'PID2HMI Process Screen';\n");
+        export_vars.push_str("let _pc_normal = '#5F5F5F';\n");
+        export_vars.push_str("let _pc_alarm = '#EE3124';\n");
+        export_vars.push_str("let _ps_title = 'PID2HMI Process Screen (UARU ASM/ISA-101)';\n");
+        init_calls.push_str(
+            "function fmtUaruPv(v) {\n\
+               const n = Number(v);\n\
+               if (!Number.isFinite(n)) return '------';\n\
+               const a = Math.abs(n);\n\
+               const d = a < 1 ? 3 : a < 10 ? 2 : a < 100 ? 1 : 0;\n\
+               return n.toFixed(d);\n\
+             }\n",
+        );
 
         svg.push_str("  <g id=\"pid2hmi_widgets\">\n");
         for ((idx, inst), (cx, cy)) in instruments.iter().enumerate().zip(coords.iter()) {
@@ -164,7 +173,7 @@ impl Exporter for FuxaExporter {
                 "let {label_var} = '{}';\n",
                 code.replace('\'', "\\'")
             ));
-            export_vars.push_str(&format!("let {color_var} = '#5E6A74';\n"));
+            export_vars.push_str(&format!("let {color_var} = '#5F5F5F';\n"));
 
             put_branches.push_str(&format!(
                 "  if (id === '{pv_var}') {{ {pv_var} = Number(value); update_{ident}(); }}\n\
@@ -174,7 +183,7 @@ impl Exporter for FuxaExporter {
             init_calls.push_str(&format!(
                 "function update_{ident}() {{\n\
                    const pvEl = document.getElementById('{pv_id}');\n\
-                   if (pvEl) pvEl.textContent = Number({pv_var}).toFixed(1);\n\
+                   if (pvEl) pvEl.textContent = fmtUaruPv({pv_var});\n\
                    const tagEl = document.getElementById('{tag_id}');\n\
                    if (tagEl) tagEl.textContent = {label_var};\n\
                    const ringEl = document.getElementById('{ring_id}');\n\
@@ -182,12 +191,19 @@ impl Exporter for FuxaExporter {
                  }}\n"
             ));
 
+            let prefix = code.split('-').next().unwrap_or("");
+            let fill = if matches!(prefix, "SDV" | "BDV" | "ESDV" | "ESV" | "UZ") {
+                "#CECECE"
+            } else {
+                "#DCDCDC"
+            };
             svg.push_str(&format!(
                 "    <g id=\"{group_id}\" transform=\"translate({cx:.1},{cy:.1})\">\n\
-                   <circle id=\"{ring_id}\" cx=\"0\" cy=\"0\" r=\"24\" fill=\"#E6EBEF\" stroke=\"#5E6A74\" stroke-width=\"2\" />\n\
-                   <line x1=\"-22\" y1=\"0\" x2=\"22\" y2=\"0\" stroke=\"#5E6A74\" stroke-width=\"1\" opacity=\"0.6\" />\n\
-                   <text id=\"{tag_id}\" x=\"0\" y=\"-30\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"bold\" fill=\"#222B33\">{code_xml}</text>\n\
-                   <text id=\"{pv_id}\" x=\"0\" y=\"5\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"10\" fill=\"#222B33\">0.0</text>\n"
+                   <circle id=\"{ring_id}\" cx=\"0\" cy=\"0\" r=\"24\" fill=\"{fill}\" stroke=\"#5F5F5F\" stroke-width=\"2\" />\n\
+                   <line x1=\"-22\" y1=\"0\" x2=\"22\" y2=\"0\" stroke=\"#5F5F5F\" stroke-width=\"1\" stroke-dasharray=\"4 3\" />\n\
+                   <rect x=\"-26\" y=\"4\" width=\"52\" height=\"16\" fill=\"#DDDDDD\" stroke=\"#5F5F5F\" stroke-width=\"0.8\" />\n\
+                   <text id=\"{tag_id}\" x=\"0\" y=\"-30\" text-anchor=\"middle\" font-family=\"Arial, 'Liberation Sans', sans-serif\" font-size=\"10\" font-weight=\"bold\" fill=\"#808080\">{code_xml}</text>\n\
+                   <text id=\"{pv_id}\" x=\"0\" y=\"16\" text-anchor=\"middle\" font-family=\"Arial, 'Liberation Sans', sans-serif\" font-size=\"12\" fill=\"#000000\">0.000</text>\n"
             ));
             if options.include_metadata {
                 let sym = escape_xml(&inst.symbol);
@@ -285,7 +301,9 @@ mod tests {
         assert!(svg.contains("//!export-end"));
         assert!(svg.contains("let _pn_FT_101_pv = 0.0;"));
         assert!(svg.contains("let _ps_FT_101_tag = 'FT-101';"));
-        assert!(svg.contains("let _pc_FT_101_color = '#5E6A74';"));
+        assert!(svg.contains("fill=\"#C0C0C0\""));
+        assert!(svg.contains("let _pc_FT_101_color = '#5F5F5F';"));
+        assert!(svg.contains("let _pc_alarm = '#EE3124';"));
         assert!(svg.contains("function putValue(id, value)"));
         assert!(svg.contains("function postValue(id, value)"));
         assert!(!svg.contains("PT_202"));
