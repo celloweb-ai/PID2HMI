@@ -159,7 +159,7 @@ fn recognize_single_pass_windows(img: &DynamicImage) -> Result<Vec<(String, [f64
     let rgba = scaled_img.to_rgba8();
     let (w, h) = rgba.dimensions();
     let mut bgra = Vec::with_capacity((w as usize) * (h as usize) * 4);
-    for px in rgba.as_raw().chunks_exact(4) {
+    for px in rgba.as_raw().as_chunks::<4>().0 {
         bgra.push(px[2]);
         bgra.push(px[1]);
         bgra.push(px[0]);
