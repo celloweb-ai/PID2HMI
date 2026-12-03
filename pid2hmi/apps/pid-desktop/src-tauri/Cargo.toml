@@ -43,3 +43,13 @@ hmi-export-pivision = { path = "../../../crates/hmi-export-pivision" }
 hmi-export-rapidscada = { path = "../../../crates/hmi-export-rapidscada" }
 hmi-export-svg = { path = "../../../crates/hmi-export-svg" }
 hmi-export-jointjs = { path = "../../../crates/hmi-export-jointjs" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+] }
+

@@ -265,7 +265,7 @@ impl BackendState {
             audit_log,
             last_import_report: self.last_import_report.clone(),
             events: self.events.clone(),
-            ocr_enabled: pid_ocr::ocr_backend_enabled(),
+            ocr_enabled: ocr::is_native_ocr_available(),
         }
     }
 }
@@ -711,17 +711,17 @@ async fn import_any_path_inner(
                 let backdrop = preview::build_image_source_preview(&path)?;
                 match ocr::import_scanned_image(&path) {
                     Ok(proj) => Ok::<_, String>((proj, backdrop, None)),
-                    Err(_) => {
+                    Err(err) => {
                         let empty = Project {
                             name: fname_clone,
                             instruments: Vec::new(),
                         };
-                        let note = if pid_ocr::ocr_backend_enabled() {
-                            "Imagem carregada na prévia · configure PID2HMI_OCR_MODELS_DIR para extração automática por OCR."
+                        let note = if ocr::is_native_ocr_available() {
+                            format!("Imagem carregada na prévia · OCR ({}) não encontrou tags ISA-5.1: {err}", ocr::active_ocr_engine_name())
                         } else {
-                            "Imagem carregada na prévia (extração automática OCR opcional não ativada nesta compilação)."
+                            "Imagem carregada na prévia (extração automática OCR indisponível nesta plataforma — no Windows 10/11 o OCR nativo é automático).".to_string()
                         };
-                        Ok((empty, backdrop, Some(note.to_string())))
+                        Ok((empty, backdrop, Some(note)))
                     }
                 }
             })
@@ -1472,6 +1472,189 @@ async fn generate_screen_from_tags(
     Ok(s.snapshot())
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExternalPdfWordInput {
+    pub text: String,
+    pub bbox: [f64; 4],
+    #[serde(default)]
+    pub rotated: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExternalPdfPageInput {
+    pub page: usize,
+    pub width: f64,
+    pub height: f64,
+    pub words: Vec<ExternalPdfWordInput>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PdfAugmentResult {
+    pub snapshot: AppSnapshot,
+    pub added_tags: usize,
+    pub total_tags: usize,
+    pub source_words: usize,
+    pub engine: String,
+}
+
+fn apply_augmented_project(
+    state: &mut BackendState,
+    incoming: Project,
+    engine_label: &str,
+    source_words: usize,
+) -> PdfAugmentResult {
+    let added = pdf::merge_extracted_into_project(&mut state.project, incoming);
+    if added > 0 && state.auto_assign_on_import {
+        let options = state.auto_assign_options();
+        let (assigned, report) = domain::auto_assign_hmi_and_units(
+            &state.project,
+            &state.tag_db,
+            &state.registry,
+            &state.catalog,
+            &options,
+        );
+        state.project = assigned;
+        state.last_auto_assign = Some(report);
+    }
+    let total = state.project.instruments.len();
+    if added > 0 {
+        state.log(format!(
+            "{engine_label}: +{added} tag(s) recuperado(s) ({total} no total · {source_words} palavras analisadas)."
+        ));
+    }
+    PdfAugmentResult {
+        snapshot: state.snapshot(),
+        added_tags: added,
+        total_tags: total,
+        source_words,
+        engine: engine_label.to_string(),
+    }
+}
+
+/// Recebe palavras e anotações extraídas pelo `pdfjs-dist` (Form XObjects, CID/ToUnicode,
+/// `/Rotate`, `/Annots` indiretos) e mescla novos tags no projeto PDF ativo sem recarregar o canvas.
+#[tauri::command]
+async fn augment_pdf_from_words(
+    pages: Vec<ExternalPdfPageInput>,
+    source_label: Option<String>,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<PdfAugmentResult, String> {
+    let label = source_label
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "PDF.js".to_string());
+    let project_name = {
+        let s = state.0.read().await;
+        if s.project.name.trim().is_empty() {
+            "document.pdf".to_string()
+        } else {
+            s.project.name.clone()
+        }
+    };
+    let source_words: usize = pages.iter().map(|p| p.words.len()).sum();
+    if source_words == 0 {
+        let s = state.0.read().await;
+        return Ok(PdfAugmentResult {
+            total_tags: s.project.instruments.len(),
+            snapshot: s.snapshot(),
+            added_tags: 0,
+            source_words: 0,
+            engine: label,
+        });
+    }
+
+    let label_clone = label.clone();
+    let incoming = tokio::task::spawn_blocking(move || {
+        let max_page = pages.iter().map(|p| p.page.max(1)).max().unwrap_or(1);
+        let mut by_page: std::collections::BTreeMap<usize, ExternalPdfPageInput> =
+            std::collections::BTreeMap::new();
+        for p in pages {
+            by_page.insert(p.page.max(1), p);
+        }
+        let mut extracted_pages = Vec::with_capacity(max_page);
+        for pg in 1..=max_page {
+            if let Some(p) = by_page.remove(&pg) {
+                let words = p
+                    .words
+                    .into_iter()
+                    .filter(|w| !w.text.trim().is_empty() && w.bbox.iter().all(|v| v.is_finite()))
+                    .map(|w| pdf::Word {
+                        text: w.text,
+                        b: w.bbox,
+                        rotated: w.rotated,
+                    })
+                    .collect();
+                extracted_pages.push(pdf::ExtractedPage {
+                    width: p.width.max(1.0),
+                    height: p.height.max(1.0),
+                    words,
+                    annotation_words: 0,
+                    total_paths: 0,
+                    short_paths: 0,
+                    ocr_reason: None,
+                });
+            } else {
+                extracted_pages.push(pdf::ExtractedPage {
+                    width: 842.0,
+                    height: 595.0,
+                    words: Vec::new(),
+                    annotation_words: 0,
+                    total_paths: 0,
+                    short_paths: 0,
+                    ocr_reason: None,
+                });
+            }
+        }
+        let coord = format!("pt; origin=top-left; y=down; {label_clone}");
+        match pdf::extract_project_from_pages_labeled(&project_name, extracted_pages, &coord) {
+            Ok((proj, _)) => Ok::<Project, String>(proj),
+            Err(_) => Ok(Project {
+                name: project_name,
+                instruments: Vec::new(),
+            }),
+        }
+    })
+    .await
+    .map_err(|e| format!("PDF.js augment worker failed: {e}"))??;
+
+    let mut s = state.0.write().await;
+    Ok(apply_augmented_project(
+        &mut s,
+        incoming,
+        &label,
+        source_words,
+    ))
+}
+
+/// Executa OCR nativo offline (`Windows.Media.Ocr` no Windows 10/11 ou `tesseract`/PP-OCRv5)
+/// sobre tiles PNG em alta resolução renderizados no frontend via `pdfjs-dist`, recuperando
+/// tags de fontes CAD SHX traçadas em curvas e PDFs escaneados.
+#[tauri::command]
+async fn ocr_pdf_tiles(
+    tiles: Vec<ocr::PdfOcrTileInput>,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<PdfAugmentResult, String> {
+    let project_name = {
+        let s = state.0.read().await;
+        if s.project.name.trim().is_empty() {
+            "document.pdf".to_string()
+        } else {
+            s.project.name.clone()
+        }
+    };
+    let (incoming, source_words, engine) =
+        tokio::task::spawn_blocking(move || ocr::ocr_pdf_tiles(&project_name, tiles))
+            .await
+            .map_err(|e| format!("PDF OCR worker failed: {e}"))??;
+
+    let mut s = state.0.write().await;
+    Ok(apply_augmented_project(
+        &mut s,
+        incoming,
+        &engine,
+        source_words,
+    ))
+}
+
 /// Inicia a aplicação desktop Tauri v2.
 pub fn run() {
     let result = tauri::Builder::default()
@@ -1505,6 +1688,8 @@ pub fn run() {
             download_tags_template,
             enrich_project_from_db,
             generate_screen_from_tags,
+            augment_pdf_from_words,
+            ocr_pdf_tiles,
         ])
         .run(tauri::generate_context!());
 

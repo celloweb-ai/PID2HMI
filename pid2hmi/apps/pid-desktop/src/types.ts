@@ -422,6 +422,35 @@ export interface UpdateInstrumentInput {
   decision: string;
 }
 
+export interface ExternalPdfWordInput {
+  text: string;
+  bbox: [number, number, number, number];
+  rotated?: boolean;
+}
+
+export interface ExternalPdfPageInput {
+  page: number;
+  width: number;
+  height: number;
+  words: ExternalPdfWordInput[];
+}
+
+export interface PdfOcrTileInput {
+  page: number;
+  page_width: number;
+  page_height: number;
+  rect_pt: [number, number, number, number];
+  png_base64: string;
+}
+
+export interface PdfAugmentResult {
+  snapshot: AppSnapshot;
+  added_tags: number;
+  total_tags: number;
+  source_words: number;
+  engine: string;
+}
+
 export type ActiveNav = "import" | "review" | "preview" | "export" | "tags" | "tools";
 
 export function formatAlarmLimit(limit: AlarmLimit | null | undefined): string {

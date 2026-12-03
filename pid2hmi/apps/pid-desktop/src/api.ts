@@ -4,6 +4,9 @@ import type {
   ColumnMapping,
   ExperionPreviewDto,
   ExportTarget,
+  ExternalPdfPageInput,
+  PdfAugmentResult,
+  PdfOcrTileInput,
   SmartImportResult,
   SourcePreviewPayload,
   StaticMetadata,
@@ -92,4 +95,8 @@ export const api = {
   enrichProjectFromDb: () => call<AppSnapshot>("enrich_project_from_db"),
   generateScreenFromTags: (tags: string[]) =>
     call<AppSnapshot>("generate_screen_from_tags", { tags }),
+  augmentPdfFromWords: (pages: ExternalPdfPageInput[], sourceLabel = "PDF.js") =>
+    call<PdfAugmentResult>("augment_pdf_from_words", { pages, sourceLabel }),
+  ocrPdfTiles: (tiles: PdfOcrTileInput[]) =>
+    call<PdfAugmentResult>("ocr_pdf_tiles", { tiles }),
 };
