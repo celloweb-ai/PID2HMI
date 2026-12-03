@@ -232,6 +232,26 @@ pub struct AutoAssignReport {
 /// ou fora da tabela ISA-5.1, `ST` (ambíguo: Speed Transmitter vs Steam Trap),
 /// transmissores com primeira letra não classificada (`X`) e elementos primários passivos
 /// (`TE`, `FE`, `TW`, `RO`, etc.).
+fn is_repeated_letters(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    s.len() >= 3 && chars.all(|c| c == first)
+}
+
+fn is_valid_isa_transmitter_modifier(modifier: &str) -> bool {
+    let Some(before_t) = modifier.strip_suffix('T') else {
+        return false;
+    };
+    match before_t.as_bytes() {
+        [] | [b'I'] => true,
+        [m] => pid_isa::tables::is_variable_modifier(*m as char),
+        [m, b'I'] => pid_isa::tables::is_variable_modifier(*m as char),
+        _ => false,
+    }
+}
+
 pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
     if tag.contains('/') {
         return None;
@@ -240,20 +260,26 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
     if parsed.modifier.is_empty() {
         return None;
     }
+    let letters = parsed.function_letters();
+    if is_repeated_letters(&letters) || letters == "ST" {
+        return None;
+    }
     let report = pid_isa::check_tag(&parsed);
     if !report.warnings.is_empty() {
         return None;
     }
-    let letters = parsed.function_letters();
-    if letters == "ST" {
-        return None;
-    }
 
-    if let Some(hmi_letters) = pid_isa::heuristic_hmi_letters(&letters) {
-        if parsed.measured_variable == "X" {
+    if parsed.modifier.ends_with('T') {
+        if !is_valid_isa_transmitter_modifier(&parsed.modifier) {
             return None;
         }
-        return Some(format!("{hmi_letters}-{}", parsed.suffix));
+        if let Some(hmi_letters) = pid_isa::heuristic_hmi_letters(&letters) {
+            if parsed.measured_variable == "X" {
+                return None;
+            }
+            return Some(format!("{hmi_letters}-{}", parsed.suffix));
+        }
+        return None;
     }
 
     if report.kind == pid_isa::TagKind::AlarmDesignation {
@@ -263,11 +289,12 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
     let modifier = parsed.modifier.as_str();
     let is_valve_or_actuator = modifier.ends_with('V') || modifier.ends_with('Z');
     let is_switch = modifier.contains('S');
+    let is_alarm = modifier == "A";
     let is_hmi_display_or_control = modifier
         .chars()
         .any(|c| matches!(c, 'I' | 'C' | 'K' | 'R' | 'Q' | 'G'));
 
-    if is_valve_or_actuator || is_switch || is_hmi_display_or_control {
+    if is_valve_or_actuator || is_switch || is_alarm || is_hmi_display_or_control {
         Some(parsed.full_code())
     } else {
         None
@@ -288,15 +315,18 @@ pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
     if parsed.modifier.is_empty() {
         return None;
     }
+    let letters = parsed.function_letters();
+    if is_repeated_letters(&letters) || letters == "ST" {
+        return None;
+    }
     let report = pid_isa::check_tag(&parsed);
     if report.kind != pid_isa::TagKind::Instrument || !report.warnings.is_empty() {
         return None;
     }
-    let letters = parsed.function_letters();
-    if letters == "ST" {
+    let modifier = parsed.modifier.as_str();
+    if modifier.ends_with('T') && !is_valid_isa_transmitter_modifier(modifier) {
         return None;
     }
-    let modifier = parsed.modifier.as_str();
     if modifier
         .chars()
         .any(|c| matches!(c, 'V' | 'S' | 'A' | 'K' | 'Z' | 'H' | 'Y' | 'E' | 'W' | 'O'))
@@ -605,6 +635,18 @@ pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) ->
     }
 }
 
+fn is_dxf_bubble_number(s: &str) -> bool {
+    let cleaned = s.trim().trim_matches(|c: char| {
+        matches!(
+            c,
+            '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ';' | ':' | '"' | '\''
+        )
+    });
+    cleaned.len() <= 32
+        && cleaned.bytes().take_while(|b| b.is_ascii_digit()).count() >= 2
+        && pid_isa::parse_tag(&format!("PIT-{cleaned}")).is_ok()
+}
+
 fn drawing_to_project_inner(
     name: &str,
     drawing: &pid_dxf::Drawing,
@@ -615,9 +657,31 @@ fn drawing_to_project_inner(
         instruments: vec![],
     };
     let mut seen = HashSet::new();
-    for entity in &drawing.entities {
+    let mut matched_entities = HashSet::new();
+    let mut circles: Vec<(f64, f64, f64)> = Vec::new();
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+
+    for (idx, entity) in drawing.entities.iter().enumerate() {
+        if let (Some(x), Some(y)) = (entity.start_x, entity.start_y) {
+            if x.is_finite() && y.is_finite() {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+        if let (Some(cx), Some(cy), Some(r)) = (entity.center_x, entity.center_y, entity.radius) {
+            if cx.is_finite() && cy.is_finite() && r.is_finite() && r.abs() > 0.0 {
+                circles.push((cx, cy, r.abs()));
+            }
+        }
         if let Some(content) = entity.text_content() {
+            let mut found_any = false;
             for found in pid_isa::find_tags(&content) {
+                found_any = true;
                 let tag = found.tag.full_code();
                 if seen.insert(tag.clone()) {
                     if out.instruments.len() >= MAX_CANDIDATES {
@@ -641,8 +705,134 @@ fn drawing_to_project_inner(
                     });
                 }
             }
+            if found_any {
+                matched_entities.insert(idx);
+            }
         }
     }
+
+    // Passo 2: Associa bolhas divididas em duas entidades TEXT/ATTRIB empilhadas no CAD
+    // (ex.: "PSV" acima de "2482-01A" ou "XS" acima de "2410C-15", eixo Y para cima no DXF/DWG).
+    let mut prefixes: Vec<(usize, String, f64, f64)> = Vec::new();
+    let mut numbers: Vec<(usize, String, f64, f64)> = Vec::new();
+    for (idx, entity) in drawing.entities.iter().enumerate() {
+        if matched_entities.contains(&idx) {
+            continue;
+        }
+        let (Some(x), Some(y), Some(content)) =
+            (entity.start_x, entity.start_y, entity.text_content())
+        else {
+            continue;
+        };
+        if !x.is_finite() || !y.is_finite() {
+            continue;
+        }
+        let trimmed = content.trim();
+        if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
+            continue;
+        }
+        if crate::pdf::is_valid_bubble_prefix(trimmed) {
+            prefixes.push((idx, trimmed.to_string(), x, y));
+        } else if is_dxf_bubble_number(trimmed) {
+            numbers.push((idx, trimmed.to_string(), x, y));
+        }
+    }
+
+    if !prefixes.is_empty() && !numbers.is_empty() {
+        let diag =
+            if min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite() {
+                (max_x - min_x).hypot(max_y - min_y)
+            } else {
+                1000.0
+            };
+        let median_circle_r = if circles.is_empty() {
+            None
+        } else {
+            let mut rs: Vec<f64> = circles.iter().map(|&(_, _, r)| r).collect();
+            rs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            Some(rs[rs.len() / 2])
+        };
+        let default_max_dy = median_circle_r
+            .map(|r| (r * 2.6).clamp(4.0, 60.0))
+            .unwrap_or_else(|| (diag * 0.06).clamp(10.0, 60.0));
+        let mut proposals: std::collections::HashMap<usize, Vec<(usize, f64)>> =
+            std::collections::HashMap::new();
+
+        for (pi, (_, _, px, py)) in prefixes.iter().enumerate() {
+            // Se houver um círculo de bolha envolvendo o prefixo, usa o raio dele como escala.
+            let bubble_r = circles
+                .iter()
+                .filter(|&&(cx, cy, r)| (px - cx).hypot(py - cy) <= r * 1.25)
+                .map(|&(_, _, r)| r)
+                .fold(f64::INFINITY, f64::min);
+            let max_dy = if bubble_r.is_finite() {
+                (bubble_r * 2.6).max(2.0)
+            } else {
+                default_max_dy
+            };
+            let max_dx = max_dy * 0.9;
+
+            let mut cands: Vec<(usize, f64)> = Vec::new();
+            for (ni, (_, _, nx, ny)) in numbers.iter().enumerate() {
+                let dy = py - ny; // DXF/DWG usa eixo Y para cima: prefixo acima do número.
+                let dx = (px - nx).abs();
+                if dy > 0.0 && dy <= max_dy && dx <= max_dx {
+                    let dist = ((dx * 1.2).powi(2) + dy.powi(2)).sqrt();
+                    cands.push((ni, dist));
+                }
+            }
+            cands.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            if cands.len() >= 2 && cands[1].1 <= cands[0].1 * 1.35 {
+                continue;
+            }
+            if let Some(&(best_ni, dist)) = cands.first() {
+                proposals.entry(best_ni).or_default().push((pi, dist));
+            }
+        }
+
+        let mut pairs: Vec<(usize, Vec<(usize, f64)>)> = proposals.into_iter().collect();
+        pairs.sort_by_key(|(ni, _)| *ni);
+        for (ni, mut prefs) in pairs {
+            prefs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            if prefs.len() >= 2 && prefs[1].1 <= prefs[0].1 * 1.35 {
+                continue;
+            }
+            let (pi, _) = prefs[0];
+            let (p_ent_idx, ref p_txt, px, py) = prefixes[pi];
+            let (_, ref n_txt, nx, ny) = numbers[ni];
+            let joined = format!("{p_txt}-{n_txt}");
+            let tag = if p_txt.contains('/') {
+                joined
+            } else if let Ok(parsed) = pid_isa::parse_tag(&joined) {
+                parsed.full_code()
+            } else {
+                continue;
+            };
+            if seen.insert(tag.clone()) {
+                if out.instruments.len() >= MAX_CANDIDATES {
+                    return Err(format!(
+                        "Maximum {MAX_CANDIDATES} candidates / Máximo de {MAX_CANDIDATES} candidatas"
+                    ));
+                }
+                let ent = &drawing.entities[p_ent_idx];
+                out.instruments.push(Instrument {
+                    tag,
+                    function: String::new(),
+                    unit: String::new(),
+                    description: String::new(),
+                    alarms: None,
+                    assignment_source: String::new(),
+                    decision: "pending".into(),
+                    layer: ent.layer.clone(),
+                    handle: ent.handle.clone(),
+                    x: Some((px + nx) * 0.5),
+                    y: Some((py + ny) * 0.5),
+                    pdf_sources: Vec::new(),
+                });
+            }
+        }
+    }
+
     if require_tags && out.instruments.is_empty() {
         return Err("No candidate tags / Nenhuma tag candidata".into());
     }
@@ -1036,5 +1226,71 @@ mod tests {
         assert!(strict.instruments[2].function.is_empty());
         assert_eq!(strict_report.from_registry, 2);
         assert_eq!(strict_report.from_isa_heuristic, 0);
+    }
+
+    #[test]
+    fn equipment_tags_are_not_falsely_mapped_and_ucp_instruments_resolve() {
+        let catalog = Catalog::default();
+        let db = pid_tags::TagDatabase::new();
+        let project = Project {
+            name: "modec-check.pdf".into(),
+            instruments: vec![
+                blank_inst("ZZZ-2420C"),
+                blank_inst("ZGT-2510C"),
+                blank_inst("CBA-2420C"),
+                blank_inst("XS-2410C-15"),
+                blank_inst("XA-2410C-02"),
+                blank_inst("XI-2410C-06"),
+                blank_inst("UZ-2410C-01"),
+                blank_inst("HS-2410C-07"),
+                blank_inst("ZSO-2514-049B"),
+            ],
+        };
+
+        let (assigned, _) =
+            auto_assign_hmi_and_units(&project, &db, &[], &catalog, &AutoAssignOptions::default());
+
+        let by_tag = |t: &str| {
+            assigned
+                .instruments
+                .iter()
+                .find(|i| i.tag == t)
+                .map(|i| (i.function.as_str(), i.unit.as_str(), i.decision.as_str()))
+                .unwrap()
+        };
+
+        // Tags de equipamentos/skids (ZZZ, ZGT, CBA) nunca devem ser renomeados (ex.: ZGT -> ZGI) nem aceitos automaticamente
+        assert_eq!(by_tag("ZZZ-2420C"), ("", "", "pending"));
+        assert_eq!(by_tag("ZGT-2510C"), ("", "", "pending"));
+        assert_eq!(by_tag("CBA-2420C"), ("", "", "pending"));
+
+        // Instrumentos discretos de painel UCP (XS, XA, XI, UZ, HS, ZSO) são resolvidos corretamente
+        assert_eq!(by_tag("XS-2410C-15"), ("XS-2410C-15", "", "accepted"));
+        assert_eq!(by_tag("XA-2410C-02"), ("XA-2410C-02", "", "accepted"));
+        assert_eq!(by_tag("XI-2410C-06"), ("XI-2410C-06", "", "accepted"));
+        assert_eq!(by_tag("UZ-2410C-01"), ("UZ-2410C-01", "", "accepted"));
+        assert_eq!(by_tag("HS-2410C-07"), ("HS-2410C-07", "", "accepted"));
+        assert_eq!(by_tag("ZSO-2514-049B"), ("ZSO-2514-049B", "", "accepted"));
+    }
+
+    #[test]
+    fn dxf_extracts_split_instrument_bubbles() {
+        let dxf = "0\nSECTION\n2\nENTITIES\n\
+            0\nCIRCLE\n8\nINSTR\n10\n100.0\n20\n200.0\n40\n6.0\n\
+            0\nTEXT\n8\nINSTR\n10\n100.0\n20\n202.0\n1\nPSV\n\
+            0\nTEXT\n8\nINSTR\n10\n100.0\n20\n197.0\n1\n2482-01A\n\
+            0\nTEXT\n8\nUCP\n10\n200.0\n20\n105.0\n1\nXS\n\
+            0\nTEXT\n8\nUCP\n10\n200.0\n20\n98.0\n1\n2410C-15\n\
+            0\nENDSEC\n0\nEOF\n";
+        let project = parse_dxf("split.dxf", dxf).expect("deve extrair bolhas divididas no DXF");
+        let tags: Vec<&str> = project.instruments.iter().map(|i| i.tag.as_str()).collect();
+        assert!(
+            tags.contains(&"PSV-2482-01A"),
+            "faltou PSV-2482-01A em {tags:?}"
+        );
+        assert!(
+            tags.contains(&"XS-2410C-15"),
+            "faltou XS-2410C-15 em {tags:?}"
+        );
     }
 }

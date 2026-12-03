@@ -122,6 +122,8 @@ struct BackendState {
     previous_project: Option<Project>,
     source_backdrop: SourceBackdrop,
     previous_backdrop: Option<SourceBackdrop>,
+    pdf_diagnostics: Option<pdf::PdfDiagnostics>,
+    previous_pdf_diagnostics: Option<Option<pdf::PdfDiagnostics>>,
     source_revision: u64,
     last_auto_assign: Option<AutoAssignReport>,
     registry: Vec<Mapping>,
@@ -146,6 +148,8 @@ impl BackendState {
             previous_project: None,
             source_backdrop: SourceBackdrop::default(),
             previous_backdrop: None,
+            pdf_diagnostics: None,
+            previous_pdf_diagnostics: None,
             source_revision: 0,
             last_auto_assign: None,
             registry: Vec::new(),
@@ -183,14 +187,17 @@ impl BackendState {
         &mut self,
         raw: Project,
         backdrop: SourceBackdrop,
+        pdf_diagnostics: Option<pdf::PdfDiagnostics>,
     ) -> Option<AutoAssignReport> {
         if !self.project.instruments.is_empty()
             || !matches!(self.source_backdrop.payload, SourcePreviewPayload::None)
         {
             self.previous_project = Some(self.project.clone());
             self.previous_backdrop = Some(self.source_backdrop.clone());
+            self.previous_pdf_diagnostics = Some(self.pdf_diagnostics.clone());
         }
         self.source_backdrop = backdrop;
+        self.pdf_diagnostics = pdf_diagnostics;
         self.source_revision = self.source_revision.saturating_add(1);
         if self.auto_assign_on_import && !raw.instruments.is_empty() {
             let options = self.auto_assign_options();
@@ -213,7 +220,11 @@ impl BackendState {
 
     fn snapshot(&self) -> AppSnapshot {
         let quality = QualityReport::compute(&self.project, &self.registry, &self.catalog);
-        let preview = preview::build_preview_data(&self.project, &self.source_backdrop);
+        let preview = preview::build_preview_data(
+            &self.project,
+            &self.source_backdrop,
+            self.pdf_diagnostics.as_ref(),
+        );
         let tag_records: Vec<TagRecord> = self.tag_db.iter().cloned().collect();
         let audit_log = self.tag_db.audit_log.clone();
         let last_tag_import = self.tag_db.last_import_at.clone();
@@ -446,6 +457,7 @@ async fn get_source_preview(
 async fn finish_pid_import(
     parsed: Project,
     backdrop: SourceBackdrop,
+    pdf_diagnostics: Option<pdf::PdfDiagnostics>,
     kind_label: &str,
     notice_pt: Option<String>,
     notice_en: Option<String>,
@@ -453,7 +465,7 @@ async fn finish_pid_import(
 ) -> Result<SmartImportResult, String> {
     let name = parsed.name.clone();
     let mut s = state.0.write().await;
-    let report = s.load_imported_project(parsed, backdrop);
+    let report = s.load_imported_project(parsed, backdrop, pdf_diagnostics);
     let snap = s.snapshot();
     let (summary_pt, summary_en) = if let (Some(pt), Some(en)) = (notice_pt, notice_en) {
         (pt, en)
@@ -632,20 +644,20 @@ async fn import_any_path_inner(
             } else {
                 (None, None)
             };
-            finish_pid_import(parsed, backdrop, "CAD", n_pt, n_en, state).await
+            finish_pid_import(parsed, backdrop, None, "CAD", n_pt, n_en, state).await
         }
         "pdf" => {
             let fname_clone = file_name.clone();
-            let (parsed, backdrop, notice) = tokio::task::spawn_blocking(move || {
+            let (parsed, backdrop, diagnostics, notice) = tokio::task::spawn_blocking(move || {
                 let backdrop = preview::build_pdf_source_preview(&path)?;
-                match pdf::import(&path) {
-                    Ok(proj) => Ok::<_, String>((proj, backdrop, None)),
+                match pdf::import_with_diagnostics(&path) {
+                    Ok((proj, diag)) => Ok::<_, String>((proj, backdrop, Some(diag), None)),
                     Err(err) => {
                         let empty = Project {
                             name: fname_clone,
                             instruments: Vec::new(),
                         };
-                        Ok((empty, backdrop, Some(err)))
+                        Ok((empty, backdrop, None, Some(err)))
                     }
                 }
             })
@@ -656,9 +668,23 @@ async fn import_any_path_inner(
                     Some(format!("PDF '{file_name}' aberto na prévia · {reason}")),
                     Some(format!("PDF '{file_name}' opened in preview · {reason}")),
                 ),
-                None => (None, None),
+                None => match diagnostics.as_ref().filter(|d| d.has_ocr_warning()) {
+                    Some(diag) => (
+                        Some(format!(
+                            "PDF '{file_name}': {} tag(s) · {}",
+                            parsed.instruments.len(),
+                            diag.warning_pt().unwrap_or_default()
+                        )),
+                        Some(format!(
+                            "PDF '{file_name}': {} tag(s) · {}",
+                            parsed.instruments.len(),
+                            diag.warning_en().unwrap_or_default()
+                        )),
+                    ),
+                    None => (None, None),
+                },
             };
-            finish_pid_import(parsed, backdrop, "PDF", n_pt, n_en, state).await
+            finish_pid_import(parsed, backdrop, diagnostics, "PDF", n_pt, n_en, state).await
         }
         "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
             let fname_clone = file_name.clone();
@@ -691,7 +717,7 @@ async fn import_any_path_inner(
                 ),
                 None => (None, None),
             };
-            finish_pid_import(parsed, backdrop, "Imagem", n_pt, n_en, state).await
+            finish_pid_import(parsed, backdrop, None, "Imagem", n_pt, n_en, state).await
         }
         "xlsx" => import_xlsx_smart_inner(path, false, state).await,
         "csv" => {
@@ -755,6 +781,9 @@ async fn undo_last_import(state: tauri::State<'_, ManagedState>) -> Result<AppSn
         if let Some(prev_bg) = s.previous_backdrop.take() {
             s.source_backdrop = prev_bg;
             s.source_revision = s.source_revision.saturating_add(1);
+        }
+        if let Some(prev_diag) = s.previous_pdf_diagnostics.take() {
+            s.pdf_diagnostics = prev_diag;
         }
         s.last_auto_assign = None;
         s.log("Última alteração de projeto desfeita.");
@@ -1208,9 +1237,11 @@ async fn generate_screen_from_tags(
     if !s.project.instruments.is_empty() {
         s.previous_project = Some(s.project.clone());
         s.previous_backdrop = Some(s.source_backdrop.clone());
+        s.previous_pdf_diagnostics = Some(s.pdf_diagnostics.clone());
     }
     s.project = proj;
     s.source_backdrop = SourceBackdrop::default();
+    s.pdf_diagnostics = None;
     s.source_revision = s.source_revision.saturating_add(1);
     s.last_auto_assign = None;
     s.log(format!(

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type WheelEvent 
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   ChevronLeft,
@@ -72,16 +73,18 @@ export function PreviewStep({
   const [pdfRendering, setPdfRendering] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfPageDims, setPdfPageDims] = useState<[number, number] | null>(null);
+  const [dismissDiagBanner, setDismissDiagBanner] = useState(false);
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Reset pan/zoom/page when source file changes
+  // Reset pan/zoom/page/banner when source file changes
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setPdfPage(1);
     setPdfError(null);
+    setDismissDiagBanner(false);
   }, [snapshot.source_revision]);
 
   // If user selected a tag on another PDF page, switch to that page automatically!
@@ -208,12 +211,24 @@ export function PreviewStep({
   const visibleItems = useMemo(() => {
     return preview.items.filter((item) => {
       if (hiddenLayers[item.layer]) return false;
-      if (sourcePreview.kind === "pdf_document" && item.page !== null) {
-        return item.page === pdfPage;
+      if (sourcePreview.kind === "pdf_document") {
+        if (item.occurrences && item.occurrences.length > 0) {
+          return item.occurrences.some((occ) => occ.page === pdfPage);
+        }
+        if (item.page !== null) {
+          return item.page === pdfPage;
+        }
       }
       return true;
     });
   }, [preview.items, hiddenLayers, sourcePreview.kind, pdfPage]);
+
+  const pdfDiag = preview.pdf_diagnostics ?? null;
+  const hasPdfDiagWarning =
+    Boolean(pdfDiag) &&
+    ((pdfDiag?.hybrid_outlined_pages.length ?? 0) > 0 ||
+      (pdfDiag?.outlined_pages.length ?? 0) > 0 ||
+      (pdfDiag?.scanned_pages.length ?? 0) > 0);
 
   const selected =
     selectedIndex !== null ? snapshot.project.instruments[selectedIndex] ?? null : null;
@@ -441,6 +456,51 @@ export function PreviewStep({
         </div>
       )}
 
+      {/* Hybrid SHX / Outlined / Scanned PDF Diagnostic Banner */}
+      {hasPdfDiagWarning && pdfDiag && !dismissDiagBanner && (
+        <div className="flex items-start justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            <div>
+              <p className="font-semibold">
+                {pdfDiag.hybrid_outlined_pages.length > 0
+                  ? tr(
+                      lang,
+                      `PDF híbrido CAD detectado (${pdfDiag.text_words + pdfDiag.annotation_words} palavras textuais · ${pdfDiag.short_paths.toLocaleString()} traços vetoriais curtos)`,
+                      `Hybrid CAD PDF detected (${pdfDiag.text_words + pdfDiag.annotation_words} text words · ${pdfDiag.short_paths.toLocaleString()} short vector strokes)`
+                    )
+                  : pdfDiag.outlined_pages.length > 0
+                    ? tr(
+                        lang,
+                        `Texto traçado em curvas detectado (${pdfDiag.short_paths.toLocaleString()} traços vetoriais curtos)`,
+                        `Outlined vector text detected (${pdfDiag.short_paths.toLocaleString()} short vector strokes)`
+                      )
+                    : tr(
+                        lang,
+                        "Página escaneada / imagem detectada neste PDF",
+                        "Scanned / image page detected in this PDF"
+                      )}
+              </p>
+              <p className="mt-0.5 text-[11px] opacity-90">
+                {tr(
+                  lang,
+                  "Parte dos instrumentos foi desenhada em fonte CAD SHX convertida em curvas (sem camada de texto pesquisável). Para extrair 100% dos elementos: exporte o PDF com PDFSHX=1 ou fonte TrueType, importe o arquivo DXF/DWG original ou utilize OCR.",
+                  "Part of the instrument text was plotted as outlined CAD SHX vector strokes without searchable text. To extract 100% of elements: export the PDF with PDFSHX=1 or TrueType fonts, import the original DXF/DWG, or use OCR."
+                )}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissDiagBanner(true)}
+            className="rounded p-1 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+            title={tr(lang, "Fechar aviso", "Dismiss notice")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Interactive Document + Overlay Viewport */}
       <div
         onWheel={handleWheel}
@@ -560,15 +620,23 @@ export function PreviewStep({
                 const [topPart, ...rest] = displayLabel.split("-");
                 const bottomPart = rest.join("-");
 
-                // For PDF & Image documents with exact bounding boxes, draw a crisp highlight box + tag pill!
+                // For PDF & Image documents with exact bounding boxes, highlight EVERY occurrence on the active page!
+                const pageBoxes: [number, number, number, number][] =
+                  item.occurrences && item.occurrences.length > 0
+                    ? item.occurrences
+                        .filter(
+                          (occ) => sourcePreview.kind !== "pdf_document" || occ.page === pdfPage
+                        )
+                        .map((occ) => occ.bbox)
+                    : item.bbox
+                      ? [item.bbox]
+                      : [];
+
                 if (
-                  item.bbox &&
+                  pageBoxes.length > 0 &&
                   (sourcePreview.kind === "pdf_document" || sourcePreview.kind === "raster_image") &&
                   viewMode === "overlay"
                 ) {
-                  const [x0, y0, x1, y1] = item.bbox;
-                  const bw = Math.max(12, x1 - x0);
-                  const bh = Math.max(10, y1 - y0);
                   const pad = 2.5 * markerScale;
                   return (
                     <g
@@ -580,42 +648,58 @@ export function PreviewStep({
                       }}
                       className="cursor-pointer"
                     >
-                      <rect
-                        x={x0 - pad}
-                        y={y0 - pad}
-                        width={bw + pad * 2}
-                        height={bh + pad * 2}
-                        rx={3 * markerScale}
-                        fill={strokeColor}
-                        fillOpacity={isSelected ? 0.3 : 0.16}
-                        stroke={isSelected ? "#38bdf8" : strokeColor}
-                        strokeWidth={(isSelected ? 2.4 : 1.3) * markerScale}
-                      />
-                      {/* Compact floating label pill above the detected tag */}
-                      <g transform={`translate(${x0 - pad}, ${Math.max(12, y0 - pad - 11 * markerScale)})`}>
-                        <rect
-                          x="0"
-                          y="0"
-                          width={Math.max(44, (displayLabel.length + (item.unit ? item.unit.length + 3 : 0)) * 5.2) * markerScale}
-                          height={10.5 * markerScale}
-                          rx={2.5 * markerScale}
-                          fill="#0f172a"
-                          fillOpacity="0.88"
-                          stroke={strokeColor}
-                          strokeWidth={0.7 * markerScale}
-                        />
-                        <text
-                          x={3 * markerScale}
-                          y={7.6 * markerScale}
-                          fontSize={6.8 * markerScale}
-                          fontWeight="700"
-                          fontFamily="ui-monospace, monospace"
-                          fill="#f8fafc"
-                        >
-                          {displayLabel}
-                          {item.unit ? ` [${item.unit}]` : ""}
-                        </text>
-                      </g>
+                      {pageBoxes.map(([x0, y0, x1, y1], occIdx) => {
+                        const bw = Math.max(12, x1 - x0);
+                        const bh = Math.max(10, y1 - y0);
+                        return (
+                          <g key={occIdx}>
+                            <rect
+                              x={x0 - pad}
+                              y={y0 - pad}
+                              width={bw + pad * 2}
+                              height={bh + pad * 2}
+                              rx={3 * markerScale}
+                              fill={strokeColor}
+                              fillOpacity={isSelected ? 0.3 : 0.16}
+                              stroke={isSelected ? "#38bdf8" : strokeColor}
+                              strokeWidth={(isSelected ? 2.4 : 1.3) * markerScale}
+                            />
+                            {/* Compact floating label pill above the detected tag */}
+                            <g
+                              transform={`translate(${x0 - pad}, ${Math.max(12, y0 - pad - 11 * markerScale)})`}
+                            >
+                              <rect
+                                x="0"
+                                y="0"
+                                width={
+                                  Math.max(
+                                    44,
+                                    (displayLabel.length + (item.unit ? item.unit.length + 3 : 0)) *
+                                      5.2
+                                  ) * markerScale
+                                }
+                                height={10.5 * markerScale}
+                                rx={2.5 * markerScale}
+                                fill="#0f172a"
+                                fillOpacity={occIdx === 0 ? "0.88" : "0.74"}
+                                stroke={strokeColor}
+                                strokeWidth={0.7 * markerScale}
+                              />
+                              <text
+                                x={3 * markerScale}
+                                y={7.6 * markerScale}
+                                fontSize={6.8 * markerScale}
+                                fontWeight="700"
+                                fontFamily="ui-monospace, monospace"
+                                fill="#f8fafc"
+                              >
+                                {displayLabel}
+                                {item.unit ? ` [${item.unit}]` : ""}
+                              </text>
+                            </g>
+                          </g>
+                        );
+                      })}
                     </g>
                   );
                 }

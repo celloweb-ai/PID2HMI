@@ -196,6 +196,26 @@ pub struct AutoAssignReport {
 /// ou fora da tabela ISA-5.1, `ST` (ambíguo: Speed Transmitter vs Steam Trap),
 /// transmissores com primeira letra não classificada (`X`) e elementos primários passivos
 /// (`TE`, `FE`, `TW`, `RO`, etc.).
+fn is_repeated_letters(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    s.len() >= 3 && chars.all(|c| c == first)
+}
+
+fn is_valid_isa_transmitter_modifier(modifier: &str) -> bool {
+    let Some(before_t) = modifier.strip_suffix('T') else {
+        return false;
+    };
+    match before_t.as_bytes() {
+        [] | [b'I'] => true,
+        [m] => pid_isa::tables::is_variable_modifier(*m as char),
+        [m, b'I'] => pid_isa::tables::is_variable_modifier(*m as char),
+        _ => false,
+    }
+}
+
 pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
     if tag.contains('/') {
         return None;
@@ -204,20 +224,26 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
     if parsed.modifier.is_empty() {
         return None;
     }
+    let letters = parsed.function_letters();
+    if is_repeated_letters(&letters) || letters == "ST" {
+        return None;
+    }
     let report = pid_isa::check_tag(&parsed);
     if !report.warnings.is_empty() {
         return None;
     }
-    let letters = parsed.function_letters();
-    if letters == "ST" {
-        return None;
-    }
 
-    if let Some(hmi_letters) = pid_isa::heuristic_hmi_letters(&letters) {
-        if parsed.measured_variable == "X" {
+    if parsed.modifier.ends_with('T') {
+        if !is_valid_isa_transmitter_modifier(&parsed.modifier) {
             return None;
         }
-        return Some(format!("{hmi_letters}-{}", parsed.suffix));
+        if let Some(hmi_letters) = pid_isa::heuristic_hmi_letters(&letters) {
+            if parsed.measured_variable == "X" {
+                return None;
+            }
+            return Some(format!("{hmi_letters}-{}", parsed.suffix));
+        }
+        return None;
     }
 
     if report.kind == pid_isa::TagKind::AlarmDesignation {
@@ -227,11 +253,12 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
     let modifier = parsed.modifier.as_str();
     let is_valve_or_actuator = modifier.ends_with('V') || modifier.ends_with('Z');
     let is_switch = modifier.contains('S');
+    let is_alarm = modifier == "A";
     let is_hmi_display_or_control = modifier
         .chars()
         .any(|c| matches!(c, 'I' | 'C' | 'K' | 'R' | 'Q' | 'G'));
 
-    if is_valve_or_actuator || is_switch || is_hmi_display_or_control {
+    if is_valve_or_actuator || is_switch || is_alarm || is_hmi_display_or_control {
         Some(parsed.full_code())
     } else {
         None
@@ -252,15 +279,18 @@ pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
     if parsed.modifier.is_empty() {
         return None;
     }
+    let letters = parsed.function_letters();
+    if is_repeated_letters(&letters) || letters == "ST" {
+        return None;
+    }
     let report = pid_isa::check_tag(&parsed);
     if report.kind != pid_isa::TagKind::Instrument || !report.warnings.is_empty() {
         return None;
     }
-    let letters = parsed.function_letters();
-    if letters == "ST" {
+    let modifier = parsed.modifier.as_str();
+    if modifier.ends_with('T') && !is_valid_isa_transmitter_modifier(modifier) {
         return None;
     }
-    let modifier = parsed.modifier.as_str();
     if modifier
         .chars()
         .any(|c| matches!(c, 'V' | 'S' | 'A' | 'K' | 'Z' | 'H' | 'Y' | 'E' | 'W' | 'O'))

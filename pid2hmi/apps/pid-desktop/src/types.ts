@@ -129,6 +129,22 @@ export type SourcePreviewPayload =
       data_base64: string;
     };
 
+export interface PreviewOccurrence {
+  page: number;
+  bbox: [number, number, number, number];
+}
+
+export interface PdfDiagnostics {
+  page_count: number;
+  text_words: number;
+  annotation_words: number;
+  total_paths: number;
+  short_paths: number;
+  hybrid_outlined_pages: number[];
+  outlined_pages: number[];
+  scanned_pages: number[];
+}
+
 export interface PreviewItem {
   index: number;
   tag: string;
@@ -143,6 +159,7 @@ export interface PreviewItem {
   y: number;
   page: number | null;
   bbox: [number, number, number, number] | null;
+  occurrences?: PreviewOccurrence[];
 }
 
 export interface PreviewData {
@@ -152,6 +169,7 @@ export interface PreviewData {
   items: PreviewItem[];
   has_source_preview: boolean;
   source_kind: string;
+  pdf_diagnostics?: PdfDiagnostics | null;
 }
 
 export type TagStatus = "Active" | "Inactive" | "Struck" | "Future" | { Custom: string };
