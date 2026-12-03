@@ -509,16 +509,49 @@ pub fn parse_units_catalog(source: &str) -> Result<Catalog, String> {
     Ok(catalog)
 }
 
+fn is_dxf_bubble_number(s: &str) -> bool {
+    let cleaned = s.trim().trim_matches(|c: char| {
+        matches!(
+            c,
+            '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ';' | ':' | '"' | '\''
+        )
+    });
+    cleaned.len() <= 32
+        && cleaned.bytes().take_while(|b| b.is_ascii_digit()).count() >= 2
+        && pid_isa::parse_tag(&format!("PIT-{cleaned}")).is_ok()
+}
+
 fn drawing_to_project(name: &str, drawing: pid_dxf::Drawing) -> Result<Project, String> {
     let mut out = Project {
         name: name.into(),
         instruments: vec![],
     };
     let mut seen = HashSet::new();
-    for entity in drawing.entities {
+    let mut matched_entities = HashSet::new();
+    let mut circles: Vec<(f64, f64, f64)> = Vec::new();
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+
+    for (idx, entity) in drawing.entities.iter().enumerate() {
+        if let (Some(x), Some(y)) = (entity.start_x, entity.start_y) {
+            if x.is_finite() && y.is_finite() {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+        if let (Some(cx), Some(cy), Some(r)) = (entity.center_x, entity.center_y, entity.radius) {
+            if cx.is_finite() && cy.is_finite() && r.is_finite() && r.abs() > 0.0 {
+                circles.push((cx, cy, r.abs()));
+            }
+        }
         if let Some(content) = entity.text_content() {
-            for found in pid_isa::find_tags(&content) {
-                let tag = found.tag.full_code();
+            let mut found_any = false;
+            let mut push_cad_tag = |tag: String| -> Result<(), String> {
+                found_any = true;
                 if seen.insert(tag.clone()) {
                     if out.instruments.len() >= MAX_CANDIDATES {
                         return Err(format!(
@@ -540,9 +573,165 @@ fn drawing_to_project(name: &str, drawing: pid_dxf::Drawing) -> Result<Project, 
                         pdf_sources: Vec::new(),
                     });
                 }
+                Ok(())
+            };
+            for found in pid_isa::find_tags(&content) {
+                push_cad_tag(found.tag.full_code())?;
+            }
+            for token in content.split_whitespace() {
+                if let Some((tag, _)) = crate::pdf::whole_word_tag(token) {
+                    push_cad_tag(tag)?;
+                }
+            }
+            let lines: Vec<&str> = content
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            if lines.len() >= 2 {
+                let mut li = 0usize;
+                while li + 1 < lines.len() {
+                    let l1 = lines[li];
+                    let l2 = lines[li + 1];
+                    if crate::pdf::is_valid_bubble_prefix(l1) && is_dxf_bubble_number(l2) {
+                        let p_up = l1.to_ascii_uppercase();
+                        let mut suffix = l2.to_ascii_uppercase();
+                        let mut consumed = 2usize;
+                        if !suffix.contains('-') && li + 2 < lines.len() {
+                            let l3 = lines[li + 2].trim_start_matches('-');
+                            if !l3.is_empty()
+                                && l3.len() <= 8
+                                && l3.bytes().next().is_some_and(|b| b.is_ascii_digit())
+                                && l3.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/')
+                            {
+                                suffix = format!("{suffix}-{}", l3.to_ascii_uppercase());
+                                consumed = 3;
+                            }
+                        }
+                        let joined = format!("{p_up}-{suffix}");
+                        if p_up.contains('/') {
+                            push_cad_tag(joined)?;
+                        } else if let Some((tag, _)) = crate::pdf::whole_word_tag(&joined) {
+                            push_cad_tag(tag)?;
+                        } else if let Ok(parsed) = pid_isa::parse_tag(&joined) {
+                            push_cad_tag(parsed.full_code())?;
+                        }
+                        li += consumed;
+                        continue;
+                    }
+                    li += 1;
+                }
+            }
+            if found_any {
+                matched_entities.insert(idx);
             }
         }
     }
+
+    let mut prefixes: Vec<(usize, String, f64, f64)> = Vec::new();
+    let mut numbers: Vec<(usize, String, f64, f64)> = Vec::new();
+    for (idx, entity) in drawing.entities.iter().enumerate() {
+        if matched_entities.contains(&idx) {
+            continue;
+        }
+        let (Some(x), Some(y), Some(content)) =
+            (entity.start_x, entity.start_y, entity.text_content())
+        else {
+            continue;
+        };
+        if !x.is_finite() || !y.is_finite() {
+            continue;
+        }
+        let trimmed = content.trim();
+        if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
+            continue;
+        }
+        if crate::pdf::is_valid_bubble_prefix(trimmed) {
+            prefixes.push((idx, trimmed.to_ascii_uppercase(), x, y));
+        } else if is_dxf_bubble_number(trimmed) {
+            numbers.push((idx, trimmed.to_ascii_uppercase(), x, y));
+        }
+    }
+
+    if !prefixes.is_empty() && !numbers.is_empty() {
+        let diag =
+            if min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite() {
+                (max_x - min_x).hypot(max_y - min_y)
+            } else {
+                1000.0
+            };
+        let median_circle_r = if circles.is_empty() {
+            None
+        } else {
+            let mut rs: Vec<f64> = circles.iter().map(|&(_, _, r)| r).collect();
+            rs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            Some(rs[rs.len() / 2])
+        };
+        let default_max_dy = median_circle_r
+            .map(|r| (r * 2.8).clamp(4.0, 80.0))
+            .unwrap_or_else(|| (diag * 0.06).clamp(10.0, 80.0));
+        let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+        for (pi, (_, _, px, py)) in prefixes.iter().enumerate() {
+            let bubble_r = circles
+                .iter()
+                .filter(|&&(cx, cy, r)| (px - cx).hypot(py - cy) <= r * 1.35)
+                .map(|&(_, _, r)| r)
+                .fold(f64::INFINITY, f64::min);
+            let max_dy = if bubble_r.is_finite() {
+                (bubble_r * 2.8).max(2.0)
+            } else {
+                default_max_dy
+            };
+            let max_dx = max_dy * 1.05;
+            for (ni, (_, _, nx, ny)) in numbers.iter().enumerate() {
+                let dy = py - ny;
+                let dx = (px - nx).abs();
+                if dy > 0.0 && dy <= max_dy && dx <= max_dx {
+                    edges.push((pi, ni, ((dx * 1.8).powi(2) + dy.powi(2)).sqrt()));
+                }
+            }
+        }
+        edges.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        let mut used_p: HashSet<usize> = HashSet::new();
+        let mut used_n: HashSet<usize> = HashSet::new();
+        for (pi, ni, _) in edges {
+            if used_p.contains(&pi) || used_n.contains(&ni) {
+                continue;
+            }
+            used_p.insert(pi);
+            used_n.insert(ni);
+            let (p_ent_idx, ref p_txt, px, py) = prefixes[pi];
+            let (_, ref n_txt, nx, ny) = numbers[ni];
+            let joined = format!("{p_txt}-{n_txt}");
+            let tag = if p_txt.contains('/') {
+                joined
+            } else if let Some((t, _)) = crate::pdf::whole_word_tag(&joined) {
+                t
+            } else if let Ok(parsed) = pid_isa::parse_tag(&joined) {
+                parsed.full_code()
+            } else {
+                continue;
+            };
+            if seen.insert(tag.clone()) {
+                let ent = &drawing.entities[p_ent_idx];
+                out.instruments.push(Instrument {
+                    tag,
+                    function: String::new(),
+                    unit: String::new(),
+                    description: String::new(),
+                    alarms: None,
+                    assignment_source: String::new(),
+                    decision: "pending".into(),
+                    layer: ent.layer.clone(),
+                    handle: ent.handle.clone(),
+                    x: Some((px + nx) * 0.5),
+                    y: Some((py + ny) * 0.5),
+                    pdf_sources: Vec::new(),
+                });
+            }
+        }
+    }
+
     if out.instruments.is_empty() {
         return Err("No candidate tags / Nenhuma tag candidata".into());
     }

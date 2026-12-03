@@ -60,33 +60,43 @@ const KNOWN_INDUSTRIAL_PREFIXES: &[&str] = &[
     // Vazão (Flow)
     "FT", "FIT", "FI", "FIC", "FG", "FE", "FS", "FSH", "FSL", "FSHH", "FSLL", "FA", "FAH", "FAL",
     "FAHH", "FALL", "FR", "FY", "FK", "FQ", "FQI", "FQT", "FQIT", "FQIC", "FDT", "FDIT", "FDI",
-    "FDIC", "FV", "FCV", "FDCV", "FO", // Pressão (Pressure)
+    "FDIC", "FDS", "FDSH", "FDSL", "FDA", "FDAH", "FDAL", "FDAHH", "FDALL", "FV", "FCV", "FDCV",
+    "FSV", "FO", // Pressão (Pressure)
     "PT", "PIT", "PI", "PIC", "PG", "PE", "PS", "PSH", "PSL", "PSHH", "PSLL", "PA", "PAH", "PAL",
     "PAHH", "PALL", "PR", "PY", "PK", "PDT", "PDIT", "PDI", "PDIC", "PDG", "PDS", "PDSH", "PDSL",
-    "PDA", "PDAH", "PDAL", "PV", "PCV", "PDCV", "PSV", "PVSV", "PRV", "PSE",
-    // Nível (Level)
+    "PDSHH", "PDSLL", "PDA", "PDAH", "PDAL", "PDAHH", "PDALL", "PDV", "PDRV", "PV", "PCV", "PDCV",
+    "PSV", "PVSV", "PVRV", "PRV", "PSE", // Nível (Level)
     "LT", "LIT", "LI", "LIC", "LG", "LE", "LS", "LSH", "LSL", "LSHH", "LSLL", "LA", "LAH", "LAL",
-    "LAHH", "LALL", "LR", "LY", "LK", "LDT", "LDIT", "LDI", "LV", "LCV", "LDCV",
+    "LAHH", "LALL", "LR", "LY", "LK", "LDT", "LDIT", "LDI", "LDIC", "LDS", "LDSH", "LDSL", "LDA",
+    "LDAH", "LDAL", "LDAHH", "LDALL", "LV", "LCV", "LDCV", "LSV",
     // Temperatura (Temperature)
     "TT", "TIT", "TI", "TIC", "TG", "TE", "TW", "TS", "TSH", "TSL", "TSHH", "TSLL", "TA", "TAH",
-    "TAL", "TAHH", "TALL", "TR", "TY", "TK", "TDT", "TDIT", "TDI", "TDIC", "TV", "TCV", "TDCV",
-    // Análise / Vibração / Peso / Velocidade / Tempo / Elétrica
-    "AT", "AIT", "AI", "AIC", "AE", "AS", "ASH", "ASL", "AA", "AAH", "AAL", "AR", "AY", "VT", "VIT",
-    "VI", "VE", "VS", "VSH", "VSL", "VSHH", "VSLL", "VA", "VAH", "VAL", "VAHH", "VALL", "VR", "VY",
-    "WT", "WIT", "WI", "WIC", "WE", "WS", "WA", "ST", "SIT", "SI", "SC", "SIC", "SE", "SS", "SSH",
-    "SSL", "SA", "SAH", "SAL", "SY", "KT", "KIT", "KI", "KIC", "KS", "KA", "KY", "ET", "EIT", "EI",
-    "ES", "EA", "IT", "IIT", "II", "IS", "IA", "JT", "JIT", "JI", "JS", "JA", "YT", "YIT", "YI",
-    "YS", "YA", "YC", "YV", "BT", "BIT", "BI", "BS", "BA", "BE",
-    // Posição, Multivariável, Não-classificado, Comando Manual
-    "ZT", "ZIT", "ZI", "ZS", "ZSO", "ZSC", "ZSH", "ZSL", "ZY", "ZV", "UZ", "UI", "UA", "UY", "UC",
-    "UIC", "US", "USH", "USL", "UV", "XT", "XIT", "XI", "XC", "XIC", "XS", "XSH", "XSL", "XA",
-    "XAH", "XAL", "XY", "XV", "HS", "HI", "HC", "HIC", "HY", "HA", "HV",
-    // Válvulas de bloqueio / segurança / especialidades industriais
-    "SDV", "BDV", "ESDV", "ESV", "MOV", "AOV", "SOV", "HOV", "POV", "CV", "RV", "RO", "SPG", "SPS",
-    "SPH", "SPX", "SPD", "SPA", "SPB", "SPC", "SPE", "SPF", "SPI", "SPL", "SPM", "SPN", "SPP",
-    "SPR", "SPT", "SPV",
+    "TAL", "TAHH", "TALL", "TR", "TY", "TK", "TDT", "TDIT", "TDI", "TDIC", "TDS", "TDSH", "TDSL",
+    "TDA", "TDAH", "TDAL", "TDAHH", "TDALL", "TV", "TCV", "TDCV", "TSV",
+    // Análise / Qualidade / Vibração / Peso / Velocidade / Tempo / Elétrica
+    "AT", "AIT", "AI", "AC", "AIC", "AE", "AS", "ASH", "ASHH", "ASL", "ASLL", "AA", "AAH", "AAHH",
+    "AAL", "AALL", "AR", "AY", "ASV", "QT", "QIT", "QI", "QIC", "QE", "QS", "QA", "QAH", "QAL",
+    "VT", "VIT", "VI", "VE", "VS", "VSH", "VSL", "VSHH", "VSLL", "VA", "VAH", "VAL", "VAHH",
+    "VALL", "VR", "VY", "VXI", "VXT", "VXE", "VYI", "VYT", "VYE", "VZI", "VZT", "VZE", "WT", "WIT",
+    "WI", "WIC", "WE", "WS", "WA", "ST", "SIT", "SI", "SC", "SIC", "SE", "SS", "SSH", "SSHH",
+    "SSL", "SSLL", "SA", "SAH", "SAHH", "SAL", "SALL", "SY", "SV", "KT", "KIT", "KI", "KIC", "KS",
+    "KA", "KY", "ET", "EIT", "EI", "ES", "EA", "EV", "IT", "IIT", "II", "IS", "IA", "JT", "JIT",
+    "JI", "JS", "JA", "YT", "YIT", "YI", "YS", "YA", "YC", "YV", "BT", "BIT", "BI", "BS", "BA",
+    "BE", // Posição, Multivariável, Não-classificado, Comando Manual, UCP/SIS
+    "ZT", "ZIT", "ZI", "ZIC", "ZS", "ZSO", "ZSC", "ZSH", "ZSL", "ZSA", "ZA", "ZAH", "ZAL", "ZAHH",
+    "ZALL", "ZY", "ZV", "UZ", "UX", "UI", "UA", "UAH", "UAL", "UAHH", "UALL", "UY", "UC", "UIC",
+    "US", "USH", "USL", "USHH", "USLL", "UV", "XT", "XIT", "XI", "XC", "XIC", "XS", "XSH", "XSL",
+    "XSHH", "XSLL", "XA", "XAH", "XAL", "XAHH", "XALL", "XY", "XV", "XSV", "XCV", "XOV", "XDV",
+    "HS", "HSH", "HSL", "HI", "HC", "HIC", "HCV", "HY", "HA", "HV", "HZ",
+    // Válvulas de bloqueio / segurança / especialidades industriais / F&G
+    "SDV", "BDV", "ESDV", "ESV", "MOV", "AOV", "SOV", "HOV", "POV", "CV", "RV", "RSV", "RO", "SPG",
+    "SPS", "SPH", "SPX", "SPD", "SPA", "SPB", "SPC", "SPE", "SPF", "SPI", "SPL", "SPM", "SPN",
+    "SPP", "SPR", "SPT", "SPV", "GD", "GDI", "GDIT", "GA", "GAH", "GAHH", "GAL", "GE", "GS", "GSH",
+    "GSHH", "FD", "SD", "SDI", "HD", "HDI", "GV",
     // Variáveis definidas pelo usuário amplamente usadas (densidade, condutividade, umidade)
     "DT", "DIT", "DI", "DIC", "DS", "DA", "GT", "GIT", "GI", "MT", "MIT", "MI",
+    // Equipamentos / pacotes industriais frequentes em P&IDs
+    "PBE", "PBA", "PBC", "PBD", "CBA", "CBB", "ZZZ", "VSL", "KOD", "HEX", "SEP", "SCR", "FLR",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,7 +135,7 @@ impl PdfDiagnostics {
     pub fn warning_pt(&self) -> Option<String> {
         if !self.hybrid_outlined_pages.is_empty() {
             return Some(format!(
-                "PDF híbrido detectado (pág. {:?}): {} palavras textuais + {} traços vetoriais curtos (fonte CAD SHX convertida em curvas sem camada de texto). Apenas os textos TrueType puderam ser lidos diretamente — para capturar 100% dos instrumentos, exporte o PDF com texto pesquisável (PDFSHX=1 ou TrueType), importe o DXF/DWG original ou use OCR.",
+                "PDF híbrido detectado (pág. {:?}): {} palavras textuais + {} traços vetoriais curtos (fonte CAD SHX convertida em curvas sem camada de texto). Apenas os textos TrueType puderam ser lidos diretamente — para capturar 100% dos instrumentos, use o OCR embutido, exporte o PDF com texto pesquisável (PDFSHX=1 ou TrueType) ou importe o DXF/DWG original.",
                 self.hybrid_outlined_pages,
                 self.text_words + self.annotation_words,
                 self.short_paths
@@ -133,13 +143,13 @@ impl PdfDiagnostics {
         }
         if !self.outlined_pages.is_empty() {
             return Some(format!(
-                "PDF com texto traçado em curvas (pág. {:?}): {} traços vetoriais curtos e zero texto extraível. Exporte com texto pesquisável, importe o DXF/DWG ou utilize OCR.",
+                "PDF com texto traçado em curvas (pág. {:?}): {} traços vetoriais curtos e zero texto extraível. Utilize o OCR embutido, exporte com texto pesquisável ou importe o DXF/DWG.",
                 self.outlined_pages, self.short_paths
             ));
         }
         if !self.scanned_pages.is_empty() {
             return Some(format!(
-                "Página(s) escaneada(s)/imagem {:?} detectada(s). Para extrair todos os tags, utilize o modo OCR ou importe o desenho vetorial.",
+                "Página(s) escaneada(s)/imagem {:?} detectada(s). Para extrair todos os tags, utilize o OCR embutido ou importe o desenho vetorial.",
                 self.scanned_pages
             ));
         }
@@ -150,7 +160,7 @@ impl PdfDiagnostics {
     pub fn warning_en(&self) -> Option<String> {
         if !self.hybrid_outlined_pages.is_empty() {
             return Some(format!(
-                "Hybrid CAD PDF detected (page {:?}): {} text words + {} short vector strokes (outlined CAD SHX font without searchable text). Only TrueType labels could be extracted directly — to capture 100% of instruments, export the PDF with searchable text (PDFSHX=1 or TrueType), import the source DXF/DWG, or run OCR.",
+                "Hybrid CAD PDF detected (page {:?}): {} text words + {} short vector strokes (outlined CAD SHX font without searchable text). Only TrueType labels could be extracted directly — run built-in OCR, export the PDF with searchable text (PDFSHX=1 or TrueType), or import the source DXF/DWG.",
                 self.hybrid_outlined_pages,
                 self.text_words + self.annotation_words,
                 self.short_paths
@@ -158,13 +168,13 @@ impl PdfDiagnostics {
         }
         if !self.outlined_pages.is_empty() {
             return Some(format!(
-                "Outlined vector text PDF detected (page {:?}): {} short vector paths and zero extractable text. Export with searchable text, import DXF/DWG, or use OCR.",
+                "Outlined vector text PDF detected (page {:?}): {} short vector paths and zero extractable text. Run built-in OCR, export with searchable text, or import DXF/DWG.",
                 self.outlined_pages, self.short_paths
             ));
         }
         if !self.scanned_pages.is_empty() {
             return Some(format!(
-                "Scanned/image page(s) {:?} detected. Use OCR mode or import the vector drawing to extract all tags.",
+                "Scanned/image page(s) {:?} detected. Run built-in OCR or import the vector drawing to extract all tags.",
                 self.scanned_pages
             ));
         }
@@ -188,10 +198,13 @@ pub enum OcrReason {
 }
 
 /// Palavra normalizada em coordenadas topo-esquerda (`pt`, eixo Y para baixo).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Word {
     pub text: String,
     pub b: [f64; 4],
+    /// Orientação vertical explícita (90°/270°) quando conhecida pela matriz de texto PDF/OCR.
+    #[serde(default)]
+    pub rotated: Option<bool>,
 }
 
 impl Word {
@@ -211,8 +224,21 @@ impl Word {
         (self.b[1] + self.b[3]) * 0.5
     }
 
+    /// Determina se a palavra está rotacionada em 90°/270°.
+    ///
+    /// Quando a matriz PDF (`TextSpan.rotation_degrees` ou `pdf.js` transform) informa a
+    /// orientação explícita, ela prevalece. No fallback geométrico, exige ≥ 3 caracteres e
+    /// razão altura/largura > 1.85 para NUNCA classificar erroneamente prefixos horizontais
+    /// estreitos de 2 letras em fontes CAD condensadas (`PI`, `TI`, `LI`, `FI`, `SI`, `XI`).
     fn is_vertical(&self) -> bool {
-        self.h() > self.w() * 1.45 && self.text.chars().count() >= 2
+        if let Some(rot) = self.rotated {
+            return rot;
+        }
+        let n_chars = self.text.chars().count();
+        if n_chars < 3 {
+            return false;
+        }
+        self.h() > self.w() * 1.85
     }
 }
 
@@ -259,13 +285,91 @@ fn strip_wrapper_punct(s: &str) -> &str {
     s.trim().trim_matches(|c: char| {
         matches!(
             c,
-            '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ';' | ':' | '"' | '\''
+            '(' | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | ','
+                | '.'
+                | ';'
+                | ':'
+                | '"'
+                | '\''
+                | '*'
+                | '#'
+                | '<'
+                | '>'
+                | '='
+                | '|'
+                | '~'
+                | '•'
+                | '·'
         )
     })
 }
 
+/// Normaliza sufixos industriais estendidos que complementam `pid_isa::parse_tag`:
+/// - `PI-1211-05`, `FV-1211-11A`, `LS-1150A1-01` (padrão `pid_isa`)
+/// - `PI-1211AB`, `XV-1211-01AB` (sufixo com 2 letras)
+/// - `PI-1211-05-A`, `PI-1211-05-01` (3º segmento após hífen)
+/// - `SPS-121103A/B`, `PSV-1211-04A/B`, `PBE-1210A/B`, `PI-1211-05/06` (trem paralelo com `/`)
+fn is_valid_extended_suffix(suffix: &str) -> bool {
+    if suffix.is_empty() || suffix.len() > 32 {
+        return false;
+    }
+    if !suffix.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    // Permite segmentos separados por `-` (até 3 segmentos) e barra de trem paralelo (`/B`, `/06`).
+    let segments: Vec<&str> = suffix.split('-').collect();
+    if segments.is_empty() || segments.len() > 3 {
+        return false;
+    }
+    for (idx, seg) in segments.iter().enumerate() {
+        if seg.is_empty() || seg.len() > 16 {
+            return false;
+        }
+        let slash_parts: Vec<&str> = seg.split('/').collect();
+        if slash_parts.len() > 2 || slash_parts.iter().any(|p| p.is_empty()) {
+            return false;
+        }
+        for (sp_idx, sp) in slash_parts.iter().enumerate() {
+            if !sp
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+            {
+                return false;
+            }
+            // O 1º segmento principal precisa começar por dígito; segmentos subsequentes podem ser
+            // numéricos (`05`, `01A`, `01AB`) ou 1-2 letras de trem (`A`, `B`, `AB`) no último bloco.
+            if idx == 0 && sp_idx == 0 && !sp.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            if sp_idx == 1 && sp.len() > 4 {
+                return false;
+            }
+        }
+    }
+    // Evita aceitar sufixo que contenha apenas 1 dígito isolado em formas estendidas.
+    let digit_count = suffix.bytes().filter(|b| b.is_ascii_digit()).count();
+    digit_count >= 2
+}
+
 fn canonical(s: &str) -> Option<String> {
-    pid_isa::parse_tag(s).ok().map(|t| t.full_code())
+    let upper = s.trim().to_ascii_uppercase();
+    if let Ok(t) = pid_isa::parse_tag(&upper) {
+        return Some(t.full_code());
+    }
+    let normalized = pid_isa::normalize_tag_text(&upper);
+    let (prefix, suffix) = normalized.split_once('-')?;
+    if !is_valid_single_prefix(prefix) {
+        return None;
+    }
+    if is_valid_extended_suffix(suffix) {
+        return Some(format!("{prefix}-{suffix}"));
+    }
+    None
 }
 
 fn all_same_char(s: &str) -> bool {
@@ -279,17 +383,19 @@ fn all_same_char(s: &str) -> bool {
 /// Verifica se um token de letras simples (`2..=5` maiúsculas) é um prefixo válido de bolha ISA-5.1
 /// ou código industrial de instrumentação/válvula.
 pub fn is_valid_single_prefix(part: &str) -> bool {
+    let upper = part.to_ascii_uppercase();
+    let part = upper.as_str();
     if !(2..=5).contains(&part.len()) || !part.bytes().all(|b| b.is_ascii_uppercase()) {
         return false;
     }
     if NON_INSTRUMENT_ABBREVS.contains(&part) {
         return false;
     }
-    if part.len() >= 3 && all_same_char(part) {
-        return false;
-    }
     if KNOWN_INDUSTRIAL_PREFIXES.contains(&part) {
         return true;
+    }
+    if part.len() >= 3 && all_same_char(part) {
+        return false;
     }
     let Ok(probe) = pid_isa::parse_tag(&format!("{part}-101")) else {
         return false;
@@ -311,7 +417,7 @@ pub fn is_valid_bubble_prefix(token: &str) -> bool {
 }
 
 /// Verifica se o sufixo é um identificador numérico padrão de malha/área (3+ dígitos iniciais,
-/// ex.: `3326-41`, `2482-01A`, `2410C-15`, `2514-049B`, `2420C-01P`, `2430C`).
+/// ex.: `3326-41`, `2482-01A`, `2410C-15`, `2514-049B`, `2420C-01P`, `2430C`, `121103A/B`).
 fn numeric(s: &str) -> bool {
     let s = strip_wrapper_punct(s);
     s.len() <= 32
@@ -320,7 +426,7 @@ fn numeric(s: &str) -> bool {
 }
 
 /// Verifica se o sufixo é um identificador numérico curto de bolha (2+ dígitos iniciais,
-/// ex.: `01`, `12`, `01A`, `15-01`). Usado apenas quando alinhado diretamente abaixo de um prefixo.
+/// ex.: `01`, `12`, `01A`, `15-01`). Usado quando alinhado diretamente com um prefixo.
 fn numeric_bubble(s: &str) -> bool {
     let s = strip_wrapper_punct(s);
     s.len() <= 32
@@ -335,7 +441,7 @@ fn is_third_line_sequence(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 8
         && s.bytes().next().is_some_and(|b| b.is_ascii_digit())
-        && s.bytes().all(|b| b.is_ascii_alphanumeric())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/')
 }
 
 /// Verifica se um token parece ser um prefixo de código de linha de tubulação (`3326-002`, `01-IA-410`).
@@ -354,27 +460,98 @@ fn looks_like_line_number(s: &str) -> bool {
         && second.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
+/// Tenta interpretar uma tag com prefixo numérico de unidade/área (padrão Petrobras/Shell/Exxon):
+/// ex.: `10-PI-1211-05`, `41-PIT-1211`, `01-FV-101A`, `24-PSV-001`.
+///
+/// Rejeita explicitamente números de linha de tubulação (`12-PO-A2-120101-6H1`, `08-PO-A2-121125`,
+/// `02-DF-G2-121127-6H1`) exigindo que:
+/// 1. O bloco de letras pertença a `KNOWN_INDUSTRIAL_PREFIXES` (excluindo fluidos como `PO`, `FL`, `DF`),
+/// 2. O segmento seguinte comece obrigatoriamente por dígito (nunca classe de tubulação como `A2`/`G2`).
+fn unit_prefixed_tag(normalized_upper: &str) -> Option<String> {
+    let (unit, rest) = normalized_upper.split_once('-')?;
+    if !(1..=4).contains(&unit.len()) || !unit.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (letters, suffix) = rest.split_once('-')?;
+    if !KNOWN_INDUSTRIAL_PREFIXES.contains(&letters) || NON_INSTRUMENT_ABBREVS.contains(&letters) {
+        return None;
+    }
+    if suffix.bytes().take_while(|b| b.is_ascii_digit()).count() < 2 {
+        return None;
+    }
+    canonical(&format!("{letters}-{suffix}"))?;
+    Some(format!("{unit}-{letters}-{suffix}"))
+}
+
+pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
     let cleaned = strip_wrapper_punct(raw);
     if cleaned.is_empty() {
         return None;
     }
-    let normalized = pid_isa::normalize_tag_text(cleaned);
-    if !normalized.contains('-') {
-        return None;
+    // Permite rótulos colados por `:` ou `=` (ex.: `TAG:PI-1211-05`, `REF=PSV-1211-04`).
+    if let Some((_, rhs)) = cleaned.rsplit_once([':', '=']) {
+        if !rhs.is_empty() {
+            if let Some(found) = whole_word_tag(rhs) {
+                return Some(found);
+            }
+        }
     }
+
+    let upper = cleaned.to_ascii_uppercase();
+    let normalized = pid_isa::normalize_tag_text(&upper);
+
+    // Tag com prefixo de unidade/área (`10-PI-1211-05`, `41-FV-101A`)
+    if normalized.contains('-') {
+        if let Some(unit_tag) = unit_prefixed_tag(&normalized) {
+            return Some((unit_tag, false));
+        }
+    }
+
     // Tag composta em palavra única (`LG/LIT-3326-17`)
     if let Some((prefix, suffix)) = normalized.split_once('-') {
         if prefix.contains('/') && is_valid_bubble_prefix(prefix) && numeric(suffix) {
             return Some((format!("{prefix}-{suffix}"), true));
         }
     }
-    let parsed = pid_isa::parse_tag(cleaned).ok()?;
-    let letters = parsed.function_letters();
-    if NON_INSTRUMENT_ABBREVS.contains(&letters.as_str()) {
+
+    // Tag sem hífen (`FT101`, `PI1211`, `PSV2482A`): exige prefixo industrial conhecido + 3+ dígitos
+    // iniciais para jamais confundir com bocais/revisões/normas (`N1`, `A2`, `S6`, `DN50`, `VC1`).
+    if !normalized.contains('-') {
+        let parsed = pid_isa::parse_tag(&upper).ok()?;
+        let letters = parsed.function_letters();
+        if !KNOWN_INDUSTRIAL_PREFIXES.contains(&letters.as_str())
+            || NON_INSTRUMENT_ABBREVS.contains(&letters.as_str())
+        {
+            return None;
+        }
+        let leading_digits = parsed
+            .suffix
+            .bytes()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if leading_digits < 3 {
+            return None;
+        }
+        return Some((parsed.full_code(), false));
+    }
+
+    if let Ok(parsed) = pid_isa::parse_tag(&upper) {
+        let letters = parsed.function_letters();
+        if NON_INSTRUMENT_ABBREVS.contains(&letters.as_str()) {
+            return None;
+        }
+        return Some((parsed.full_code(), false));
+    }
+
+    // Fallback para formatos industriais estendidos (`SPS-121103A/B`, `PI-1211-05-A`, `PI-1211AB`).
+    let (prefix, suffix) = normalized.split_once('-')?;
+    if NON_INSTRUMENT_ABBREVS.contains(&prefix) || !is_valid_single_prefix(prefix) {
         return None;
     }
-    Some((parsed.full_code(), false))
+    if is_valid_extended_suffix(suffix) {
+        return Some((format!("{prefix}-{suffix}"), false));
+    }
+    None
 }
 
 fn emit(
@@ -563,6 +740,7 @@ fn annotations_to_words(
                 words.push(Word {
                     text: parts[0].to_string(),
                     b: [x0, ly0, (x0 + eff_w).min(disp_w), ly1],
+                    rotated: None,
                 });
                 continue;
             }
@@ -576,6 +754,7 @@ fn annotations_to_words(
                 words.push(Word {
                     text: token.to_string(),
                     b: [tx0, ly0, tx1, ly1],
+                    rotated: None,
                 });
                 cursor_chars += token_chars + 1;
             }
@@ -585,7 +764,8 @@ fn annotations_to_words(
 }
 
 /// Converte spans de texto extraídos pelo `pdf_oxide` (coordenadas PDF Y-up) em palavras
-/// com bounding boxes normalizadas para origem topo-esquerda (Y-down).
+/// com bounding boxes normalizadas para origem topo-esquerda (Y-down), preservando
+/// orientação real (`rotation_degrees`) e quebras de linha verticais em spans multi-linha.
 fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Word> {
     let mut words = Vec::new();
     for span in spans {
@@ -600,6 +780,7 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
         if !x0.is_finite() || !w.is_finite() || !h.is_finite() || !y_pdf.is_finite() {
             continue;
         }
+        let is_rot = (span.rotation_degrees.abs() - 90.0).abs() <= 20.0;
         let y_top = (page_h - (y_pdf + h)).clamp(0.0, page_h);
         let y_bot = (page_h - y_pdf).clamp(y_top, page_h);
         let effective_h = (y_bot - y_top).max(f64::from(span.font_size).max(1.0));
@@ -609,52 +790,68 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
             (y_top + effective_h).min(page_h)
         };
 
-        let total_chars = trimmed.chars().count().max(1) as f64;
-        let parts: Vec<&str> = trimmed.split_whitespace().collect();
-        if parts.len() <= 1 {
-            let x1 = if w > 0.0 {
-                x0 + w
-            } else {
-                x0 + total_chars * effective_h * 0.5
-            };
-            words.push(Word {
-                text: trimmed.to_string(),
-                b: [x0, y_top, x1, y_bot_adj],
-            });
+        let lines: Vec<&str> = trimmed
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if lines.is_empty() {
             continue;
         }
 
-        // Subdivide spans multi-palavra proporcionalmente à posição de caractere.
-        let mut cursor_chars = 0usize;
-        for token in parts {
-            let token_chars = token.chars().count();
-            let start_frac = cursor_chars as f64 / total_chars;
-            let end_frac = ((cursor_chars + token_chars) as f64 / total_chars).min(1.0);
+        let line_h = ((y_bot_adj - y_top) / lines.len() as f64).max(1.0);
+        for (li, line) in lines.iter().enumerate() {
+            let ly0 = (y_top + li as f64 * line_h).min(page_h);
+            let ly1 = (ly0 + line_h).min(page_h);
+            let total_chars = line.chars().count().max(1) as f64;
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() <= 1 {
+                let x1 = if w > 0.0 {
+                    x0 + w
+                } else {
+                    x0 + total_chars * line_h * 0.5
+                };
+                words.push(Word {
+                    text: line.to_string(),
+                    b: [x0, ly0, x1, ly1],
+                    rotated: Some(is_rot),
+                });
+                continue;
+            }
+
+            // Subdivide spans multi-palavra proporcionalmente à posição de caractere.
             let span_w = if w > 0.0 {
                 w
             } else {
-                total_chars * effective_h * 0.5
+                total_chars * line_h * 0.5
             };
-            let tx0 = x0 + span_w * start_frac;
-            let tx1 = (x0 + span_w * end_frac).max(tx0 + 1.0);
-            words.push(Word {
-                text: token.to_string(),
-                b: [tx0, y_top, tx1, y_bot_adj],
-            });
-            cursor_chars += token_chars + 1;
+            let mut cursor_chars = 0usize;
+            for token in parts {
+                let token_chars = token.chars().count();
+                let start_frac = cursor_chars as f64 / total_chars;
+                let end_frac = ((cursor_chars + token_chars) as f64 / total_chars).min(1.0);
+                let tx0 = x0 + span_w * start_frac;
+                let tx1 = (x0 + span_w * end_frac).max(tx0 + 1.0);
+                words.push(Word {
+                    text: token.to_string(),
+                    b: [tx0, ly0, tx1, ly1],
+                    rotated: Some(is_rot),
+                });
+                cursor_chars += token_chars + 1;
+            }
         }
     }
     words
 }
 
-/// Mescla fragmentos horizontais contíguos na mesma linha base (muito comum em PDFs CAD que
-/// emitem `"P"`, `"I"`, `"C"`, `"-"`, `"2430C"` ou `"2482"`, `"-"`, `"01A"` como spans separados).
+/// Mescla fragmentos contíguos na mesma linha base (muito comum em PDFs CAD que emitem
+/// `"P"`, `"I"`, `"C"`, `"-"`, `"2430C"` ou `"2482"`, `"-"`, `"01A"` como spans separados),
+/// tanto em texto horizontal quanto em fragmentos verticais rotacionados 90°/270°.
 fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
     if words.len() <= 1 {
         return words;
     }
 
-    // Separa palavras verticais (rotacionadas 90°/270°) para não corromper sua geometria.
     let mut horizontal: Vec<Word> = Vec::with_capacity(words.len());
     let mut vertical: Vec<Word> = Vec::new();
     for w in words {
@@ -682,7 +879,7 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
         let same_row = rows.last().is_some_and(|last_row| {
             let ref_w = &last_row[0];
             let min_h = ref_w.h().min(w.h()).max(1.0);
-            (w.cy() - ref_w.cy()).abs() <= 0.35 * min_h
+            (w.cy() - ref_w.cy()).abs() <= 0.42 * min_h
         });
         if same_row {
             if let Some(last_row) = rows.last_mut() {
@@ -704,20 +901,37 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
             if let Some(prev) = merged.last_mut() {
                 let min_h = prev.h().min(w.h()).max(1.0);
                 let max_h = prev.h().max(w.h()).max(1.0);
-                let same_line = (prev.cy() - w.cy()).abs() <= 0.35 * min_h
-                    && max_h <= min_h * 1.55
+                let same_line = (prev.cy() - w.cy()).abs() <= 0.42 * min_h
+                    && max_h <= min_h * 1.65
                     && prev.text.len() + w.text.len() <= 64;
                 let gap = w.b[0] - prev.b[2];
                 let joiner_punct = prev.text.ends_with('-')
                     || w.text.starts_with('-')
                     || prev.text.ends_with('/')
                     || w.text.starts_with('/');
+                let short_frag = prev.text.chars().count() <= 2 || w.text.chars().count() <= 2;
                 let max_gap = if joiner_punct {
-                    0.45 * min_h
+                    0.55 * min_h
+                } else if short_frag {
+                    0.36 * min_h
                 } else {
-                    0.22 * min_h
+                    0.24 * min_h
                 };
-                if same_line && gap >= -0.35 * min_h && gap <= max_gap {
+                // Nunca funde dois identificadores numéricos completos lado a lado em bolhas DCS
+                // adjacentes (`1211-05` + `1211-15`), nem duas tags completas, nem dois prefixos
+                // distintos cuja junção não seja um prefixo válido (`PI` + `TI` ≠ `PITI`).
+                let distinct_complete_tokens = !joiner_punct
+                    && ((prev.text.contains('-') && w.text.contains('-'))
+                        || (numeric(&prev.text) && numeric(&w.text))
+                        || (whole_word_tag(&prev.text).is_some()
+                            && whole_word_tag(&w.text).is_some())
+                        || (prev.text.len() >= 2
+                            && w.text.len() >= 2
+                            && is_valid_single_prefix(&prev.text)
+                            && is_valid_single_prefix(&w.text)
+                            && !is_valid_single_prefix(&format!("{}{}", prev.text, w.text))));
+                if same_line && !distinct_complete_tokens && gap >= -0.35 * min_h && gap <= max_gap
+                {
                     prev.text.push_str(&w.text);
                     prev.b = [
                         prev.b[0].min(w.b[0]),
@@ -725,6 +939,9 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
                         prev.b[2].max(w.b[2]),
                         prev.b[3].max(w.b[3]),
                     ];
+                    if prev.rotated == Some(false) || w.rotated == Some(false) {
+                        prev.rotated = Some(false);
+                    }
                     continue;
                 }
             }
@@ -732,18 +949,64 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
         }
     }
 
-    merged.extend(vertical);
+    // Mescla fragmentos verticais contíguos na mesma coluna (texto rotacionado 90°/270°).
+    if vertical.len() > 1 {
+        vertical.sort_by(|a, b| {
+            a.cx()
+                .partial_cmp(&b.cx())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    b.b[3]
+                        .partial_cmp(&a.b[3])
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+        let mut v_merged: Vec<Word> = Vec::with_capacity(vertical.len());
+        for w in vertical {
+            if let Some(prev) = v_merged.last_mut() {
+                let min_w = prev.w().min(w.w()).max(1.0);
+                let max_w = prev.w().max(w.w()).max(1.0);
+                let same_col = (prev.cx() - w.cx()).abs() <= 0.42 * min_w
+                    && max_w <= min_w * 1.65
+                    && prev.text.len() + w.text.len() <= 64;
+                // Leitura típica de baixo para cima (90° CCW): `prev.b[1] - w.b[3]` pequeno.
+                let gap = prev.b[1] - w.b[3];
+                let joiner = prev.text.ends_with('-')
+                    || w.text.starts_with('-')
+                    || prev.text.ends_with('/')
+                    || w.text.starts_with('/');
+                let max_gap = if joiner { 0.55 * min_w } else { 0.35 * min_w };
+                if same_col && gap >= -0.35 * min_w && gap <= max_gap {
+                    prev.text.push_str(&w.text);
+                    prev.b = [
+                        prev.b[0].min(w.b[0]),
+                        prev.b[1].min(w.b[1]),
+                        prev.b[2].max(w.b[2]),
+                        prev.b[3].max(w.b[3]),
+                    ];
+                    prev.rotated = Some(true);
+                    continue;
+                }
+            }
+            v_merged.push(w);
+        }
+        merged.extend(v_merged);
+    } else {
+        merged.extend(vertical);
+    }
+
     merged
 }
 
-/// Remove anotações duplicadas caso o PDF contenha o mesmo texto em spans e em `/Annots`.
-fn append_unique_annotation_words(span_words: &mut Vec<Word>, annot_words: Vec<Word>) -> usize {
+/// Remove anotações ou palavras externas duplicadas na mesma posição.
+#[allow(dead_code)]
+pub fn append_unique_annotation_words(span_words: &mut Vec<Word>, annot_words: Vec<Word>) -> usize {
     let mut added = 0usize;
     for aw in annot_words {
         let dup = span_words.iter().any(|sw| {
-            sw.text == aw.text
-                && (sw.cx() - aw.cx()).abs() <= 3.0
-                && (sw.cy() - aw.cy()).abs() <= 3.0
+            sw.text.eq_ignore_ascii_case(&aw.text)
+                && (sw.cx() - aw.cx()).abs() <= 4.0
+                && (sw.cy() - aw.cy()).abs() <= 4.0
         });
         if !dup {
             span_words.push(aw);
@@ -753,11 +1016,67 @@ fn append_unique_annotation_words(span_words: &mut Vec<Word>, annot_words: Vec<W
     added
 }
 
+/// Tenta localizar uma linha de sequência logo abaixo de um token (ex.: `PI-1211` / `05` ou
+/// `PSV` / `2482` / `01A`), retornando `(indice, texto_sequencia, bbox)`.
+fn find_below_sequence_line(
+    words: &[Word],
+    used_words: &HashSet<usize>,
+    anchor_idx: usize,
+    anchor: &Word,
+    extra_exclude: Option<usize>,
+) -> Option<(usize, String, [f64; 4])> {
+    let nh = anchor.h().max(1.0);
+    let best = words
+        .iter()
+        .enumerate()
+        .filter(|&(k, t)| {
+            k != anchor_idx
+                && Some(k) != extra_exclude
+                && !used_words.contains(&k)
+                && !t.is_vertical()
+                && is_third_line_sequence(&t.text)
+                && !is_valid_bubble_prefix(&t.text)
+                && {
+                    let dy = t.cy() - anchor.cy();
+                    let dx = (t.cx() - anchor.cx()).abs();
+                    dy >= 0.35 * nh
+                        && dy <= 2.1 * nh
+                        && dx <= (1.2 * nh).max(anchor.w() * 0.65)
+                        && t.h() >= 0.50 * nh
+                        && t.h() <= 1.75 * nh
+                }
+        })
+        .min_by(|(_, a), (_, b)| {
+            let da = (a.cy() - anchor.cy()).hypot((a.cx() - anchor.cx()) * 1.6);
+            let db = (b.cy() - anchor.cy()).hypot((b.cx() - anchor.cx()) * 1.6);
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        });
+    best.map(|(k, t)| {
+        (
+            k,
+            strip_wrapper_punct(&t.text)
+                .trim_start_matches('-')
+                .to_ascii_uppercase(),
+            t.b,
+        )
+    })
+}
+
 /// Processa páginas já extraídas (texto + anotações SHX + estatísticas vetoriais) e monta o
 /// `Project` juntamente com o diagnóstico detalhado da extração.
 pub fn extract_project_from_pages_with_diagnostics(
     name: &str,
     pages: Vec<ExtractedPage>,
+) -> Result<(Project, PdfDiagnostics), String> {
+    extract_project_from_pages_labeled(name, pages, "pt; origin=top-left; y=down; pdf_oxide native")
+}
+
+/// Variante com etiqueta customizada de origem de coordenadas (ex.: `pdfjs`, `windows-ocr`).
+#[allow(dead_code)]
+pub fn extract_project_from_pages_labeled(
+    name: &str,
+    pages: Vec<ExtractedPage>,
+    coordinates_label: &str,
 ) -> Result<(Project, PdfDiagnostics), String> {
     if pages.is_empty() || pages.len() > MAX_PAGES {
         return Err(format!(
@@ -807,19 +1126,46 @@ pub fn extract_project_from_pages_with_diagnostics(
         let words = merge_fragmented_words(page.words);
         let mut used_words: HashSet<usize> = HashSet::new();
 
-        // Passo 1: Tags completas em palavra única (incluindo pontuação externa e compostas com `/`).
+        // Passo 1: Tags completas em palavra única (incluindo pontuação externa, unit-prefix,
+        // sem hífen, estendidas com `/` e continuação de sequência na linha imediatamente abaixo).
         for (i, w) in words.iter().enumerate() {
-            if let Some((tag, compound)) = whole_word_tag(&w.text) {
+            if used_words.contains(&i) {
+                continue;
+            }
+            if let Some((mut tag, compound)) = whole_word_tag(&w.text) {
+                let mut bbox = w.b;
+                let mut raw_text = w.text.clone();
+                // Se a tag tem apenas um hífen (`PI-1211`) e logo abaixo existe uma sequência (`05`/`01A`),
+                // anexa para não truncar bolhas de 2 linhas no estilo `PI-1211` / `05`.
+                if !compound && !w.is_vertical() && tag.matches('-').count() == 1 {
+                    if let Some((k, seq, tb)) =
+                        find_below_sequence_line(&words, &used_words, i, w, None)
+                    {
+                        let extended = format!("{tag}-{seq}");
+                        if canonical(&extended).is_some() {
+                            tag = extended;
+                            bbox = [
+                                bbox[0].min(tb[0]),
+                                bbox[1].min(tb[1]),
+                                bbox[2].max(tb[2]),
+                                bbox[3].max(tb[3]),
+                            ];
+                            raw_text.push('\n');
+                            raw_text.push_str(&seq);
+                            used_words.insert(k);
+                        }
+                    }
+                }
                 emit(
                     &mut p,
                     &mut seen,
                     tag,
                     PdfSource {
                         page: page_idx_1,
-                        bbox: w.b,
+                        bbox,
                         page_size: size,
-                        coordinates: "pt; origin=top-left; y=down; pdf_oxide native".into(),
-                        raw_text: w.text.clone(),
+                        coordinates: coordinates_label.into(),
+                        raw_text,
                         method: if compound {
                             "whole_word_compound"
                         } else {
@@ -832,7 +1178,7 @@ pub fn extract_project_from_pages_with_diagnostics(
             }
         }
 
-        // Passo 2: Tags horizontais separadas por espaço na mesma linha (ex.: `PSV 2482-01A`, `LG/LIT 3326-17`).
+        // Passo 2: Tags horizontais separadas por espaço na mesma linha (`PSV 2482-01A`, `LG/LIT 3326-17`, `PI 05`).
         for (i, w) in words.iter().enumerate() {
             if used_words.contains(&i) || w.is_vertical() || !is_valid_bubble_prefix(&w.text) {
                 continue;
@@ -846,7 +1192,7 @@ pub fn extract_project_from_pages_with_diagnostics(
                 k != i
                     && !prev.is_vertical()
                     && (prev.cy() - w.cy()).abs() <= 0.45 * h
-                    && w.b[0] - prev.b[2] >= -0.2 * h
+                    && w.b[0] - prev.b[2] >= -0.25 * h
                     && w.b[0] - prev.b[2] <= 2.0 * h
                     && looks_like_line_number(&prev.text)
             });
@@ -854,19 +1200,25 @@ pub fn extract_project_from_pages_with_diagnostics(
                 continue;
             }
 
+            let prefix_clean = strip_wrapper_punct(&w.text).to_ascii_uppercase();
+            let known_prefix = KNOWN_INDUSTRIAL_PREFIXES.contains(&prefix_clean.as_str());
+
             let best_right = words
                 .iter()
                 .enumerate()
                 .filter(|&(j, n)| {
-                    j != i
-                        && !used_words.contains(&j)
-                        && !n.is_vertical()
-                        && numeric(&n.text)
-                        && (n.cy() - w.cy()).abs() <= 0.45 * h
-                        && n.b[0] - w.b[2] > 0.0
-                        && n.b[0] - w.b[2] <= 2.0 * h
-                        && n.h() >= 0.55 * h
-                        && n.h() <= 1.75 * h
+                    if j == i || used_words.contains(&j) || n.is_vertical() {
+                        return false;
+                    }
+                    let gap = n.b[0] - w.b[2];
+                    let valid_num = numeric(&n.text)
+                        || (known_prefix && gap <= 1.35 * h && numeric_bubble(&n.text));
+                    valid_num
+                        && (n.cy() - w.cy()).abs() <= 0.48 * h
+                        && gap >= -0.25 * h
+                        && gap <= 2.2 * h
+                        && n.h() >= 0.50 * h
+                        && n.h() <= 1.85 * h
                 })
                 .min_by(|(_, a), (_, b)| {
                     (a.b[0] - w.b[2])
@@ -887,8 +1239,8 @@ pub fn extract_project_from_pages_with_diagnostics(
                 if has_between {
                     continue;
                 }
-                let prefix = strip_wrapper_punct(&w.text);
-                let num = strip_wrapper_punct(&n.text);
+                let prefix = strip_wrapper_punct(&w.text).to_ascii_uppercase();
+                let num = strip_wrapper_punct(&n.text).to_ascii_uppercase();
                 let compound = prefix.contains('/');
                 let joined = format!("{prefix}-{num}");
                 let tag = if compound {
@@ -912,7 +1264,7 @@ pub fn extract_project_from_pages_with_diagnostics(
                             w.b[3].max(n.b[3]),
                         ],
                         page_size: size,
-                        coordinates: "pt; origin=top-left; y=down; pdf_oxide native".into(),
+                        coordinates: coordinates_label.into(),
                         raw_text: format!("{prefix} {num}"),
                         method: if compound {
                             "horizontal_compound_unresolved"
@@ -927,7 +1279,12 @@ pub fn extract_project_from_pages_with_diagnostics(
             }
         }
 
-        // Passo 3: Associação espacial de bolhas divididas (vertical 2 ou 3 linhas + rotacionada 90°/270°).
+        // Passo 3: Associação espacial global gulosa (matching bipartido de distância mínima)
+        // para bolhas divididas (verticais 2 ou 3 linhas + rotacionadas 90°/270°).
+        //
+        // Diferente do filtro antigo `1.35` que descartava bolhas vizinhas em painéis DCS densos
+        // (ex.: `PI/1211-05` ao lado de `TI/1211-15`), o matching bipartido só rejeita empates
+        // genuinamente sobrepostos quando o rival NÃO possui outro parceiro mais próximo.
         let numbers: Vec<usize> = words
             .iter()
             .enumerate()
@@ -938,8 +1295,7 @@ pub fn extract_project_from_pages_with_diagnostics(
             return Err("PDF: too many numeric IDs on one page".into());
         }
 
-        type BubbleProposal = (usize, f64, bool);
-        let mut proposals: HashMap<usize, Vec<BubbleProposal>> = HashMap::new();
+        let mut edges: Vec<(usize, usize, f64, bool)> = Vec::new();
         for (i, w) in words.iter().enumerate() {
             if used_words.contains(&i) || !is_valid_bubble_prefix(&w.text) {
                 continue;
@@ -950,7 +1306,6 @@ pub fn extract_project_from_pages_with_diagnostics(
                 continue;
             }
 
-            let mut candidates: Vec<(usize, f64)> = Vec::new();
             for &j in &numbers {
                 if j == i {
                     continue;
@@ -963,68 +1318,118 @@ pub fn extract_project_from_pages_with_diagnostics(
                 if rotated {
                     let dx = (n.cx() - w.cx()).abs();
                     let dy = (n.cy() - w.cy()).abs();
-                    let max_dy = (1.6 * scale).max((w.h() + n.h()) * 0.55);
-                    if dx >= 0.45 * scale
-                        && dx <= 3.4 * scale
+                    let max_dy = (1.8 * scale).max((w.h() + n.h()) * 0.65);
+                    if dx >= 0.25 * scale
+                        && dx <= 4.0 * scale
                         && dy <= max_dy
-                        && n.w() >= 0.45 * scale
-                        && n.w() <= 2.2 * scale
+                        && n.w() >= 0.40 * scale
+                        && n.w() <= 2.5 * scale
                     {
-                        let dist = ((dy * 1.2).powi(2) + dx.powi(2)).sqrt();
-                        candidates.push((j, dist));
+                        let dist = ((dy * 2.0).powi(2) + dx.powi(2)).sqrt();
+                        edges.push((i, j, dist, true));
                     }
                 } else {
                     let dy = n.cy() - w.cy();
                     let dx = (n.cx() - w.cx()).abs();
                     let max_dy = if is_long_num {
-                        3.4 * scale
+                        4.2 * scale
                     } else {
-                        2.4 * scale
+                        3.0 * scale
                     };
                     let max_dx = if is_long_num {
-                        (1.6 * scale).max((w.w() + n.w()) * 0.55)
+                        (1.8 * scale).max((w.w() + n.w()) * 0.65)
                     } else {
-                        1.2 * scale
+                        (1.4 * scale).max((w.w() + n.w()) * 0.55)
                     };
-                    if dy >= 0.45 * scale
+                    if dy >= 0.25 * scale
                         && dy <= max_dy
                         && dx <= max_dx
-                        && n.h() >= 0.45 * scale
-                        && n.h() <= 2.2 * scale
+                        && n.h() >= 0.40 * scale
+                        && n.h() <= 2.5 * scale
                     {
-                        let dist = ((dx * 1.2).powi(2) + dy.powi(2)).sqrt();
-                        candidates.push((j, dist));
+                        // Penaliza deslocamento horizontal (`dx * 2.0`) para priorizar sempre
+                        // o número alinhado diretamente abaixo do prefixo dentro da mesma bolha.
+                        let dist = ((dx * 2.0).powi(2) + dy.powi(2)).sqrt();
+                        edges.push((i, j, dist, false));
                     }
                 }
             }
+        }
 
-            candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        // Pré-calcula melhor distância de cada prefixo e cada número para distinguir bolhas
+        // vizinhas válidas de sobreposições genuinamente ambíguas no mesmo ponto.
+        let mut by_prefix: HashMap<usize, Vec<(usize, f64)>> = HashMap::new();
+        let mut by_number: HashMap<usize, Vec<(usize, f64)>> = HashMap::new();
+        for &(i, j, dist, _) in &edges {
+            by_prefix.entry(i).or_default().push((j, dist));
+            by_number.entry(j).or_default().push((i, dist));
+        }
+        for list in by_prefix.values_mut() {
+            list.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        for list in by_number.values_mut() {
+            list.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        }
 
-            // Rejeita se houver empate genuinamente ambíguo entre dois números candidatos.
-            if candidates.len() >= 2 && candidates[1].1 <= candidates[0].1 * 1.35 {
-                continue;
+        let mut ambiguous_prefixes: HashSet<usize> = HashSet::new();
+        let mut ambiguous_numbers: HashSet<usize> = HashSet::new();
+        for (&i, cands) in &by_prefix {
+            if cands.len() >= 2 && cands[1].1 <= cands[0].1 * 1.15 {
+                // Só é ambíguo se o rival `cands[1].0` NÃO tiver outro prefixo estritamente mais próximo.
+                let rival_num = cands[1].0;
+                let rival_has_own_owner = by_number
+                    .get(&rival_num)
+                    .and_then(|owners| owners.first())
+                    .is_some_and(|&(best_p, best_d)| best_p != i && best_d < cands[1].1 * 0.92);
+                if !rival_has_own_owner {
+                    ambiguous_prefixes.insert(i);
+                }
             }
-            if let Some(&(best_j, dist)) = candidates.first() {
-                proposals
-                    .entry(best_j)
-                    .or_default()
-                    .push((i, dist, rotated));
+        }
+        for (&j, owners) in &by_number {
+            if owners.len() >= 2 && owners[1].1 <= owners[0].1 * 1.15 {
+                let rival_pref = owners[1].0;
+                let rival_has_own_num = by_prefix
+                    .get(&rival_pref)
+                    .and_then(|cands| cands.first())
+                    .is_some_and(|&(best_n, best_d)| best_n != j && best_d < owners[1].1 * 0.92);
+                if !rival_has_own_num {
+                    ambiguous_numbers.insert(j);
+                }
             }
         }
 
-        let mut pairs: Vec<(usize, Vec<BubbleProposal>)> = proposals.into_iter().collect();
-        pairs.sort_by_key(|(j, _)| *j);
-        for (j, mut prefixes) in pairs {
-            prefixes.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            // Rejeita se dois prefixos disputarem o mesmo número com distância equivalente.
-            if prefixes.len() >= 2 && prefixes[1].1 <= prefixes[0].1 * 1.35 {
+        edges.sort_by(|a, b| {
+            a.2.partial_cmp(&b.2)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+
+        let mut matched_pairs: Vec<(usize, usize, bool)> = Vec::new();
+        let mut matched_pref: HashSet<usize> = HashSet::new();
+        let mut matched_num: HashSet<usize> = HashSet::new();
+        for (i, j, _dist, rotated) in edges {
+            if ambiguous_prefixes.contains(&i)
+                || ambiguous_numbers.contains(&j)
+                || matched_pref.contains(&i)
+                || matched_num.contains(&j)
+            {
                 continue;
             }
-            let (pref_i, _, rotated) = prefixes[0];
+            matched_pref.insert(i);
+            matched_num.insert(j);
+            matched_pairs.push((i, j, rotated));
+        }
+
+        for (pref_i, j, rotated) in matched_pairs {
+            if used_words.contains(&pref_i) || used_words.contains(&j) {
+                continue;
+            }
             let w = &words[pref_i];
             let n = &words[j];
-            let prefix = strip_wrapper_punct(&w.text);
-            let mut suffix = strip_wrapper_punct(&n.text).to_string();
+            let prefix = strip_wrapper_punct(&w.text).to_ascii_uppercase();
+            let mut suffix = strip_wrapper_punct(&n.text).to_ascii_uppercase();
             let mut merged_bbox = [
                 w.b[0].min(n.b[0]),
                 w.b[1].min(n.b[1]),
@@ -1036,46 +1441,23 @@ pub fn extract_project_from_pages_with_diagnostics(
             // Suporte a bolhas empilhadas em 3 linhas (`PSV` / `2482` / `01A`), quando a linha 2
             // ainda não contém hífen e existe uma 3ª linha de sequência diretamente abaixo dela.
             if !rotated && !suffix.contains('-') {
-                let nh = n.h().max(1.0);
-                let third = words
-                    .iter()
-                    .enumerate()
-                    .filter(|&(k, t)| {
-                        k != pref_i
-                            && k != j
-                            && !used_words.contains(&k)
-                            && !t.is_vertical()
-                            && is_third_line_sequence(&t.text)
-                            && !is_valid_bubble_prefix(&t.text)
-                            && {
-                                let dy = t.cy() - n.cy();
-                                let dx = (t.cx() - n.cx()).abs();
-                                dy >= 0.45 * nh
-                                    && dy <= 1.8 * nh
-                                    && dx <= (1.0 * nh).max(n.w() * 0.6)
-                                    && t.h() >= 0.55 * nh
-                                    && t.h() <= 1.6 * nh
-                            }
-                    })
-                    .min_by(|(_, a), (_, b)| {
-                        let da = (a.cy() - n.cy()).hypot(a.cx() - n.cx());
-                        let db = (b.cy() - n.cy()).hypot(b.cx() - n.cx());
-                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                if let Some((k, t)) = third {
-                    let seq = strip_wrapper_punct(&t.text).trim_start_matches('-');
-                    let candidate_suffix = format!("{suffix}-{seq}");
-                    if canonical(&format!("PIT-{candidate_suffix}")).is_some() {
-                        suffix = candidate_suffix;
-                        merged_bbox = [
-                            merged_bbox[0].min(t.b[0]),
-                            merged_bbox[1].min(t.b[1]),
-                            merged_bbox[2].max(t.b[2]),
-                            merged_bbox[3].max(t.b[3]),
-                        ];
-                        raw_text.push('\n');
-                        raw_text.push_str(strip_wrapper_punct(&t.text));
-                        used_words.insert(k);
+                if let Some((k, seq, tb)) =
+                    find_below_sequence_line(&words, &used_words, j, n, Some(pref_i))
+                {
+                    if !matched_num.contains(&k) {
+                        let candidate_suffix = format!("{suffix}-{seq}");
+                        if canonical(&format!("PIT-{candidate_suffix}")).is_some() {
+                            suffix = candidate_suffix;
+                            merged_bbox = [
+                                merged_bbox[0].min(tb[0]),
+                                merged_bbox[1].min(tb[1]),
+                                merged_bbox[2].max(tb[2]),
+                                merged_bbox[3].max(tb[3]),
+                            ];
+                            raw_text.push('\n');
+                            raw_text.push_str(&seq);
+                            used_words.insert(k);
+                        }
                     }
                 }
             }
@@ -1098,7 +1480,7 @@ pub fn extract_project_from_pages_with_diagnostics(
                     page: page_idx_1,
                     bbox: merged_bbox,
                     page_size: size,
-                    coordinates: "pt; origin=top-left; y=down; pdf_oxide native".into(),
+                    coordinates: coordinates_label.into(),
                     raw_text,
                     method: if compound {
                         "spatial_compound_unresolved"
@@ -1140,6 +1522,43 @@ pub fn extract_project_from_pages_with_diagnostics(
     }
 
     Ok((p, diag))
+}
+
+/// Mescla instrumentos recém-extraídos (ex.: via camada `pdf.js` ou OCR nativo em tiles) no
+/// `Project` ativo sem duplicar tags ou ocorrências espaciais já existentes.
+/// Retorna a quantidade de tags novos adicionados.
+#[allow(dead_code)]
+pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> usize {
+    let mut index_by_tag: HashMap<String, usize> = target
+        .instruments
+        .iter()
+        .enumerate()
+        .map(|(idx, inst)| (inst.tag.clone(), idx))
+        .collect();
+    let mut added_tags = 0usize;
+
+    for inst in incoming.instruments {
+        if let Some(&existing_idx) = index_by_tag.get(&inst.tag) {
+            let existing = &mut target.instruments[existing_idx];
+            for src in inst.pdf_sources {
+                let dup_loc = existing.pdf_sources.iter().any(|s| {
+                    s.page == src.page
+                        && ((s.bbox[0] + s.bbox[2]) * 0.5 - (src.bbox[0] + src.bbox[2]) * 0.5).abs()
+                            <= 12.0
+                        && ((s.bbox[1] + s.bbox[3]) * 0.5 - (src.bbox[1] + src.bbox[3]) * 0.5).abs()
+                            <= 12.0
+                });
+                if !dup_loc {
+                    existing.pdf_sources.push(src);
+                }
+            }
+        } else {
+            index_by_tag.insert(inst.tag.clone(), target.instruments.len());
+            target.instruments.push(inst);
+            added_tags += 1;
+        }
+    }
+    added_tags
 }
 
 /// Processa páginas já extraídas (texto + estatísticas vetoriais) e monta o `Project`.
@@ -1316,6 +1735,7 @@ mod tests {
         Word {
             text: text.into(),
             b: [x, y, x + 12.0, y + 6.0],
+            rotated: None,
         }
     }
 
@@ -1323,6 +1743,7 @@ mod tests {
         Word {
             text: text.into(),
             b: [x0, y0, x1, y1],
+            rotated: None,
         }
     }
 
@@ -1706,5 +2127,145 @@ mod tests {
             && i.function.is_empty()
             && i.unit.is_empty()
             && !i.pdf_sources.is_empty()));
+    }
+
+    #[test]
+    fn narrow_two_letter_cad_prefixes_are_not_misclassified_as_vertical() {
+        // Em fontes CAD condensadas (Simplex, ISOCP, Arial Narrow), prefixos horizontais de
+        // 2 letras como `PI`, `TI`, `LI`, `FI` têm h > w * 1.5. Antes da correção, `is_vertical()`
+        // os descartava silenciosamente por divergirem do número horizontal abaixo.
+        let p = extract_project_from_pages(
+            "narrow_cad.pdf",
+            vec![page(vec![
+                // `PI` com w=5.0, h=9.0 (h/w = 1.80) acima de `1211-05`
+                word_box("PI", 100.0, 100.0, 105.0, 109.0),
+                word_box("1211-05", 88.0, 114.0, 118.0, 123.0),
+                // `LI` com w=4.5, h=9.0 (h/w = 2.00) acima de `1211-02`
+                word_box("LI", 180.0, 100.0, 184.5, 109.0),
+                word_box("1211-02", 168.0, 114.0, 198.0, 123.0),
+                // `TI` com w=4.8, h=9.0 acima de `1211-15`
+                word_box("TI", 260.0, 100.0, 264.8, 109.0),
+                word_box("1211-15", 248.0, 114.0, 278.0, 123.0),
+                // `FI` com w=5.0, h=9.0 acima de `1211-11B`
+                word_box("FI", 340.0, 100.0, 345.0, 109.0),
+                word_box("1211-11B", 326.0, 114.0, 360.0, 123.0),
+            ])],
+        )
+        .expect("prefixos estreitos de 2 letras devem ser associados");
+        let tags: Vec<&str> = p.instruments.iter().map(|i| i.tag.as_str()).collect();
+        for expected in ["PI-1211-05", "LI-1211-02", "TI-1211-15", "FI-1211-11B"] {
+            assert!(tags.contains(&expected), "faltou {expected} em {tags:?}");
+        }
+    }
+
+    #[test]
+    fn dense_touching_dcs_bubbles_are_matched_by_bipartite_solver() {
+        // Bolhas DCS lado a lado se tocando (padrão ISA-5.1): o antigo filtro 1.35 descartava
+        // ambos os pares quando os centros ficavam próximos.
+        let p = extract_project_from_pages(
+            "dense_dcs.pdf",
+            vec![page(vec![
+                word_box("PI", 100.0, 200.0, 110.0, 208.0),
+                word_box("1211-05", 94.0, 212.0, 116.0, 220.0),
+                word_box("TI", 122.0, 200.0, 132.0, 208.0),
+                word_box("1211-15", 116.0, 212.0, 138.0, 220.0),
+                word_box("FIC", 146.0, 200.0, 160.0, 208.0),
+                word_box("1211-11A", 140.0, 212.0, 166.0, 220.0),
+                word_box("FI", 172.0, 200.0, 182.0, 208.0),
+                word_box("1211-11B", 168.0, 212.0, 192.0, 220.0),
+            ])],
+        )
+        .expect("bolhas DCS densas devem ser pareadas");
+        let tags: Vec<&str> = p.instruments.iter().map(|i| i.tag.as_str()).collect();
+        for expected in ["PI-1211-05", "TI-1211-15", "FIC-1211-11A", "FI-1211-11B"] {
+            assert!(tags.contains(&expected), "faltou {expected} em {tags:?}");
+        }
+    }
+
+    #[test]
+    fn supports_unit_prefixed_hyphenless_extended_and_rejects_pipe_lines() {
+        let p = extract_project_from_pages(
+            "industrial_formats.pdf",
+            vec![page(vec![
+                // Tags reais em vários padrões industriais
+                word_box("10-PI-1211-05", 10.0, 20.0, 70.0, 28.0),
+                word_box("41-FV-101A", 90.0, 20.0, 145.0, 28.0),
+                word_box("FT101", 160.0, 20.0, 192.0, 28.0),
+                word_box("PI1211", 210.0, 20.0, 245.0, 28.0),
+                word_box("SPS-121103A/B", 260.0, 20.0, 330.0, 28.0),
+                word_box("PSV-1211-04A/B", 350.0, 20.0, 420.0, 28.0),
+                word_box("TAG:TI-1211-12", 440.0, 20.0, 510.0, 28.0),
+                word_box("pi-1211-07", 530.0, 20.0, 585.0, 28.0),
+                // Bolha 2 linhas onde linha 1 já contém 1 hífen: `PI-1211` / `09`
+                word_box("PI-1211", 10.0, 80.0, 45.0, 88.0),
+                word_box("09", 20.0, 92.0, 34.0, 100.0),
+                // Ruídos de tubulação, bocais e normas que NÃO podem virar tag
+                word_box("12-PO-A2-120101-6H1", 10.0, 140.0, 110.0, 148.0),
+                word_box("08-PO-A2-121125", 130.0, 140.0, 210.0, 148.0),
+                word_box("02-DF-G2-121127-6H1", 230.0, 140.0, 330.0, 148.0),
+                word_box("N1", 350.0, 140.0, 362.0, 148.0),
+                word_box("DN150", 380.0, 140.0, 410.0, 148.0),
+                word_box("PN25", 430.0, 140.0, 455.0, 148.0),
+            ])],
+        )
+        .expect("formatos industriais reais devem ser extraídos");
+        let tags: Vec<&str> = p.instruments.iter().map(|i| i.tag.as_str()).collect();
+        for expected in [
+            "10-PI-1211-05",
+            "41-FV-101A",
+            "FT-101",
+            "PI-1211",
+            "SPS-121103A/B",
+            "PSV-1211-04A/B",
+            "TI-1211-12",
+            "PI-1211-07",
+            "PI-1211-09",
+        ] {
+            assert!(tags.contains(&expected), "faltou {expected} em {tags:?}");
+        }
+        for forbidden in [
+            "12-PO-A2-120101-6H1",
+            "08-PO-A2-121125",
+            "02-DF-G2-121127-6H1",
+            "N-1",
+            "DN-150",
+            "PN-25",
+        ] {
+            assert!(
+                !tags.contains(&forbidden),
+                "falso positivo {forbidden} em {tags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_extracted_into_project_adds_new_tags_and_deduplicates_locations() {
+        let mut base = extract_project_from_pages(
+            "base.pdf",
+            vec![page(vec![word_box("PI-1211-05", 10.0, 20.0, 50.0, 28.0)])],
+        )
+        .unwrap();
+        let incoming = extract_project_from_pages(
+            "base.pdf",
+            vec![page(vec![
+                // Mesma tag na mesma posição (deve deduplicar)
+                word_box("PI-1211-05", 11.0, 21.0, 51.0, 29.0),
+                // Mesma tag em outra posição (deve acrescentar ocorrência)
+                word_box("PI-1211-05", 300.0, 200.0, 340.0, 208.0),
+                // Nova tag descoberta por PDF.js ou OCR
+                word_box("PSV-1211-04", 100.0, 50.0, 150.0, 58.0),
+            ])],
+        )
+        .unwrap();
+
+        let added = merge_extracted_into_project(&mut base, incoming);
+        assert_eq!(added, 1);
+        assert_eq!(base.instruments.len(), 2);
+        let pi = base
+            .instruments
+            .iter()
+            .find(|i| i.tag == "PI-1211-05")
+            .unwrap();
+        assert_eq!(pi.pdf_sources.len(), 2);
     }
 }

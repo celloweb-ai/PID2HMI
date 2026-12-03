@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type WheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type WheelEvent } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
@@ -13,13 +13,16 @@ import {
   FileImage,
   FileText,
   Layers,
+  Loader2,
   Maximize2,
+  ScanText,
   Sparkles,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { api, isTauriRuntime } from "../api";
+import { extractPdfJsPages, renderPdfPagesToOcrTiles } from "../pdfExtract";
 import type {
   ActiveNav,
   AppSnapshot,
@@ -37,6 +40,10 @@ interface PreviewStepProps {
   selectedIndex: number | null;
   onSelectIndex: (idx: number | null) => void;
   onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
+  onSnapshotUpdated: (
+    snapshot: AppSnapshot,
+    notice?: { kind: "info" | "success" | "error"; text: string }
+  ) => void;
   onLoadPbeDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   dark: boolean;
@@ -61,6 +68,7 @@ export function PreviewStep({
   selectedIndex,
   onSelectIndex,
   onUpdateInstrument,
+  onSnapshotUpdated,
   onLoadPbeDemo,
   onNavigate,
   dark,
@@ -81,9 +89,12 @@ export function PreviewStep({
   const [dismissDiagBanner, setDismissDiagBanner] = useState(false);
   const [experionPreview, setExperionPreview] = useState<ExperionPreviewDto | null>(null);
   const [experionLoading, setExperionLoading] = useState(false);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<string | null>(null);
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const augmentedRevisionRef = useRef<number>(-1);
 
   // Reset pan/zoom/page/banner when source file changes
   useEffect(() => {
@@ -92,6 +103,7 @@ export function PreviewStep({
     setPdfPage(1);
     setPdfError(null);
     setDismissDiagBanner(false);
+    setOcrProgress(null);
   }, [snapshot.source_revision]);
 
   // Fetch live 4K Honeywell Experion PKS SVG when Experion 4K mode is active
@@ -257,6 +269,143 @@ export function PreviewStep({
     ((pdfDiag?.hybrid_outlined_pages.length ?? 0) > 0 ||
       (pdfDiag?.outlined_pages.length ?? 0) > 0 ||
       (pdfDiag?.scanned_pages.length ?? 0) > 0);
+
+  const runTiledOcr = useCallback(
+    async (docOverride?: pdfjsLib.PDFDocumentProxy | null, targetPages?: number[], silentIfZero = false) => {
+      const activeDoc = docOverride ?? pdfDoc;
+      if (!activeDoc || !isTauriRuntime()) return;
+      setOcrBusy(true);
+      setOcrProgress(tr(lang, "Preparando tiles HD para OCR…", "Preparing HD tiles for OCR…"));
+      try {
+        const pages =
+          targetPages && targetPages.length > 0
+            ? targetPages
+            : [Math.min(Math.max(1, pdfPage), activeDoc.numPages)];
+        const tiles = await renderPdfPagesToOcrTiles(activeDoc, pages, (done, total) => {
+          setOcrProgress(
+            tr(
+              lang,
+              `Renderizando recorte OCR ${done}/${total}…`,
+              `Rendering OCR tile ${done}/${total}…`
+            )
+          );
+        });
+        if (tiles.length === 0) return;
+        setOcrProgress(
+          tr(
+            lang,
+            `Reconhecendo texto em ${tiles.length} recortes…`,
+            `Recognizing text across ${tiles.length} tiles…`
+          )
+        );
+        const res = await api.ocrPdfTiles(tiles);
+        if (res.added_tags > 0) {
+          onSnapshotUpdated(res.snapshot, {
+            kind: "success",
+            text: tr(
+              lang,
+              `OCR (${res.engine}): +${res.added_tags} tag(s) identificado(s) (${res.total_tags} no total).`,
+              `OCR (${res.engine}): +${res.added_tags} tag(s) detected (${res.total_tags} total).`
+            ),
+          });
+        } else if (!silentIfZero) {
+          onSnapshotUpdated(res.snapshot, {
+            kind: "info",
+            text: tr(
+              lang,
+              `OCR (${res.engine}) concluído (${res.source_words} palavras lidas, nenhum novo tag adicional).`,
+              `OCR (${res.engine}) completed (${res.source_words} words read, no additional new tags).`
+            ),
+          });
+        }
+      } catch (err) {
+        if (!silentIfZero) {
+          onSnapshotUpdated(snapshot, {
+            kind: "error",
+            text: String(err),
+          });
+        }
+      } finally {
+        setOcrBusy(false);
+        setOcrProgress(null);
+      }
+    },
+    [pdfDoc, pdfPage, lang, onSnapshotUpdated, snapshot]
+  );
+
+  // Automatic 2-stage augmentation when a PDF opens:
+  // 1) PDF.js text + annotation layer (catches Form XObjects, CID/ToUnicode, indirect /Annots)
+  // 2) Automatic offline tiled OCR on Windows 10/11 when outlined SHX / scanned / sparse tags detected
+  useEffect(() => {
+    if (
+      sourcePreview.kind !== "pdf_document" ||
+      !pdfDoc ||
+      !isTauriRuntime() ||
+      augmentedRevisionRef.current === snapshot.source_revision
+    ) {
+      return;
+    }
+    augmentedRevisionRef.current = snapshot.source_revision;
+    let cancelled = false;
+
+    void (async () => {
+      let totalTagsAfterVector = snapshot.project.instruments.length;
+      try {
+        const pages = await extractPdfJsPages(pdfDoc);
+        if (cancelled) return;
+        const wordCount = pages.reduce((acc, p) => acc + p.words.length, 0);
+        if (wordCount > 0) {
+          const res = await api.augmentPdfFromWords(pages, "PDF.js");
+          if (cancelled) return;
+          totalTagsAfterVector = res.total_tags;
+          if (res.added_tags > 0) {
+            onSnapshotUpdated(res.snapshot, {
+              kind: "success",
+              text: tr(
+                lang,
+                `Camada vetorial PDF.js: +${res.added_tags} tag(s) recuperado(s) (${res.total_tags} no total).`,
+                `PDF.js vector layer: +${res.added_tags} tag(s) recovered (${res.total_tags} total).`
+              ),
+            });
+          }
+        }
+      } catch {
+        // Segue para avaliação de OCR mesmo se extração PDF.js falhar
+      }
+
+      if (cancelled) return;
+      const needsAutoOcr =
+        snapshot.ocr_enabled && (hasPdfDiagWarning || totalTagsAfterVector < 5);
+      if (needsAutoOcr) {
+        const diagPages = [
+          ...(pdfDiag?.hybrid_outlined_pages ?? []),
+          ...(pdfDiag?.outlined_pages ?? []),
+          ...(pdfDiag?.scanned_pages ?? []),
+        ];
+        const uniquePages = Array.from(new Set(diagPages)).slice(0, 3);
+        const targetPages =
+          uniquePages.length > 0
+            ? uniquePages
+            : Array.from({ length: Math.min(2, pdfDoc.numPages) }, (_, i) => i + 1);
+        await runTiledOcr(pdfDoc, targetPages, true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    sourcePreview.kind,
+    pdfDoc,
+    snapshot.source_revision,
+    snapshot.project.instruments.length,
+    snapshot.ocr_enabled,
+    hasPdfDiagWarning,
+    pdfDiag,
+    lang,
+    onSnapshotUpdated,
+    runTiledOcr,
+  ]);
 
   const selected =
     selectedIndex !== null ? snapshot.project.instruments[selectedIndex] ?? null : null;
@@ -467,6 +616,31 @@ export function PreviewStep({
         </div>
 
         <div className="flex items-center gap-2">
+          {sourcePreview.kind === "pdf_document" && pdfDoc && (
+            <button
+              type="button"
+              disabled={ocrBusy}
+              onClick={() => void runTiledOcr(pdfDoc, [pdfPage], false)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:opacity-60 dark:text-sky-300"
+              title={tr(
+                lang,
+                "Executa OCR nativo em alta resolução (recortes sobrepostos) na página atual para ler texto CAD SHX traçado ou escaneado",
+                "Run high-resolution tiled native OCR on the current page to read outlined CAD SHX or scanned text"
+              )}
+            >
+              {ocrBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ScanText className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {ocrBusy && ocrProgress
+                  ? ocrProgress
+                  : tr(lang, "Ler via OCR", "Run OCR")}
+              </span>
+            </button>
+          )}
+
           {sourceBadge && (
             <span className="hidden items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 font-mono-tech text-[11px] text-slate-600 lg:inline-flex dark:bg-slate-800/80 dark:text-slate-300">
               <sourceBadge.icon className="h-3.5 w-3.5 text-sky-500" />
@@ -537,20 +711,39 @@ export function PreviewStep({
               <p className="mt-0.5 text-[11px] opacity-90">
                 {tr(
                   lang,
-                  "Parte dos instrumentos foi desenhada em fonte CAD SHX convertida em curvas (sem camada de texto pesquisável). Para extrair 100% dos elementos: exporte o PDF com PDFSHX=1 ou fonte TrueType, importe o arquivo DXF/DWG original ou utilize OCR.",
-                  "Part of the instrument text was plotted as outlined CAD SHX vector strokes without searchable text. To extract 100% of elements: export the PDF with PDFSHX=1 or TrueType fonts, import the original DXF/DWG, or use OCR."
+                  "Parte dos instrumentos foi desenhada em fonte CAD SHX convertida em curvas (sem camada de texto pesquisável). Clique em «Ler via OCR» para extrair automaticamente os tags em alta resolução, ou importe o DXF/DWG original.",
+                  "Part of the instrument text was plotted as outlined CAD SHX vector strokes without searchable text. Click 'Run OCR' to extract tags in high resolution, or import the original DXF/DWG."
                 )}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setDismissDiagBanner(true)}
-            className="rounded p-1 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-            title={tr(lang, "Fechar aviso", "Dismiss notice")}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {pdfDoc && (
+              <button
+                type="button"
+                disabled={ocrBusy}
+                onClick={() => void runTiledOcr(pdfDoc, [pdfPage], false)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-500 disabled:opacity-60"
+              >
+                {ocrBusy ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <ScanText className="h-3 w-3" />
+                )}
+                {ocrBusy
+                  ? tr(lang, "Processando OCR…", "Running OCR…")
+                  : tr(lang, "Ler via OCR", "Run OCR")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDismissDiagBanner(true)}
+              className="rounded p-1 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+              title={tr(lang, "Fechar aviso", "Dismiss notice")}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 

@@ -316,6 +316,10 @@ export function App() {
                   setSnapshot(await api.updateInstrument(input));
                 });
               }}
+              onSnapshotUpdated={(next, notice) => {
+                setSnapshot(next);
+                if (notice) notify(notice.kind, notice.text);
+              }}
               onLoadPbeDemo={async () => {
                 await runAction(async () => {
                   const next = await api.loadPbe1210bDemo();

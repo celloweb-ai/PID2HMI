@@ -265,11 +265,24 @@ fn is_valid_isa_transmitter_modifier(modifier: &str) -> bool {
     }
 }
 
+fn split_optional_unit_prefix(tag: &str) -> (Option<&str>, &str) {
+    if let Some((prefix, rest)) = tag.split_once('-') {
+        if (1..=4).contains(&prefix.len())
+            && prefix.bytes().all(|b| b.is_ascii_digit())
+            && rest.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+        {
+            return (Some(prefix), rest);
+        }
+    }
+    (None, tag)
+}
+
 pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
     if tag.contains('/') {
         return None;
     }
-    let parsed = pid_isa::parse_tag(tag).ok()?;
+    let (unit_prefix, core_tag) = split_optional_unit_prefix(tag);
+    let parsed = pid_isa::parse_tag(core_tag).ok()?;
     if parsed.modifier.is_empty() {
         return None;
     }
@@ -282,6 +295,14 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
         return None;
     }
 
+    let format_out = |code: String| -> String {
+        if let Some(u) = unit_prefix {
+            format!("{u}-{code}")
+        } else {
+            code
+        }
+    };
+
     if parsed.modifier.ends_with('T') {
         if !is_valid_isa_transmitter_modifier(&parsed.modifier) {
             return None;
@@ -290,13 +311,13 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
             if parsed.measured_variable == "X" {
                 return None;
             }
-            return Some(format!("{hmi_letters}-{}", parsed.suffix));
+            return Some(format_out(format!("{hmi_letters}-{}", parsed.suffix)));
         }
         return None;
     }
 
     if report.kind == pid_isa::TagKind::AlarmDesignation {
-        return Some(parsed.full_code());
+        return Some(format_out(parsed.full_code()));
     }
 
     let modifier = parsed.modifier.as_str();
@@ -308,7 +329,7 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
         .any(|c| matches!(c, 'I' | 'C' | 'K' | 'R' | 'Q' | 'G'));
 
     if is_valve_or_actuator || is_switch || is_alarm || is_hmi_display_or_control {
-        Some(parsed.full_code())
+        Some(format_out(parsed.full_code()))
     } else {
         None
     }
@@ -324,7 +345,8 @@ pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
     if tag.contains('/') {
         return None;
     }
-    let parsed = pid_isa::parse_tag(tag).ok()?;
+    let (_, core_tag) = split_optional_unit_prefix(tag);
+    let parsed = pid_isa::parse_tag(core_tag).ok()?;
     if parsed.modifier.is_empty() {
         return None;
     }
@@ -693,9 +715,8 @@ fn drawing_to_project_inner(
         }
         if let Some(content) = entity.text_content() {
             let mut found_any = false;
-            for found in pid_isa::find_tags(&content) {
+            let mut push_cad_tag = |tag: String| -> Result<(), String> {
                 found_any = true;
-                let tag = found.tag.full_code();
                 if seen.insert(tag.clone()) {
                     if out.instruments.len() >= MAX_CANDIDATES {
                         return Err(format!(
@@ -717,7 +738,62 @@ fn drawing_to_project_inner(
                         pdf_sources: Vec::new(),
                     });
                 }
+                Ok(())
+            };
+
+            // 1a. Tags completos via scanner ISA-5.1
+            for found in pid_isa::find_tags(&content) {
+                push_cad_tag(found.tag.full_code())?;
             }
+
+            // 1b. Formatos industriais estendidos (`10-PI-1211-05`, `SPS-121103A/B`, `FT101`)
+            for token in content.split_whitespace() {
+                if let Some((tag, _)) = crate::pdf::whole_word_tag(token) {
+                    push_cad_tag(tag)?;
+                }
+            }
+
+            // 1c. Bolhas MTEXT multi-linha (`PI\n1211-05`, `PSV\n2482\n01A`, `LG/LIT\n3326-17`)
+            let lines: Vec<&str> = content
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            if lines.len() >= 2 {
+                let mut li = 0usize;
+                while li + 1 < lines.len() {
+                    let l1 = lines[li];
+                    let l2 = lines[li + 1];
+                    if crate::pdf::is_valid_bubble_prefix(l1) && is_dxf_bubble_number(l2) {
+                        let p_up = l1.to_ascii_uppercase();
+                        let mut suffix = l2.to_ascii_uppercase();
+                        let mut consumed = 2usize;
+                        if !suffix.contains('-') && li + 2 < lines.len() {
+                            let l3 = lines[li + 2].trim_start_matches('-');
+                            if !l3.is_empty()
+                                && l3.len() <= 8
+                                && l3.bytes().next().is_some_and(|b| b.is_ascii_digit())
+                                && l3.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/')
+                            {
+                                suffix = format!("{suffix}-{}", l3.to_ascii_uppercase());
+                                consumed = 3;
+                            }
+                        }
+                        let joined = format!("{p_up}-{suffix}");
+                        if p_up.contains('/') {
+                            push_cad_tag(joined)?;
+                        } else if let Some((tag, _)) = crate::pdf::whole_word_tag(&joined) {
+                            push_cad_tag(tag)?;
+                        } else if let Ok(parsed) = pid_isa::parse_tag(&joined) {
+                            push_cad_tag(parsed.full_code())?;
+                        }
+                        li += consumed;
+                        continue;
+                    }
+                    li += 1;
+                }
+            }
+
             if found_any {
                 matched_entities.insert(idx);
             }
@@ -725,7 +801,8 @@ fn drawing_to_project_inner(
     }
 
     // Passo 2: Associa bolhas divididas em duas entidades TEXT/ATTRIB empilhadas no CAD
-    // (ex.: "PSV" acima de "2482-01A" ou "XS" acima de "2410C-15", eixo Y para cima no DXF/DWG).
+    // (ex.: "PSV" acima de "2482-01A" ou "XS" acima de "2410C-15", eixo Y para cima no DXF/DWG),
+    // usando matching bipartido guloso para preservar bolhas vizinhas em painéis DCS densos.
     let mut prefixes: Vec<(usize, String, f64, f64)> = Vec::new();
     let mut numbers: Vec<(usize, String, f64, f64)> = Vec::new();
     for (idx, entity) in drawing.entities.iter().enumerate() {
@@ -745,9 +822,9 @@ fn drawing_to_project_inner(
             continue;
         }
         if crate::pdf::is_valid_bubble_prefix(trimmed) {
-            prefixes.push((idx, trimmed.to_string(), x, y));
+            prefixes.push((idx, trimmed.to_ascii_uppercase(), x, y));
         } else if is_dxf_bubble_number(trimmed) {
-            numbers.push((idx, trimmed.to_string(), x, y));
+            numbers.push((idx, trimmed.to_ascii_uppercase(), x, y));
         }
     }
 
@@ -766,56 +843,103 @@ fn drawing_to_project_inner(
             Some(rs[rs.len() / 2])
         };
         let default_max_dy = median_circle_r
-            .map(|r| (r * 2.6).clamp(4.0, 60.0))
-            .unwrap_or_else(|| (diag * 0.06).clamp(10.0, 60.0));
-        let mut proposals: std::collections::HashMap<usize, Vec<(usize, f64)>> =
-            std::collections::HashMap::new();
+            .map(|r| (r * 2.8).clamp(4.0, 80.0))
+            .unwrap_or_else(|| (diag * 0.06).clamp(10.0, 80.0));
 
+        let mut edges: Vec<(usize, usize, f64)> = Vec::new();
         for (pi, (_, _, px, py)) in prefixes.iter().enumerate() {
             // Se houver um círculo de bolha envolvendo o prefixo, usa o raio dele como escala.
             let bubble_r = circles
                 .iter()
-                .filter(|&&(cx, cy, r)| (px - cx).hypot(py - cy) <= r * 1.25)
+                .filter(|&&(cx, cy, r)| (px - cx).hypot(py - cy) <= r * 1.35)
                 .map(|&(_, _, r)| r)
                 .fold(f64::INFINITY, f64::min);
             let max_dy = if bubble_r.is_finite() {
-                (bubble_r * 2.6).max(2.0)
+                (bubble_r * 2.8).max(2.0)
             } else {
                 default_max_dy
             };
-            let max_dx = max_dy * 0.9;
+            let max_dx = max_dy * 1.05;
 
-            let mut cands: Vec<(usize, f64)> = Vec::new();
             for (ni, (_, _, nx, ny)) in numbers.iter().enumerate() {
                 let dy = py - ny; // DXF/DWG usa eixo Y para cima: prefixo acima do número.
                 let dx = (px - nx).abs();
                 if dy > 0.0 && dy <= max_dy && dx <= max_dx {
-                    let dist = ((dx * 1.2).powi(2) + dy.powi(2)).sqrt();
-                    cands.push((ni, dist));
+                    let dist = ((dx * 1.8).powi(2) + dy.powi(2)).sqrt();
+                    edges.push((pi, ni, dist));
                 }
-            }
-            cands.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            if cands.len() >= 2 && cands[1].1 <= cands[0].1 * 1.35 {
-                continue;
-            }
-            if let Some(&(best_ni, dist)) = cands.first() {
-                proposals.entry(best_ni).or_default().push((pi, dist));
             }
         }
 
-        let mut pairs: Vec<(usize, Vec<(usize, f64)>)> = proposals.into_iter().collect();
-        pairs.sort_by_key(|(ni, _)| *ni);
-        for (ni, mut prefs) in pairs {
-            prefs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            if prefs.len() >= 2 && prefs[1].1 <= prefs[0].1 * 1.35 {
+        let mut by_prefix: std::collections::HashMap<usize, Vec<(usize, f64)>> =
+            std::collections::HashMap::new();
+        let mut by_number: std::collections::HashMap<usize, Vec<(usize, f64)>> =
+            std::collections::HashMap::new();
+        for &(pi, ni, dist) in &edges {
+            by_prefix.entry(pi).or_default().push((ni, dist));
+            by_number.entry(ni).or_default().push((pi, dist));
+        }
+        for list in by_prefix.values_mut() {
+            list.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        for list in by_number.values_mut() {
+            list.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        }
+
+        let mut ambiguous_p: HashSet<usize> = HashSet::new();
+        let mut ambiguous_n: HashSet<usize> = HashSet::new();
+        for (&pi, cands) in &by_prefix {
+            if cands.len() >= 2 && cands[1].1 <= cands[0].1 * 1.15 {
+                let rival = cands[1].0;
+                let has_owner = by_number
+                    .get(&rival)
+                    .and_then(|o| o.first())
+                    .is_some_and(|&(bp, bd)| bp != pi && bd < cands[1].1 * 0.92);
+                if !has_owner {
+                    ambiguous_p.insert(pi);
+                }
+            }
+        }
+        for (&ni, owners) in &by_number {
+            if owners.len() >= 2 && owners[1].1 <= owners[0].1 * 1.15 {
+                let rival = owners[1].0;
+                let has_num = by_prefix
+                    .get(&rival)
+                    .and_then(|c| c.first())
+                    .is_some_and(|&(bn, bd)| bn != ni && bd < owners[1].1 * 0.92);
+                if !has_num {
+                    ambiguous_n.insert(ni);
+                }
+            }
+        }
+
+        edges.sort_by(|a, b| {
+            a.2.partial_cmp(&b.2)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+
+        let mut used_p: HashSet<usize> = HashSet::new();
+        let mut used_n: HashSet<usize> = HashSet::new();
+        for (pi, ni, _) in edges {
+            if ambiguous_p.contains(&pi)
+                || ambiguous_n.contains(&ni)
+                || used_p.contains(&pi)
+                || used_n.contains(&ni)
+            {
                 continue;
             }
-            let (pi, _) = prefs[0];
+            used_p.insert(pi);
+            used_n.insert(ni);
+
             let (p_ent_idx, ref p_txt, px, py) = prefixes[pi];
             let (_, ref n_txt, nx, ny) = numbers[ni];
             let joined = format!("{p_txt}-{n_txt}");
             let tag = if p_txt.contains('/') {
                 joined
+            } else if let Some((t, _)) = crate::pdf::whole_word_tag(&joined) {
+                t
             } else if let Ok(parsed) = pid_isa::parse_tag(&joined) {
                 parsed.full_code()
             } else {
@@ -1304,6 +1428,38 @@ mod tests {
         assert!(
             tags.contains(&"XS-2410C-15"),
             "faltou XS-2410C-15 em {tags:?}"
+        );
+    }
+
+    #[test]
+    fn dxf_extracts_mtext_multiline_and_dense_touching_bubbles() {
+        let dxf = "0\nSECTION\n2\nENTITIES\n\
+            0\nMTEXT\n8\nINSTR\n10\n50.0\n20\n200.0\n1\n{\\fSimplex|b0;PI}\\P1211-05\n\
+            0\nMTEXT\n8\nINSTR\n10\n80.0\n20\n200.0\n1\nPSV\\P2482\\P01A\n\
+            0\nTEXT\n8\nINSTR\n10\n150.0\n20\n200.0\n1\n10-PIT-1211-07\n\
+            0\nTEXT\n8\nDCS\n10\n200.0\n20\n105.0\n1\nFIC\n\
+            0\nTEXT\n8\nDCS\n10\n200.0\n20\n98.0\n1\n1211-11A\n\
+            0\nTEXT\n8\nDCS\n10\n209.0\n20\n105.0\n1\nFI\n\
+            0\nTEXT\n8\nDCS\n10\n209.0\n20\n98.0\n1\n1211-11B\n\
+            0\nENDSEC\n0\nEOF\n";
+        let project = parse_dxf("dense.dxf", dxf).expect("deve extrair MTEXT e bolhas densas");
+        let tags: Vec<&str> = project.instruments.iter().map(|i| i.tag.as_str()).collect();
+        for expected in [
+            "PI-1211-05",
+            "PSV-2482-01A",
+            "10-PIT-1211-07",
+            "FIC-1211-11A",
+            "FI-1211-11B",
+        ] {
+            assert!(tags.contains(&expected), "faltou {expected} em {tags:?}");
+        }
+        assert_eq!(
+            infer_isa_hmi_function("10-PIT-1211-07").as_deref(),
+            Some("10-PI-1211-07")
+        );
+        assert_eq!(
+            infer_isa_default_unit("10-PIT-1211-07", &Catalog::default()).as_deref(),
+            Some("barg")
         );
     }
 }
