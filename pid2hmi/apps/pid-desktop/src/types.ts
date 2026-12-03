@@ -83,6 +83,26 @@ export interface OrphanTag {
   missing_in_registry: boolean;
 }
 
+export interface HmiComplianceReport {
+  profile_id: string;
+  document_number: string;
+  revision: string;
+  data_bound_objects: number;
+  max_data_bound_objects: number;
+  estimated_total_objects: number;
+  max_total_objects: number;
+  estimated_groups: number;
+  max_groups_and_embedded_shapes: number;
+  tagnames_over_max: string[];
+  tagnames_over_recommended: string[];
+  non_whitelisted_units: string[];
+  missing_eu_count: number;
+  safety_actuators_neutralized: number;
+  detected_areas: string[];
+  display_name_valid: boolean;
+  compliant: boolean;
+}
+
 export interface QualityReport {
   total: number;
   accepted: number;
@@ -93,6 +113,7 @@ export interface QualityReport {
   orphans: OrphanTag[];
   orphans_missing_in_registry: number;
   unit_conflicts: UnitConflict[];
+  uaru_compliance?: HmiComplianceReport;
 }
 
 export interface CadTextItem {
@@ -129,6 +150,22 @@ export type SourcePreviewPayload =
       data_base64: string;
     };
 
+export interface PreviewOccurrence {
+  page: number;
+  bbox: [number, number, number, number];
+}
+
+export interface PdfDiagnostics {
+  page_count: number;
+  text_words: number;
+  annotation_words: number;
+  total_paths: number;
+  short_paths: number;
+  hybrid_outlined_pages: number[];
+  outlined_pages: number[];
+  scanned_pages: number[];
+}
+
 export interface PreviewItem {
   index: number;
   tag: string;
@@ -143,6 +180,7 @@ export interface PreviewItem {
   y: number;
   page: number | null;
   bbox: [number, number, number, number] | null;
+  occurrences?: PreviewOccurrence[];
 }
 
 export interface PreviewData {
@@ -152,6 +190,7 @@ export interface PreviewData {
   items: PreviewItem[];
   has_source_preview: boolean;
   source_kind: string;
+  pdf_diagnostics?: PdfDiagnostics | null;
 }
 
 export type TagStatus = "Active" | "Inactive" | "Struck" | "Future" | { Custom: string };
@@ -226,6 +265,8 @@ export type SmartImportResult =
   | { kind: "reference_loaded"; snapshot: AppSnapshot; summary_pt: string; summary_en: string };
 
 export type ExportTarget =
+  | "experion_4k_pivision_zip"
+  | "experion_4k_svg"
   | "fuxa_svg"
   | "normalized_hmi_svg"
   | "pi_vision_static"
@@ -236,6 +277,67 @@ export type ExportTarget =
   | "joint_js_json"
   | "conference_report"
   | "project_json";
+
+export interface OverlapWarning {
+  a_id: string;
+  b_id: string;
+  area_px2: number;
+}
+
+export interface LayoutAudit {
+  iterations: number;
+  resolved_count: number;
+  residual_overlaps: OverlapWarning[];
+}
+
+export interface OverlayBox {
+  tag: string;
+  kind: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pi_vision_x: number;
+  pi_vision_y: number;
+  pi_vision_width: number;
+  pi_vision_height: number;
+  unit: string;
+  alarms: string[];
+  is_psd: boolean;
+}
+
+export interface OverlayManifest {
+  doc_number: string;
+  revision: string;
+  title: string;
+  primary_tag: string;
+  canvas_width: number;
+  canvas_height: number;
+  pi_vision_width: number;
+  pi_vision_height: number;
+  pi_vision_scale: number;
+  overlays: OverlayBox[];
+}
+
+export interface ExperionPreviewDto {
+  svg: string;
+  layout_audit: LayoutAudit;
+  overlay_manifest: OverlayManifest;
+  is_golden_demo: boolean;
+}
+
+export interface PipelineProgress {
+  stage: "ingest" | "extract" | "layout" | "collision_check" | "render_svg" | "export_png_zip";
+  percent: number;
+  message: string;
+}
+
+export interface VlmConfigInput {
+  endpoint_url: string;
+  api_key: string;
+  model: string;
+  timeout_secs?: number;
+}
 
 export interface ExportTargetInfo {
   id: ExportTarget;

@@ -39,6 +39,15 @@ enum Commands {
         #[arg(short, long)]
         output: String,
     },
+    /// Gera pacote Experion PKS 4K + AVEVA PI Vision (.zip: SVG 4K + PNG 4K + PNG 3072x1806 + JSON)
+    Experion {
+        /// Arquivo JSON de HmiModel ou PDF de entrada (omitir para usar fixture golden PBE-1210B)
+        #[arg(short, long)]
+        input: Option<String>,
+        /// Caminho do arquivo .zip de saída
+        #[arg(short, long, default_value = "PBE-1210B_Experion_PIVision_Bundle.zip")]
+        output: String,
+    },
 }
 
 fn main() -> Result<()> {
@@ -105,6 +114,45 @@ fn main() -> Result<()> {
                 model,
                 output,
                 report.coverage_percent()
+            );
+        }
+        Commands::Experion { input, output } => {
+            let model = match input {
+                Some(ref p) if p.to_ascii_lowercase().ends_with(".json") => {
+                    let raw = std::fs::read_to_string(p)?;
+                    serde_json::from_str::<pid_pipeline::HmiModel>(&raw)?
+                }
+                Some(ref p) => {
+                    let ingest = pid_pipeline::ingest_pid_file(
+                        Path::new(p),
+                        &pid_pipeline::IngestConfig::default(),
+                    )?;
+                    let title = Path::new(p)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("PID2HMI");
+                    pid_pipeline::extract_offline_from_ingest(&ingest, title).0
+                }
+                None => pid_pipeline::sample_pbe_1210b_model(),
+            };
+            let stem = if model.metadata.primary_tag.trim().is_empty() {
+                "PID2HMI"
+            } else {
+                model.metadata.primary_tag.as_str()
+            };
+            let (_plan, audit, rendered) = pid_pipeline::render_model_preview_sync(&model)?;
+            let bundle = pid_pipeline::export_all_artifacts(
+                stem,
+                &rendered.svg,
+                &rendered.overlay_manifest,
+            )?;
+            std::fs::write(&output, &bundle.zip_bytes)?;
+            println!(
+                "Experion 4K ZIP: {} ({} bytes, {} overlays PI Vision, {} colisoes residuais)",
+                output,
+                bundle.zip_bytes.len(),
+                rendered.overlay_manifest.overlays.len(),
+                audit.residual_overlaps.len()
             );
         }
     }

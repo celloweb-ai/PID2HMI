@@ -316,6 +316,20 @@ export function App() {
                   setSnapshot(await api.updateInstrument(input));
                 });
               }}
+              onLoadPbeDemo={async () => {
+                await runAction(async () => {
+                  const next = await api.loadPbe1210bDemo();
+                  setSnapshot(next);
+                  notify(
+                    "success",
+                    tr(
+                      lang,
+                      "Fixture golden PBE-1210B carregada (12 instrumentos, 15 válvulas, 8 conectores).",
+                      "Golden PBE-1210B fixture loaded (12 instruments, 15 valves, 8 connectors)."
+                    )
+                  );
+                });
+              }}
               onNavigate={setNav}
               dark={dark}
               lang={lang}
@@ -333,6 +347,33 @@ export function App() {
                     setSnapshot(await api.getState());
                     notify("success", `${tr(lang, "Exportado", "Exported")}: ${summary}`);
                   }
+                });
+              }}
+              onExportExperionZip={async (acceptedOnly, vlmConfig, pdfiumDir) => {
+                await runAction(async () => {
+                  const summary = await api.exportExperionPipelineZip(
+                    acceptedOnly,
+                    vlmConfig,
+                    pdfiumDir
+                  );
+                  if (summary) {
+                    setSnapshot(await api.getState());
+                    notify("success", `${tr(lang, "Pacote 4K gerado", "4K bundle exported")}: ${summary}`);
+                  }
+                });
+              }}
+              onLoadPbeDemo={async () => {
+                await runAction(async () => {
+                  const next = await api.loadPbe1210bDemo();
+                  setSnapshot(next);
+                  notify(
+                    "success",
+                    tr(
+                      lang,
+                      "Fixture golden PBE-1210B carregada para exportação Experion PKS 4K.",
+                      "Golden PBE-1210B fixture loaded for Experion PKS 4K export."
+                    )
+                  );
                 });
               }}
               onNavigate={setNav}

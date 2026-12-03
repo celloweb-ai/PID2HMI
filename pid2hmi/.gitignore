@@ -2,5 +2,6 @@
 *.svg
 *.csv
 *.json
+!crates/pid-tags/assets/uaru_rules.json
 *.mim
 target/

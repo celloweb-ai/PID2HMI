@@ -2,12 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppSnapshot,
   ColumnMapping,
+  ExperionPreviewDto,
   ExportTarget,
   SmartImportResult,
   SourcePreviewPayload,
   StaticMetadata,
   UpdateInstrumentInput,
   UpsertTagInput,
+  VlmConfigInput,
   XlsxInspectDto,
 } from "./types";
 
@@ -60,6 +62,19 @@ export const api = {
   pickAndLoadUnits: () => call<AppSnapshot | null>("pick_and_load_units"),
   exportProject: (target: ExportTarget, acceptedOnly: boolean, includeMetadata: boolean) =>
     call<string | null>("export_project", { target, acceptedOnly, includeMetadata }),
+  renderExperion4kPreview: (useGoldenDemo = false, acceptedOnly = true) =>
+    call<ExperionPreviewDto>("render_experion_4k_preview", { useGoldenDemo, acceptedOnly }),
+  loadPbe1210bDemo: () => call<AppSnapshot>("load_pbe_1210b_demo"),
+  exportExperionPipelineZip: (
+    acceptedOnly: boolean,
+    vlmConfig: VlmConfigInput | null,
+    pdfiumDir: string | null
+  ) =>
+    call<string | null>("export_experion_pipeline_zip", {
+      acceptedOnly,
+      vlmConfig,
+      pdfiumDir,
+    }),
   pickAndImportXlsxSmart: (forceManualMapping = false) =>
     call<SmartImportResult | null>("pick_and_import_xlsx_smart", { forceManualMapping }),
   switchXlsxSheet: (sheetName: string) =>

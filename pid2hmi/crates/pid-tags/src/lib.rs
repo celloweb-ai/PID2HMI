@@ -16,6 +16,7 @@ pub mod mapping;
 pub mod model;
 pub mod screen_gen;
 pub mod storage;
+pub mod uaru_rules;
 pub mod validation;
 
 pub use error::{Result, TagDbError};
@@ -32,10 +33,13 @@ pub use model::{
     TagStatus,
 };
 pub use screen_gen::{
-    build_screen_from_tags, render_normalized_screen_svg, AlarmIndicator, AlarmSeverity,
-    NormalizedScreenModel, NormalizedTagFaceplate,
+    build_screen_from_tags, render_normalized_screen_svg, render_uaru_screen_svg, AlarmIndicator,
+    AlarmSeverity, NormalizedScreenModel, NormalizedTagFaceplate,
 };
 pub use storage::{default_database_path, load_database, save_database};
+pub use uaru_rules::{
+    default_uaru_rules, HmiComplianceReport, UaruRules, EMBEDDED_UARU_RULES_JSON,
+};
 pub use validation::{
     canonical_tag_key, validate_alarm_consistency, validate_tag_record, ValidationConfig,
 };

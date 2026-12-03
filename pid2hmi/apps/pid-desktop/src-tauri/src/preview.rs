@@ -85,6 +85,12 @@ pub struct SourceBackdrop {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct PreviewOccurrence {
+    pub page: usize,
+    pub bbox: [f64; 4],
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct PreviewItem {
     pub index: usize,
     pub tag: String,
@@ -99,8 +105,10 @@ pub struct PreviewItem {
     pub y: f64,
     /// Página (1-indexed) quando extraído de PDF ou imagem OCR.
     pub page: Option<usize>,
-    /// Caixa delimitadora `[x0, y0, x1, y1]` em coordenadas do documento original (pt em PDF, px em imagem).
+    /// Caixa delimitadora principal `[x0, y0, x1, y1]` em coordenadas do documento original (pt em PDF, px em imagem).
     pub bbox: Option<[f64; 4]>,
+    /// Todas as ocorrências espaciais desta tag no documento original (para destacar duplicatas na planta).
+    pub occurrences: Vec<PreviewOccurrence>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -111,6 +119,8 @@ pub struct PreviewData {
     pub items: Vec<PreviewItem>,
     pub has_source_preview: bool,
     pub source_kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_diagnostics: Option<crate::pdf::PdfDiagnostics>,
 }
 
 /// Constrói a prévia vetorial SVG de um desenho DXF/DWG (`acadrust`), preservando proporção
@@ -253,8 +263,14 @@ pub fn build_pdf_source_preview(path: &Path) -> Result<SourceBackdrop, String> {
         let (x0, y0, x1, y1) = doc
             .get_page_media_box(idx)
             .unwrap_or((0.0, 0.0, 842.0, 595.0));
-        let w = f64::from((x1 - x0).abs()).max(1.0);
-        let h = f64::from((y1 - y0).abs()).max(1.0);
+        let raw_w = f64::from((x1 - x0).abs()).max(1.0);
+        let raw_h = f64::from((y1 - y0).abs()).max(1.0);
+        let rot = doc.get_page_rotation(idx).unwrap_or(0).rem_euclid(360);
+        let (w, h) = if rot == 90 || rot == 270 {
+            (raw_h, raw_w)
+        } else {
+            (raw_w, raw_h)
+        };
         pages.push([w, h]);
     }
     let file_name = path
@@ -322,7 +338,11 @@ pub fn build_image_source_preview(path: &Path) -> Result<SourceBackdrop, String>
 
 /// Constrói posições dos instrumentos alinhadas ao documento original (CAD / PDF / Imagem)
 /// ou em grade normalizada ISA-101 quando não há documento fonte.
-pub fn build_preview_data(project: &Project, backdrop: &SourceBackdrop) -> PreviewData {
+pub fn build_preview_data(
+    project: &Project,
+    backdrop: &SourceBackdrop,
+    pdf_diagnostics: Option<&crate::pdf::PdfDiagnostics>,
+) -> PreviewData {
     let (has_source_preview, source_kind, vp_w, vp_h) = match &backdrop.payload {
         SourcePreviewPayload::None => (false, "none".to_string(), VIEWPORT_W, VIEWPORT_H),
         SourcePreviewPayload::CadVector { width, height, .. } => {
@@ -348,6 +368,7 @@ pub fn build_preview_data(project: &Project, backdrop: &SourceBackdrop) -> Previ
             items: Vec::new(),
             has_source_preview,
             source_kind,
+            pdf_diagnostics: pdf_diagnostics.cloned(),
         };
     }
 
@@ -386,6 +407,14 @@ pub fn build_preview_data(project: &Project, backdrop: &SourceBackdrop) -> Previ
         let pdf_src = inst.pdf_sources.first();
         let page = pdf_src.map(|s| s.page);
         let bbox = pdf_src.map(|s| s.bbox);
+        let occurrences: Vec<PreviewOccurrence> = inst
+            .pdf_sources
+            .iter()
+            .map(|s| PreviewOccurrence {
+                page: s.page,
+                bbox: s.bbox,
+            })
+            .collect();
 
         let (x, y) = match (&backdrop.payload, backdrop.cad_transform) {
             (SourcePreviewPayload::CadVector { .. }, Some(tf)) => {
@@ -458,6 +487,7 @@ pub fn build_preview_data(project: &Project, backdrop: &SourceBackdrop) -> Previ
             y,
             page,
             bbox,
+            occurrences,
         });
     }
 
@@ -468,6 +498,7 @@ pub fn build_preview_data(project: &Project, backdrop: &SourceBackdrop) -> Previ
         items,
         has_source_preview,
         source_kind,
+        pdf_diagnostics: pdf_diagnostics.cloned(),
     }
 }
 

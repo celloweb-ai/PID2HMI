@@ -36,6 +36,7 @@ pid-dexpi = { path = "../../../crates/pid-dexpi" }
 pid-ocr = { path = "../../../crates/pid-ocr" }
 pid-report = { path = "../../../crates/pid-report" }
 pid-tags = { path = "../../../crates/pid-tags" }
+pid_pipeline = { path = "../../../crates/pid_pipeline" }
 hmi-core = { path = "../../../crates/hmi-core" }
 hmi-export-fuxa = { path = "../../../crates/hmi-export-fuxa" }
 hmi-export-pivision = { path = "../../../crates/hmi-export-pivision" }

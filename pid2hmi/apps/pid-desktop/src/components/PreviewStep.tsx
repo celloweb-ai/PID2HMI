@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type WheelEvent 
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   ChevronLeft,
@@ -13,13 +14,16 @@ import {
   FileText,
   Layers,
   Maximize2,
+  Sparkles,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { api, isTauriRuntime } from "../api";
 import type {
   ActiveNav,
   AppSnapshot,
+  ExperionPreviewDto,
   SourcePreviewPayload,
   UpdateInstrumentInput,
 } from "../types";
@@ -33,12 +37,13 @@ interface PreviewStepProps {
   selectedIndex: number | null;
   onSelectIndex: (idx: number | null) => void;
   onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
+  onLoadPbeDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   dark: boolean;
   lang: Lang;
 }
 
-type ViewMode = "overlay" | "source" | "hmi";
+type ViewMode = "overlay" | "source" | "hmi" | "experion4k";
 
 function base64ToUint8Array(b64: string): Uint8Array {
   const binary = atob(b64);
@@ -56,6 +61,7 @@ export function PreviewStep({
   selectedIndex,
   onSelectIndex,
   onUpdateInstrument,
+  onLoadPbeDemo,
   onNavigate,
   dark,
   lang,
@@ -72,17 +78,42 @@ export function PreviewStep({
   const [pdfRendering, setPdfRendering] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfPageDims, setPdfPageDims] = useState<[number, number] | null>(null);
+  const [dismissDiagBanner, setDismissDiagBanner] = useState(false);
+  const [experionPreview, setExperionPreview] = useState<ExperionPreviewDto | null>(null);
+  const [experionLoading, setExperionLoading] = useState(false);
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Reset pan/zoom/page when source file changes
+  // Reset pan/zoom/page/banner when source file changes
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setPdfPage(1);
     setPdfError(null);
+    setDismissDiagBanner(false);
   }, [snapshot.source_revision]);
+
+  // Fetch live 4K Honeywell Experion PKS SVG when Experion 4K mode is active
+  useEffect(() => {
+    if (viewMode !== "experion4k" || !isTauriRuntime()) return;
+    let cancelled = false;
+    setExperionLoading(true);
+    void api
+      .renderExperion4kPreview(false, false)
+      .then((dto) => {
+        if (!cancelled) setExperionPreview(dto);
+      })
+      .catch(() => {
+        if (!cancelled) setExperionPreview(null);
+      })
+      .finally(() => {
+        if (!cancelled) setExperionLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, snapshot.source_revision, snapshot.project.instruments.length]);
 
   // If user selected a tag on another PDF page, switch to that page automatically!
   useEffect(() => {
@@ -208,12 +239,24 @@ export function PreviewStep({
   const visibleItems = useMemo(() => {
     return preview.items.filter((item) => {
       if (hiddenLayers[item.layer]) return false;
-      if (sourcePreview.kind === "pdf_document" && item.page !== null) {
-        return item.page === pdfPage;
+      if (sourcePreview.kind === "pdf_document") {
+        if (item.occurrences && item.occurrences.length > 0) {
+          return item.occurrences.some((occ) => occ.page === pdfPage);
+        }
+        if (item.page !== null) {
+          return item.page === pdfPage;
+        }
       }
       return true;
     });
   }, [preview.items, hiddenLayers, sourcePreview.kind, pdfPage]);
+
+  const pdfDiag = preview.pdf_diagnostics ?? null;
+  const hasPdfDiagWarning =
+    Boolean(pdfDiag) &&
+    ((pdfDiag?.hybrid_outlined_pages.length ?? 0) > 0 ||
+      (pdfDiag?.outlined_pages.length ?? 0) > 0 ||
+      (pdfDiag?.scanned_pages.length ?? 0) > 0);
 
   const selected =
     selectedIndex !== null ? snapshot.project.instruments[selectedIndex] ?? null : null;
@@ -244,7 +287,7 @@ export function PreviewStep({
 
   const handleMouseUp = () => setDragging(false);
 
-  if (!hasAnything) {
+  if (!hasAnything && viewMode !== "experion4k") {
     return (
       <div className="flex h-full flex-col items-center justify-center p-8 text-center">
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
@@ -256,26 +299,38 @@ export function PreviewStep({
         <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
           {tr(
             lang,
-            "Arraste ou selecione um PDF, DXF, DWG ou imagem P&ID para visualizar o arquivo original com os tags sobrepostos.",
-            "Drag or choose a PDF, DXF, DWG, or P&ID image to view the original document with overlaid tags."
+            "Arraste ou selecione um PDF, DXF, DWG ou imagem P&ID para visualizar o arquivo original com os tags sobrepostos, ou carregue a fixture golden PBE-1210B.",
+            "Drag or choose a PDF, DXF, DWG, or P&ID image to view the original document with overlaid tags, or load the golden PBE-1210B fixture."
           )}
         </p>
-        <button
-          type="button"
-          onClick={() => onNavigate("import")}
-          className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
-        >
-          {tr(lang, "Abrir arquivo", "Open file")}
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate("import")}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+          >
+            {tr(lang, "Abrir arquivo", "Open file")}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void onLoadPbeDemo().then(() => setViewMode("experion4k"));
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+            {tr(lang, "Preview Experion 4K (PBE-1210B)", "Experion 4K Preview (PBE-1210B)")}
+          </button>
+        </div>
       </div>
     );
   }
 
   // Scale marker size proportionally to document size so markers stay readable on A0 PDFs & 4K scans
   const markerScale = Math.max(0.55, Math.min(2.4, Math.max(docW, docH) / 1100));
-  const showSourceLayer = hasSource && viewMode !== "hmi";
-  const showOverlayLayer = viewMode !== "source";
+  const showSourceLayer = hasSource && viewMode !== "hmi" && viewMode !== "experion4k";
+  const showOverlayLayer = viewMode !== "source" && viewMode !== "experion4k";
 
   const sourceBadge =
     sourcePreview.kind === "pdf_document"
@@ -331,30 +386,43 @@ export function PreviewStep({
             </button>
           </div>
 
-          {/* View Mode Switcher (Overlay / Original / HMI) */}
-          {hasSource && (
-            <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-[11px] dark:bg-slate-900">
-              {(
-                [
-                  ["overlay", tr(lang, "Original + Tags", "Original + Tags")],
-                  ["source", tr(lang, "Somente Original", "Original Only")],
-                  ["hmi", tr(lang, "Somente HMI", "HMI Only")],
-                ] as Array<[ViewMode, string]>
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setViewMode(mode)}
-                  className={`rounded-md px-2.5 py-1 font-medium transition ${
-                    viewMode === mode
-                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
-                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          {/* View Mode Switcher (Overlay / Original / HMI / Experion 4K) */}
+          <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-[11px] dark:bg-slate-900">
+            {(
+              [
+                ...(hasSource
+                  ? ([
+                      ["overlay", tr(lang, "Original + Tags", "Original + Tags")],
+                      ["source", tr(lang, "Somente Original", "Original Only")],
+                    ] as Array<[ViewMode, string]>)
+                  : []),
+                ["hmi", tr(lang, "Somente HMI", "HMI Only")],
+                ["experion4k", tr(lang, "Experion 4K (PI Vision)", "Experion 4K (PI Vision)")],
+              ] as Array<[ViewMode, string]>
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setViewMode(mode)}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  viewMode === mode
+                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {viewMode === "experion4k" && experionPreview && (
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/15 px-2.5 py-1 font-mono-tech text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              {experionPreview.overlay_manifest.canvas_width}×
+              {experionPreview.overlay_manifest.canvas_height} ·{" "}
+              {experionPreview.overlay_manifest.overlays.length} overlays ·{" "}
+              {experionPreview.layout_audit.residual_overlaps.length}{" "}
+              {tr(lang, "colisões", "overlaps")}
+            </span>
           )}
 
           {/* Opacity Slider when Original is visible */}
@@ -441,6 +509,51 @@ export function PreviewStep({
         </div>
       )}
 
+      {/* Hybrid SHX / Outlined / Scanned PDF Diagnostic Banner */}
+      {hasPdfDiagWarning && pdfDiag && !dismissDiagBanner && (
+        <div className="flex items-start justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            <div>
+              <p className="font-semibold">
+                {pdfDiag.hybrid_outlined_pages.length > 0
+                  ? tr(
+                      lang,
+                      `PDF híbrido CAD detectado (${pdfDiag.text_words + pdfDiag.annotation_words} palavras textuais · ${pdfDiag.short_paths.toLocaleString()} traços vetoriais curtos)`,
+                      `Hybrid CAD PDF detected (${pdfDiag.text_words + pdfDiag.annotation_words} text words · ${pdfDiag.short_paths.toLocaleString()} short vector strokes)`
+                    )
+                  : pdfDiag.outlined_pages.length > 0
+                    ? tr(
+                        lang,
+                        `Texto traçado em curvas detectado (${pdfDiag.short_paths.toLocaleString()} traços vetoriais curtos)`,
+                        `Outlined vector text detected (${pdfDiag.short_paths.toLocaleString()} short vector strokes)`
+                      )
+                    : tr(
+                        lang,
+                        "Página escaneada / imagem detectada neste PDF",
+                        "Scanned / image page detected in this PDF"
+                      )}
+              </p>
+              <p className="mt-0.5 text-[11px] opacity-90">
+                {tr(
+                  lang,
+                  "Parte dos instrumentos foi desenhada em fonte CAD SHX convertida em curvas (sem camada de texto pesquisável). Para extrair 100% dos elementos: exporte o PDF com PDFSHX=1 ou fonte TrueType, importe o arquivo DXF/DWG original ou utilize OCR.",
+                  "Part of the instrument text was plotted as outlined CAD SHX vector strokes without searchable text. To extract 100% of elements: export the PDF with PDFSHX=1 or TrueType fonts, import the original DXF/DWG, or use OCR."
+                )}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissDiagBanner(true)}
+            className="rounded p-1 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+            title={tr(lang, "Fechar aviso", "Dismiss notice")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Interactive Document + Overlay Viewport */}
       <div
         onWheel={handleWheel}
@@ -457,10 +570,36 @@ export function PreviewStep({
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
             transformOrigin: "center center",
-            aspectRatio: `${docW} / ${docH}`,
+            aspectRatio: viewMode === "experion4k" ? "16 / 9" : `${docW} / ${docH}`,
           }}
           className="relative max-h-[92%] max-w-[94%] shadow-2xl"
         >
+          {/* 0. Native 4K Honeywell Experion PKS / ISA-101 Static PI Vision SVG */}
+          {viewMode === "experion4k" && (
+            <div className="flex h-full w-full items-center justify-center rounded bg-[#C0C0C0]">
+              {experionLoading ? (
+                <div className="rounded-lg bg-slate-900/80 px-4 py-2 text-xs font-semibold text-white">
+                  {tr(lang, "Gerando SVG 4K Experion PKS...", "Generating Experion PKS 4K SVG...")}
+                </div>
+              ) : experionPreview ? (
+                <img
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(experionPreview.svg)}`}
+                  alt="Experion PKS 4K HMI"
+                  draggable={false}
+                  className="block h-full w-full rounded object-contain"
+                />
+              ) : (
+                <div className="rounded-lg bg-slate-900/80 px-4 py-2 text-xs text-slate-200">
+                  {tr(
+                    lang,
+                    "Execute no app desktop Tauri para visualizar o SVG 4K gerado pelo motor Rust.",
+                    "Run inside the Tauri desktop app to preview the Rust-generated 4K SVG."
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 1. PDF Original Backdrop (offline pdfjs-dist HiDPI Canvas) */}
           {sourcePreview.kind === "pdf_document" && showSourceLayer && (
             <canvas
@@ -482,6 +621,7 @@ export function PreviewStep({
           )}
 
           {/* 3. Unified SVG Layer: CAD Vector Backdrop + Interactive Instrument Overlay */}
+          {viewMode !== "experion4k" && (
           <svg
             viewBox={`0 0 ${docW} ${docH}`}
             className={`${
@@ -491,17 +631,55 @@ export function PreviewStep({
                 : "block h-full w-full rounded"
             }`}
           >
-            {/* Neutral ISA-101 frame when showing HMI-only or CAD Vector */}
+            {/* Neutral UARU ASM Silver (#C0C0C0) frame when showing converted HMI-only view, or neutral backdrop for CAD Vector */}
             {(!showSourceLayer || sourcePreview.kind === "cad_vector") && (
-              <rect
-                x="0"
-                y="0"
-                width={docW}
-                height={docH}
-                fill={dark ? "#111927" : "#f8fafc"}
-                stroke={dark ? "#263245" : "#cbd5e1"}
-                strokeWidth={Math.max(1, markerScale)}
-              />
+              <>
+                <rect
+                  x="0"
+                  y="0"
+                  width={docW}
+                  height={docH}
+                  fill={
+                    viewMode === "hmi" || !hasSource
+                      ? "#C0C0C0"
+                      : dark
+                        ? "#111927"
+                        : "#f8fafc"
+                  }
+                  stroke={
+                    viewMode === "hmi" || !hasSource
+                      ? "#5F5F5F"
+                      : dark
+                        ? "#263245"
+                        : "#cbd5e1"
+                  }
+                  strokeWidth={Math.max(1, markerScale)}
+                />
+                {(viewMode === "hmi" || !hasSource) && (
+                  <g>
+                    <rect
+                      x="0"
+                      y="0"
+                      width={docW}
+                      height={Math.max(26, 28 * markerScale)}
+                      fill="#DDDDDD"
+                      stroke="#5F5F5F"
+                      strokeWidth={Math.max(0.8, 0.9 * markerScale)}
+                    />
+                    <text
+                      x={docW * 0.5}
+                      y={Math.max(17, 18.5 * markerScale)}
+                      textAnchor="middle"
+                      fontFamily="Arial, 'Liberation Sans', sans-serif"
+                      fontSize={Math.max(10, 11.5 * markerScale)}
+                      fontWeight="700"
+                      fill="#000000"
+                    >
+                      {snapshot.project.name || "PID2HMI"} · UARU ASM Silver / ISA-101 (4103-50-6200-G18-0007-001 Rev AB1)
+                    </text>
+                  </g>
+                )}
+              </>
             )}
 
             {/* Real CAD Vector Geometry (DXF / DWG lines, polylines, circles, labels) */}
@@ -546,7 +724,7 @@ export function PreviewStep({
               </g>
             )}
 
-            {/* Interactive Detected Instrument Overlay (exact PDF/OCR boxes + ISA-101 bubbles) */}
+            {/* Interactive Detected Instrument Overlay (exact PDF/OCR boxes + UARU ASM/ISA-101 HMI symbols) */}
             {showOverlayLayer &&
               visibleItems.map((item) => {
                 const isSelected = item.index === selectedIndex;
@@ -559,16 +737,40 @@ export function PreviewStep({
                 const displayLabel = item.function || item.tag;
                 const [topPart, ...rest] = displayLabel.split("-");
                 const bottomPart = rest.join("-");
+                const prefixUpper = topPart.toUpperCase();
+                const safetyActuator =
+                  prefixUpper === "ESDV" ||
+                  prefixUpper === "ESV" ||
+                  prefixUpper === "BDV" ||
+                  prefixUpper === "UZ"
+                    ? "ESD"
+                    : prefixUpper === "SDV" || prefixUpper === "XV"
+                      ? "PSD"
+                      : prefixUpper.startsWith("FGS") ||
+                          ["PGD", "H2S", "O2", "H2", "CO2", "FD", "OPGD", "UGD", "GA", "PB"].includes(
+                            prefixUpper
+                          )
+                        ? "FGS"
+                        : null;
+                const isUaruHmiView = viewMode === "hmi" || !hasSource;
 
-                // For PDF & Image documents with exact bounding boxes, draw a crisp highlight box + tag pill!
+                // For PDF & Image documents with exact bounding boxes, highlight EVERY occurrence on the active page!
+                const pageBoxes: [number, number, number, number][] =
+                  item.occurrences && item.occurrences.length > 0
+                    ? item.occurrences
+                        .filter(
+                          (occ) => sourcePreview.kind !== "pdf_document" || occ.page === pdfPage
+                        )
+                        .map((occ) => occ.bbox)
+                    : item.bbox
+                      ? [item.bbox]
+                      : [];
+
                 if (
-                  item.bbox &&
+                  pageBoxes.length > 0 &&
                   (sourcePreview.kind === "pdf_document" || sourcePreview.kind === "raster_image") &&
                   viewMode === "overlay"
                 ) {
-                  const [x0, y0, x1, y1] = item.bbox;
-                  const bw = Math.max(12, x1 - x0);
-                  const bh = Math.max(10, y1 - y0);
                   const pad = 2.5 * markerScale;
                   return (
                     <g
@@ -580,48 +782,75 @@ export function PreviewStep({
                       }}
                       className="cursor-pointer"
                     >
-                      <rect
-                        x={x0 - pad}
-                        y={y0 - pad}
-                        width={bw + pad * 2}
-                        height={bh + pad * 2}
-                        rx={3 * markerScale}
-                        fill={strokeColor}
-                        fillOpacity={isSelected ? 0.3 : 0.16}
-                        stroke={isSelected ? "#38bdf8" : strokeColor}
-                        strokeWidth={(isSelected ? 2.4 : 1.3) * markerScale}
-                      />
-                      {/* Compact floating label pill above the detected tag */}
-                      <g transform={`translate(${x0 - pad}, ${Math.max(12, y0 - pad - 11 * markerScale)})`}>
-                        <rect
-                          x="0"
-                          y="0"
-                          width={Math.max(44, (displayLabel.length + (item.unit ? item.unit.length + 3 : 0)) * 5.2) * markerScale}
-                          height={10.5 * markerScale}
-                          rx={2.5 * markerScale}
-                          fill="#0f172a"
-                          fillOpacity="0.88"
-                          stroke={strokeColor}
-                          strokeWidth={0.7 * markerScale}
-                        />
-                        <text
-                          x={3 * markerScale}
-                          y={7.6 * markerScale}
-                          fontSize={6.8 * markerScale}
-                          fontWeight="700"
-                          fontFamily="ui-monospace, monospace"
-                          fill="#f8fafc"
-                        >
-                          {displayLabel}
-                          {item.unit ? ` [${item.unit}]` : ""}
-                        </text>
-                      </g>
+                      {pageBoxes.map(([x0, y0, x1, y1], occIdx) => {
+                        const bw = Math.max(12, x1 - x0);
+                        const bh = Math.max(10, y1 - y0);
+                        return (
+                          <g key={occIdx}>
+                            <rect
+                              x={x0 - pad}
+                              y={y0 - pad}
+                              width={bw + pad * 2}
+                              height={bh + pad * 2}
+                              rx={3 * markerScale}
+                              fill={strokeColor}
+                              fillOpacity={isSelected ? 0.3 : 0.16}
+                              stroke={isSelected ? "#38bdf8" : strokeColor}
+                              strokeWidth={(isSelected ? 2.4 : 1.3) * markerScale}
+                            />
+                            {/* Compact floating label pill above the detected tag */}
+                            <g
+                              transform={`translate(${x0 - pad}, ${Math.max(12, y0 - pad - 11 * markerScale)})`}
+                            >
+                              <rect
+                                x="0"
+                                y="0"
+                                width={
+                                  Math.max(
+                                    44,
+                                    (displayLabel.length + (item.unit ? item.unit.length + 3 : 0)) *
+                                      5.2
+                                  ) * markerScale
+                                }
+                                height={10.5 * markerScale}
+                                rx={2.5 * markerScale}
+                                fill="#0f172a"
+                                fillOpacity={occIdx === 0 ? "0.88" : "0.74"}
+                                stroke={strokeColor}
+                                strokeWidth={0.7 * markerScale}
+                              />
+                              <text
+                                x={3 * markerScale}
+                                y={7.6 * markerScale}
+                                fontSize={6.8 * markerScale}
+                                fontWeight="700"
+                                fontFamily="ui-monospace, monospace"
+                                fill="#f8fafc"
+                              >
+                                {displayLabel}
+                                {item.unit ? ` [${item.unit}]` : ""}
+                              </text>
+                            </g>
+                          </g>
+                        );
+                      })}
                     </g>
                   );
                 }
 
-                // ISA-101 Instrument Bubble (CAD vector overlay & HMI-only schematic view)
+                // UARU ASM Silver / ISA-101 Instrument Symbol (HMI converted view & CAD vector overlay)
                 const r = 19 * markerScale;
+                const hmiStroke = isSelected ? "#0284c7" : isUaruHmiView ? "#5F5F5F" : strokeColor;
+                const hmiFill = isUaruHmiView
+                  ? safetyActuator
+                    ? "#CECECE"
+                    : "#DCDCDC"
+                  : dark
+                    ? "#162033"
+                    : "#ffffff";
+                const hmiFont = isUaruHmiView
+                  ? "Arial, 'Liberation Sans', sans-serif"
+                  : "ui-monospace, monospace";
                 return (
                   <g
                     key={`${item.tag}-${item.index}`}
@@ -637,33 +866,34 @@ export function PreviewStep({
                       <circle
                         r={r * 1.32}
                         fill="none"
-                        stroke="#38bdf8"
-                        strokeWidth={2 * markerScale}
+                        stroke="#0284c7"
+                        strokeWidth={1.6 * markerScale}
                         strokeDasharray={`${4 * markerScale} ${3 * markerScale}`}
                       />
                     )}
                     <circle
                       r={r}
-                      fill={dark ? "#162033" : "#ffffff"}
-                      fillOpacity={0.94}
-                      stroke={strokeColor}
-                      strokeWidth={(isSelected ? 2.4 : 1.7) * markerScale}
+                      fill={hmiFill}
+                      fillOpacity={isUaruHmiView ? 1 : 0.94}
+                      stroke={hmiStroke}
+                      strokeWidth={(isSelected ? 2.2 : 1.5) * markerScale}
                     />
                     <line
                       x1={-r * 0.94}
                       y1="0"
                       x2={r * 0.94}
                       y2="0"
-                      stroke={dark ? "#334155" : "#cbd5e1"}
-                      strokeWidth={0.8 * markerScale}
+                      stroke={isUaruHmiView ? "#5F5F5F" : dark ? "#334155" : "#cbd5e1"}
+                      strokeWidth={0.9 * markerScale}
+                      strokeDasharray={isUaruHmiView ? `${3 * markerScale} ${2 * markerScale}` : undefined}
                     />
                     <text
                       y={-3.5 * markerScale}
                       textAnchor="middle"
                       fontSize={7.8 * markerScale}
                       fontWeight="700"
-                      fontFamily="ui-monospace, monospace"
-                      fill={dark ? "#f1f5f9" : "#0f172a"}
+                      fontFamily={hmiFont}
+                      fill={isUaruHmiView ? "#808080" : dark ? "#f1f5f9" : "#0f172a"}
                     >
                       {topPart.slice(0, 7)}
                     </text>
@@ -671,41 +901,65 @@ export function PreviewStep({
                       y={9.2 * markerScale}
                       textAnchor="middle"
                       fontSize={6.8 * markerScale}
-                      fontFamily="ui-monospace, monospace"
-                      fill={dark ? "#94a3b8" : "#475569"}
+                      fontFamily={hmiFont}
+                      fill={isUaruHmiView ? "#000000" : dark ? "#94a3b8" : "#475569"}
                     >
                       {bottomPart.slice(0, 9)}
                     </text>
+                    {isUaruHmiView && safetyActuator && (
+                      <g transform={`translate(0, ${-r - 8 * markerScale})`}>
+                        <rect
+                          x={-15 * markerScale}
+                          y={-6 * markerScale}
+                          width={30 * markerScale}
+                          height={11 * markerScale}
+                          fill="#CECECE"
+                          stroke="#5F5F5F"
+                          strokeWidth={0.8 * markerScale}
+                        />
+                        <text
+                          y={2.4 * markerScale}
+                          textAnchor="middle"
+                          fontSize={6.5 * markerScale}
+                          fontWeight="700"
+                          fontFamily={hmiFont}
+                          fill="#000000"
+                        >
+                          {safetyActuator}
+                        </text>
+                      </g>
+                    )}
                     {item.unit && (
                       <g transform={`translate(0, ${r + 8 * markerScale})`}>
                         <rect
-                          x={-20 * markerScale}
+                          x={-22 * markerScale}
                           y={-6 * markerScale}
-                          width={40 * markerScale}
+                          width={44 * markerScale}
                           height={11.5 * markerScale}
-                          rx={3 * markerScale}
-                          fill={dark ? "#0f172a" : "#e2e8f0"}
-                          stroke={dark ? "#334155" : "#cbd5e1"}
-                          strokeWidth={0.7 * markerScale}
+                          rx={isUaruHmiView ? 0 : 3 * markerScale}
+                          fill={isUaruHmiView ? "#DDDDDD" : dark ? "#0f172a" : "#e2e8f0"}
+                          stroke={isUaruHmiView ? "#5F5F5F" : dark ? "#334155" : "#cbd5e1"}
+                          strokeWidth={0.75 * markerScale}
                         />
                         <text
                           y={2.5 * markerScale}
                           textAnchor="middle"
                           fontSize={6.8 * markerScale}
-                          fontFamily="ui-monospace, monospace"
-                          fill={dark ? "#38bdf8" : "#0369a1"}
+                          fontFamily={hmiFont}
+                          fill={isUaruHmiView ? "#000000" : dark ? "#38bdf8" : "#0369a1"}
                         >
                           {item.unit.slice(0, 8)}
                         </text>
                       </g>
                     )}
-                    {item.alarms_summary && (
+                    {!isUaruHmiView && item.alarms_summary && (
                       <circle cx={r * 0.78} cy={-r * 0.78} r={3.5 * markerScale} fill="#f59e0b" />
                     )}
                   </g>
                 );
               })}
           </svg>
+          )}
         </div>
 
         {/* PDF Loading / Error Status */}

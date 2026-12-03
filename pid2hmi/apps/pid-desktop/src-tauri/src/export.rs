@@ -27,6 +27,8 @@ use std::path::PathBuf;
 #[serde(rename_all = "snake_case")]
 pub enum ExportTarget {
     #[default]
+    Experion4kPiVisionZip,
+    Experion4kSvg,
     FuxaSvg,
     NormalizedHmiSvg,
     PiVisionStatic,
@@ -40,6 +42,8 @@ pub enum ExportTarget {
 }
 
 pub const ALL_TARGETS: &[ExportTarget] = &[
+    ExportTarget::Experion4kPiVisionZip,
+    ExportTarget::Experion4kSvg,
     ExportTarget::FuxaSvg,
     ExportTarget::NormalizedHmiSvg,
     ExportTarget::PiVisionStatic,
@@ -55,8 +59,16 @@ pub const ALL_TARGETS: &[ExportTarget] = &[
 impl ExportTarget {
     pub const fn label_en(self) -> &'static str {
         match self {
+            Self::Experion4kPiVisionZip => {
+                "Honeywell Experion PKS 4K + AVEVA PI Vision Bundle (.zip: SVG + 4K/3072 PNG + JSON)"
+            }
+            Self::Experion4kSvg => {
+                "Honeywell Experion PKS 4K Normalized SVG (3840×2160 · 9 Layers · PI Vision BG)"
+            }
             Self::FuxaSvg => "FUXA Dynamic SVG Widget (MIT, >= 1.3.6)",
-            Self::NormalizedHmiSvg => "Normalized HMI Screen (ISA-101 Faceplates SVG)",
+            Self::NormalizedHmiSvg => {
+                "Normalized HMI Screen (UARU ASM Silver / ISA-101 · 1908×1032 SVG)"
+            }
             Self::PiVisionStatic => "AVEVA PI Vision — Static SVG (<= 2 MB) + Tag List",
             Self::PiVisionCustomSymbol => "AVEVA PI Vision — Custom Symbol (AngularJS + HTML)",
             Self::InTouchSvg => "AVEVA InTouch Industrial Graphics (Grouped SVG)",
@@ -70,8 +82,16 @@ impl ExportTarget {
 
     pub const fn label_pt(self) -> &'static str {
         match self {
+            Self::Experion4kPiVisionZip => {
+                "Pacote Experion PKS 4K + AVEVA PI Vision (.zip: SVG + PNG 4K/3072 + JSON)"
+            }
+            Self::Experion4kSvg => {
+                "SVG 4K Honeywell Experion PKS (3840×2160 · 9 Camadas · Fundo PI Vision)"
+            }
             Self::FuxaSvg => "FUXA Widget SVG Dinâmico (MIT, >= 1.3.6)",
-            Self::NormalizedHmiSvg => "Tela HMI Normalizada (Faceplates ISA-101 SVG)",
+            Self::NormalizedHmiSvg => {
+                "Tela HMI Normalizada (UARU ASM Silver / ISA-101 · 1908×1032 SVG)"
+            }
             Self::PiVisionStatic => "AVEVA PI Vision — Fundo Estático (<= 2 MB) + Lista de Tags",
             Self::PiVisionCustomSymbol => "AVEVA PI Vision — Custom Symbol (AngularJS + HTML)",
             Self::InTouchSvg => "AVEVA InTouch Industrial Graphics (SVG Agrupado)",
@@ -85,19 +105,37 @@ impl ExportTarget {
 
     pub fn technical_note(self, pt: bool) -> String {
         match self {
+            Self::Experion4kPiVisionZip => {
+                if pt {
+                    "Pipeline completo 100% Rust (resvg/tiny-skia): empacota em .zip (nível 9) o SVG 4K Experion PKS (3840×2160, 9 camadas, zero colisões), PNG 4K Lossless RGB8, PNG 3072×1806 Lossless (escala 0.8 ancorada no topo sobre #C0C0C0) e *_overlay_map.json para PI Vision."
+                        .to_string()
+                } else {
+                    "Full pure-Rust pipeline (resvg/tiny-skia): packages level-9 .zip with 4K Experion PKS SVG (3840×2160, 9 layers, collision-solved), Lossless 4K RGB8 PNG, Lossless 3072×1806 RGB8 PNG (0.8 uniform scale top-anchored over #C0C0C0), and *_overlay_map.json for PI Vision."
+                        .to_string()
+                }
+            }
+            Self::Experion4kSvg => {
+                if pt {
+                    "Gera SVG vetorial 4K (3840×2160) no padrão Honeywell Experion PKS / ISA-101 com 9 camadas ordenadas, gradientes 2.5D metálicos, roteamento Manhattan 90°, solver de colisões e campos de valor vivo sempre vazios para PI Vision."
+                        .to_string()
+                } else {
+                    "Generates a 4K vector SVG (3840×2160) in Honeywell Experion PKS / ISA-101 style with 9 ordered layers, 2.5D metallic gradients, 90° Manhattan routing, collision solver, and strictly empty live value boxes for PI Vision."
+                        .to_string()
+                }
+            }
             Self::FuxaSvg => {
                 if pt {
-                    format!("Gera widget SVG dinâmico com bloco //!export-start / //!export-end (_pn_, _ps_, _pc_) e hooks putValue/postValue. Requisito: FUXA >= {FUXA_MIN_VERSION}.")
+                    format!("Gera widget SVG dinâmico com bloco //!export-start / //!export-end (_pn_, _ps_, _pc_) em paleta UARU ASM Silver (#C0C0C0) e formatação D3/D2/D1/D0. Requisito: FUXA >= {FUXA_MIN_VERSION}.")
                 } else {
-                    format!("Generates a dynamic SVG widget with //!export-start / //!export-end (_pn_, _ps_, _pc_) and putValue/postValue hooks. Requires FUXA >= {FUXA_MIN_VERSION}.")
+                    format!("Generates a dynamic SVG widget with //!export-start / //!export-end (_pn_, _ps_, _pc_) using UARU ASM Silver (#C0C0C0) palette and D3/D2/D1/D0 formatting. Requires FUXA >= {FUXA_MIN_VERSION}.")
                 }
             }
             Self::NormalizedHmiSvg => {
                 if pt {
-                    "Gera tela HMI normalizada (ISA-101) com faceplates padronizados contendo Tag, Descrição, Unidade, PV, faixa normal de operação e indicadores visuais de alarme (LL, L, H, HH)."
+                    "Gera tela HMI em conformidade com uaru_rules.json (4103-50-6200-G18-0007-001 Rev AB1): 1908×1032, fundo ASM Silver #C0C0C0, caixas #DDDDDD, tipografia Arial, precisão D3/D2/D1/D0, linhas #5F5F5F e atuadores PROC-08 neutralizados (#CECECE)."
                         .to_string()
                 } else {
-                    "Generates an ISA-101 normalized HMI screen with standardized faceplates showing Tag, Description, Engineering Unit, PV, normal operating band, and visual alarm indicators (LL, L, H, HH)."
+                    "Generates an HMI screen compliant with uaru_rules.json (4103-50-6200-G18-0007-001 Rev AB1): 1908×1032, ASM Silver #C0C0C0 background, #DDDDDD data boxes, Arial typography, D3/D2/D1/D0 precision, #5F5F5F lines, and PROC-08 neutralized actuators (#CECECE)."
                         .to_string()
                 }
             }
@@ -184,6 +222,8 @@ impl ExportTarget {
 
     pub const fn default_filename(self) -> &'static str {
         match self {
+            Self::Experion4kPiVisionZip => "pid2hmi_Experion_PIVision_Bundle.zip",
+            Self::Experion4kSvg => "pid2hmi_Experion_4K.svg",
             Self::FuxaSvg => "pid2hmi-fuxa-widget.svg",
             Self::NormalizedHmiSvg => "pid2hmi-normalized-hmi.svg",
             Self::InTouchSvg => "pid2hmi-intouch.svg",
@@ -199,7 +239,10 @@ impl ExportTarget {
 
     pub const fn file_filter(self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Self::FuxaSvg | Self::NormalizedHmiSvg | Self::InTouchSvg => ("SVG", &["svg"]),
+            Self::Experion4kPiVisionZip => ("ZIP Bundle", &["zip"]),
+            Self::Experion4kSvg | Self::FuxaSvg | Self::NormalizedHmiSvg | Self::InTouchSvg => {
+                ("SVG", &["svg"])
+            }
             Self::DexpiXml => ("DEXPI XML", &["xml"]),
             Self::JointJsJson | Self::ProjectJson => ("JSON", &["json"]),
             Self::PiVisionStatic
@@ -210,11 +253,89 @@ impl ExportTarget {
     }
 }
 
-/// Arquivo gerado em memória pronto para gravação em disco.
+/// Arquivo gerado em memória pronto para gravação em disco (texto UTF-8 ou binário ZIP/PNG).
 #[derive(Debug, Clone)]
 pub struct ExportArtifact {
     pub filename: String,
     pub contents: String,
+    pub binary_bytes: Option<Vec<u8>>,
+}
+
+impl ExportArtifact {
+    pub fn text(filename: impl Into<String>, contents: String) -> Self {
+        Self {
+            filename: filename.into(),
+            contents,
+            binary_bytes: None,
+        }
+    }
+
+    pub fn binary(filename: impl Into<String>, bytes: Vec<u8>) -> Self {
+        Self {
+            filename: filename.into(),
+            contents: String::new(),
+            binary_bytes: Some(bytes),
+        }
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        self.binary_bytes
+            .as_deref()
+            .unwrap_or(self.contents.as_bytes())
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.binary_bytes
+            .unwrap_or_else(|| self.contents.into_bytes())
+    }
+}
+
+/// Converte o `Project` desktop (ou um `HmiModel` semântico já extraído/demo) para `pid_pipeline::HmiModel`.
+pub fn project_to_hmi_model(
+    project: &Project,
+    only_accepted: bool,
+    override_model: Option<&pid_pipeline::HmiModel>,
+) -> pid_pipeline::HmiModel {
+    if let Some(m) = override_model {
+        return m.clone();
+    }
+    let inputs: Vec<pid_pipeline::SimpleInstrumentInput> = project
+        .instruments
+        .iter()
+        .filter(|i| {
+            if only_accepted {
+                i.decision == "accepted"
+            } else {
+                i.decision != "rejected"
+            }
+        })
+        .map(|i| {
+            let mut alarms = Vec::new();
+            if let Some(al) = &i.alarms {
+                if al.ll.is_some() {
+                    alarms.push("LL".to_string());
+                }
+                if al.l.is_some() {
+                    alarms.push("L".to_string());
+                }
+                if al.h.is_some() {
+                    alarms.push("H".to_string());
+                }
+                if al.hh.is_some() {
+                    alarms.push("HH".to_string());
+                }
+            }
+            pid_pipeline::SimpleInstrumentInput {
+                tag: i.tag.clone(),
+                function: i.function.clone(),
+                unit: i.unit.clone(),
+                description: i.description.clone(),
+                alarms,
+                layer: i.layer.clone(),
+            }
+        })
+        .collect();
+    pid_pipeline::model_from_simple_instruments(&project.name, None, &inputs)
 }
 
 /// Converte o `Project` desktop no `PidModel` canônico consumido pelos exportadores nativos.
@@ -276,6 +397,17 @@ pub fn build_artifacts(
     only_accepted: bool,
     include_metadata: bool,
 ) -> Result<Vec<ExportArtifact>, String> {
+    build_artifacts_with_model(project, target, only_accepted, include_metadata, None)
+}
+
+/// Variante de [`build_artifacts`] que aceita um `HmiModel` semântico opcional (ex.: extraído via VLM ou fixture `PBE-1210B`).
+pub fn build_artifacts_with_model(
+    project: &Project,
+    target: ExportTarget,
+    only_accepted: bool,
+    include_metadata: bool,
+    override_model: Option<&pid_pipeline::HmiModel>,
+) -> Result<Vec<ExportArtifact>, String> {
     let options = ExportOptions {
         only_accepted,
         skip_rejected: true,
@@ -283,26 +415,51 @@ pub fn build_artifacts(
     };
 
     match target {
+        ExportTarget::Experion4kPiVisionZip => {
+            let hmi_model = project_to_hmi_model(project, only_accepted, override_model);
+            let stem = if !hmi_model.metadata.primary_tag.trim().is_empty() {
+                hmi_model.metadata.primary_tag.clone()
+            } else if !project.name.trim().is_empty() {
+                project.name.clone()
+            } else {
+                "PID2HMI".to_string()
+            };
+            let (_plan, _audit, rendered) =
+                pid_pipeline::render_model_preview_sync(&hmi_model).map_err(|e| e.to_string())?;
+            let bundle = pid_pipeline::export_all_artifacts(
+                &stem,
+                &rendered.svg,
+                &rendered.overlay_manifest,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(vec![ExportArtifact::binary(
+                bundle.zip_filename,
+                bundle.zip_bytes,
+            )])
+        }
+        ExportTarget::Experion4kSvg => {
+            let hmi_model = project_to_hmi_model(project, only_accepted, override_model);
+            let (_plan, _audit, rendered) =
+                pid_pipeline::render_model_preview_sync(&hmi_model).map_err(|e| e.to_string())?;
+            Ok(vec![ExportArtifact::text(
+                target.default_filename(),
+                rendered.svg,
+            )])
+        }
         ExportTarget::ProjectJson => {
             let mut filtered = project.clone();
             if only_accepted {
                 filtered.instruments.retain(|i| i.decision == "accepted");
             }
             let json = serde_json::to_string_pretty(&filtered).map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact {
-                filename: target.default_filename().to_string(),
-                contents: json,
-            }])
+            Ok(vec![ExportArtifact::text(target.default_filename(), json)])
         }
         ExportTarget::FuxaSvg => {
             let model = project_to_pid_model(project);
             let svg = FuxaExporter
                 .export_with_options(&model, &options)
                 .map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact {
-                filename: target.default_filename().to_string(),
-                contents: svg,
-            }])
+            Ok(vec![ExportArtifact::text(target.default_filename(), svg)])
         }
         ExportTarget::NormalizedHmiSvg => {
             let records: Vec<pid_tags::TagRecord> = project
@@ -339,10 +496,7 @@ pub fn build_artifacts(
             };
             let screen = pid_tags::build_screen_from_tags(title, &refs);
             let svg = pid_tags::render_normalized_screen_svg(&screen, true);
-            Ok(vec![ExportArtifact {
-                filename: target.default_filename().to_string(),
-                contents: svg,
-            }])
+            Ok(vec![ExportArtifact::text(target.default_filename(), svg)])
         }
         ExportTarget::PiVisionStatic => {
             let model = project_to_pid_model(project);
@@ -350,18 +504,9 @@ pub fn build_artifacts(
                 .export_static_bundle(&model, &options)
                 .map_err(|e| e.to_string())?;
             Ok(vec![
-                ExportArtifact {
-                    filename: "background.svg".to_string(),
-                    contents: bundle.background_svg,
-                },
-                ExportArtifact {
-                    filename: "tags.csv".to_string(),
-                    contents: bundle.tags_csv,
-                },
-                ExportArtifact {
-                    filename: "tags.json".to_string(),
-                    contents: bundle.tags_json,
-                },
+                ExportArtifact::text("background.svg", bundle.background_svg),
+                ExportArtifact::text("tags.csv", bundle.tags_csv),
+                ExportArtifact::text("tags.json", bundle.tags_json),
             ])
         }
         ExportTarget::PiVisionCustomSymbol => {
@@ -375,22 +520,16 @@ pub fn build_artifacts(
                 .export_custom_symbol_package(&model, &options, symbol_seed)
                 .map_err(|e| e.to_string())?;
             Ok(vec![
-                ExportArtifact {
-                    filename: format!("sym-{}.js", pkg.symbol_name),
-                    contents: pkg.controller_js,
-                },
-                ExportArtifact {
-                    filename: format!("sym-{}-template.html", pkg.symbol_name),
-                    contents: pkg.template_html,
-                },
-                ExportArtifact {
-                    filename: format!("sym-{}-config.html", pkg.symbol_name),
-                    contents: pkg.config_html,
-                },
-                ExportArtifact {
-                    filename: "README.txt".to_string(),
-                    contents: pkg.readme_txt,
-                },
+                ExportArtifact::text(format!("sym-{}.js", pkg.symbol_name), pkg.controller_js),
+                ExportArtifact::text(
+                    format!("sym-{}-template.html", pkg.symbol_name),
+                    pkg.template_html,
+                ),
+                ExportArtifact::text(
+                    format!("sym-{}-config.html", pkg.symbol_name),
+                    pkg.config_html,
+                ),
+                ExportArtifact::text("README.txt", pkg.readme_txt),
             ])
         }
         ExportTarget::InTouchSvg => {
@@ -398,10 +537,7 @@ pub fn build_artifacts(
             let svg = InTouchSvgExporter
                 .export_with_options(&model, &options)
                 .map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact {
-                filename: target.default_filename().to_string(),
-                contents: svg,
-            }])
+            Ok(vec![ExportArtifact::text(target.default_filename(), svg)])
         }
         ExportTarget::RapidScadaScheme => {
             let model = project_to_pid_model(project);
@@ -409,34 +545,22 @@ pub fn build_artifacts(
                 .export_scheme_pair(&model, &options)
                 .map_err(|e| e.to_string())?;
             Ok(vec![
-                ExportArtifact {
-                    filename: "fundo.svg".to_string(),
-                    contents: pair.fundo_svg,
-                },
-                ExportArtifact {
-                    filename: "esquema.xml".to_string(),
-                    contents: pair.esquema_xml,
-                },
+                ExportArtifact::text("fundo.svg", pair.fundo_svg),
+                ExportArtifact::text("esquema.xml", pair.esquema_xml),
             ])
         }
         ExportTarget::DexpiXml => {
             let model = project_to_pid_model(project);
             let xml =
                 export_dexpi_xml(&model, &options, &project.name).map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact {
-                filename: target.default_filename().to_string(),
-                contents: xml,
-            }])
+            Ok(vec![ExportArtifact::text(target.default_filename(), xml)])
         }
         ExportTarget::JointJsJson => {
             let model = project_to_pid_model(project);
             let json = JointJsExporter::default()
                 .export_with_options(&model, &options)
                 .map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact {
-                filename: target.default_filename().to_string(),
-                contents: json,
-            }])
+            Ok(vec![ExportArtifact::text(target.default_filename(), json)])
         }
         ExportTarget::ConferenceReport => {
             let mut model = project_to_pid_model(project);
@@ -459,14 +583,11 @@ pub fn build_artifacts(
                 project.name.as_str()
             };
             Ok(vec![
-                ExportArtifact {
-                    filename: "traceability.csv".to_string(),
-                    contents: matrix.to_csv(),
-                },
-                ExportArtifact {
-                    filename: "conference_report.txt".to_string(),
-                    contents: report.to_summary_text(project_label, &matrix),
-                },
+                ExportArtifact::text("traceability.csv", matrix.to_csv()),
+                ExportArtifact::text(
+                    "conference_report.txt",
+                    report.to_summary_text(project_label, &matrix),
+                ),
             ])
         }
     }
@@ -478,6 +599,7 @@ pub async fn export_via_dialog(
     target: ExportTarget,
     only_accepted: bool,
     include_metadata: bool,
+    override_model: Option<pid_pipeline::HmiModel>,
 ) -> Result<Option<String>, String> {
     if target.is_folder_bundle() {
         let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
@@ -485,11 +607,17 @@ pub async fn export_via_dialog(
         };
         let dir: PathBuf = folder.path().to_path_buf();
         tokio::task::spawn_blocking(move || {
-            let artifacts = build_artifacts(&project, target, only_accepted, include_metadata)?;
+            let artifacts = build_artifacts_with_model(
+                &project,
+                target,
+                only_accepted,
+                include_metadata,
+                override_model.as_ref(),
+            )?;
             let mut written = Vec::with_capacity(artifacts.len());
             for art in artifacts {
                 let dest = dir.join(&art.filename);
-                std::fs::write(&dest, art.contents.as_bytes())
+                std::fs::write(&dest, art.as_bytes())
                     .map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
                 written.push(art.filename);
             }
@@ -513,11 +641,17 @@ pub async fn export_via_dialog(
             return Ok(None);
         };
         let bytes = tokio::task::spawn_blocking(move || {
-            let mut artifacts = build_artifacts(&project, target, only_accepted, include_metadata)?;
+            let mut artifacts = build_artifacts_with_model(
+                &project,
+                target,
+                only_accepted,
+                include_metadata,
+                override_model.as_ref(),
+            )?;
             let art = artifacts
                 .pop()
                 .ok_or_else(|| "No export artifact generated".to_string())?;
-            Ok::<Vec<u8>, String>(art.contents.into_bytes())
+            Ok::<Vec<u8>, String>(art.into_bytes())
         })
         .await
         .map_err(|e| format!("Export worker failed: {e}"))??;
@@ -649,6 +783,20 @@ mod tests {
         assert_eq!(report[0].filename, "traceability.csv");
         assert_eq!(report[1].filename, "conference_report.txt");
         assert!(report[1].contents.contains("100.00%"));
+
+        // Experion PKS 4K Normalized SVG (3840x2160, 9 layers)
+        let exp_svg =
+            build_artifacts(&project, ExportTarget::Experion4kSvg, true, true).expect("exp svg");
+        assert_eq!(exp_svg.len(), 1);
+        assert!(exp_svg[0].contents.contains(r#"viewBox="0 0 3840 2160""#));
+        assert!(exp_svg[0].contents.contains(r#"id="layer-header""#));
+
+        // Experion PKS 4K + PI Vision ZIP Bundle (4 files)
+        let exp_zip = build_artifacts(&project, ExportTarget::Experion4kPiVisionZip, true, true)
+            .expect("exp zip");
+        assert_eq!(exp_zip.len(), 1);
+        assert!(exp_zip[0].filename.ends_with(".zip"));
+        assert!(exp_zip[0].as_bytes().starts_with(b"PK\x03\x04"));
 
         // Desktop Project JSON
         let proj =

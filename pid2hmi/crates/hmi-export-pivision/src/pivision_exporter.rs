@@ -9,9 +9,9 @@ use pid_model::{Instrument, PidModel};
 /// Limite máximo de tamanho de imagem SVG estática suportado pelo AVEVA PI Vision (2 MB).
 pub const PI_VISION_MAX_SVG_BYTES: usize = 2 * 1024 * 1024;
 
-const CANVAS_W: f64 = 1280.0;
-const CANVAS_H: f64 = 720.0;
-const MARGIN: f64 = 64.0;
+const CANVAS_W: f64 = 1908.0;
+const CANVAS_H: f64 = 1032.0;
+const MARGIN: f64 = 72.0;
 
 pub struct PiVisionExporter;
 
@@ -174,9 +174,9 @@ impl PiVisionExporter {
         let mut svg = String::with_capacity(2048);
         svg.push_str(&format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!-- AVEVA PI Vision static background SVG (max 2 MB); live bindings require PI Vision tags or Custom Symbol -->\n\
-             <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{CANVAS_W:.0}\" height=\"{CANVAS_H:.0}\" viewBox=\"0 0 {CANVAS_W:.0} {CANVAS_H:.0}\">\n\
-             <rect x=\"0\" y=\"0\" width=\"{CANVAS_W:.0}\" height=\"{CANVAS_H:.0}\" fill=\"#F2F4F7\" stroke=\"#CBD4DC\" stroke-width=\"1.5\" />\n"
+             <!-- AVEVA PI Vision static background SVG (UARU ASM Silver / ISA-101, max 2 MB); live bindings require PI Vision tags or Custom Symbol -->\n\
+             <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{CANVAS_W:.0}\" height=\"{CANVAS_H:.0}\" viewBox=\"0 0 {CANVAS_W:.0} {CANVAS_H:.0}\" data-profile=\"uaru_fpso_experion_r530_ab1\">\n\
+             <rect x=\"0\" y=\"0\" width=\"{CANVAS_W:.0}\" height=\"{CANVAS_H:.0}\" fill=\"#C0C0C0\" stroke=\"#5F5F5F\" stroke-width=\"1\" />\n"
         ));
 
         let mut csv =
@@ -186,11 +186,17 @@ impl PiVisionExporter {
         for (inst, (cx, cy)) in instruments.iter().zip(coords.iter()) {
             let tag = inst.full_code();
             let tag_xml = escape_xml(&tag);
+            let prefix = tag.split('-').next().unwrap_or("");
+            let fill = if matches!(prefix, "SDV" | "BDV" | "ESDV" | "ESV" | "UZ") {
+                "#CECECE"
+            } else {
+                "#DCDCDC"
+            };
             svg.push_str(&format!(
                 "<g id=\"bg_{}\">\
-                 <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"20\" fill=\"#E6EBEF\" stroke=\"#5E6A74\" stroke-width=\"2\" />\
-                 <line x1=\"{:.1}\" y1=\"{cy:.1}\" x2=\"{:.1}\" y2=\"{cy:.1}\" stroke=\"#5E6A74\" stroke-width=\"1\" />\
-                 <text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"11\" font-weight=\"bold\" fill=\"#222B33\">{tag_xml}</text>\
+                 <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"20\" fill=\"{fill}\" stroke=\"#5F5F5F\" stroke-width=\"2\" />\
+                 <line x1=\"{:.1}\" y1=\"{cy:.1}\" x2=\"{:.1}\" y2=\"{cy:.1}\" stroke=\"#5F5F5F\" stroke-width=\"1\" stroke-dasharray=\"4 3\" />\
+                 <text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"Arial, 'Liberation Sans', sans-serif\" font-size=\"10\" font-weight=\"bold\" fill=\"#808080\">{tag_xml}</text>\
                  </g>\n",
                 escape_xml(&tag.replace(' ', "_")),
                 cx - 18.0,
@@ -283,9 +289,9 @@ impl PiVisionExporter {
                    DataShape: 'Table',\n\
                    Height: 540,\n\
                    Width: 960,\n\
-                   BackgroundColor: '#F2F4F7',\n\
-                   NormalStroke: '#5E6A74',\n\
-                   AlertStroke: '#C94A4A'\n\
+                   BackgroundColor: '#C0C0C0',\n\
+                   NormalStroke: '#5F5F5F',\n\
+                   AlertStroke: '#EE3124'\n\
                  }};\n\
                }},\n\
                configOptions: function () {{\n\
