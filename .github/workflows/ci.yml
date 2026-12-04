@@ -43,6 +43,43 @@ jobs:
         run: |
           set -o pipefail
           CARGO_TERM_COLOR=never cargo build --workspace --all-targets 2>&1 | tee .ci-logs/build.log
+      - name: Build Iced release executable
+        if: matrix.workspace == 'pid2hmi/apps/pid-iced'
+        shell: bash
+        run: cargo build --release --bin pid-iced
+      - name: Package Iced Linux release and SHA256
+        if: matrix.workspace == 'pid2hmi/apps/pid-iced'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="pid2hmi-iced-linux-x64-${GITHUB_SHA:0:7}"
+          dist="$RUNNER_TEMP/pid2hmi-release"
+          stage="$dist/$name"
+          mkdir -p "$stage"
+          cp target/release/pid-iced "$stage/pid-iced"
+          cp "$GITHUB_WORKSPACE/LICENSE" "$stage/LICENSE"
+          cp PDF_IMPORT.md "$stage/PDF_IMPORT.md"
+          cat > "$stage/BUILD-INFO.txt" <<EOF
+          Repository: $GITHUB_REPOSITORY
+          Commit: $GITHUB_SHA
+          Run: $GITHUB_RUN_ID / attempt $GITHUB_RUN_ATTEMPT
+          Target: x86_64-unknown-linux-gnu
+          Profile: release
+          Unsigned executable. Not an installer or a GitHub Release.
+          EOF
+          tar -czf "$dist/$name.tar.gz" -C "$dist" "$name"
+          sha256sum "$dist/$name.tar.gz" | sed "s|$dist/||" > "$dist/$name.tar.gz.sha256"
+      - name: Upload Iced Linux release artifact
+        if: matrix.workspace == 'pid2hmi/apps/pid-iced'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pid2hmi-iced-linux-x64-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/pid2hmi-release/*.tar.gz
+            ${{ runner.temp }}/pid2hmi-release/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       - name: Test
         shell: bash
         run: |
