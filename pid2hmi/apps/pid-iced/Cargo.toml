@@ -1,6 +1,6 @@
 [package]
 name = "pid-iced"
-version = "0.1.0"
+version = "0.1.3"
 edition = "2021"
 publish = false
 description = "Editor desktop PID2HMI para conversao e revisao de diagramas P&ID"
