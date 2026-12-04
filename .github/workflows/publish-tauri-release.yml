@@ -1,5 +1,10 @@
 name: Publish PID2HMI Desktop Release (Tauri v2)
 
+# ⚠️ DESCONTINUADO — use o workflow "Release on Tag (Tauri v2)" (.github/workflows/release-on-tag.yml).
+# Ele compila e publica automaticamente ao enviar uma tag "v*", com changelog gerado na hora
+# (sem texto fixo que fique desatualizado).
+# Este workflow permanece apenas como alternativa para republicar artefatos antigos manualmente.
+
 on:
   workflow_dispatch:
     inputs:
