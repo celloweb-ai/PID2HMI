@@ -1,6 +1,6 @@
 [package]
 name = "pid-desktop"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 publish = false
 description = "PID2HMI Desktop — Interface moderna Tauri v2 + React com motor 100% Rust para conversão de P&ID em telas HMI"

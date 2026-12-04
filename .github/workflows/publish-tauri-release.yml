@@ -87,13 +87,13 @@ jobs:
           | **Checksums SHA-256** | \`SHA256SUMS.txt\` | — | Verificado no CI |
 
           ### Destaques da versão
+          - **Pipeline Experion 4K integrado**: novo crate modular \`pid_pipeline\` (ingestão → extração → layout → colisão → SVG → exportação) já ativo na interface.
+          - **Extração P&ID muito mais robusta**: detecção de anotações SHX, bolhas ISA-5.1, diagnósticos híbridos e múltiplas ocorrências; recuperação de tags com matcher orientação/bipartido, ponte PDF.js e **OCR nativo do Windows** (WinRT).
+          - **Regras UARU** (\`uaru_rules.json\`) e geração de telas HMI normalizadas a partir da Base de Tags.
           - **Versão Portátil Windows x64 (\`.zip\`)**: basta extrair e executar \`PID2HMI.exe\` — sem instalação nem privilégios de administrador.
-          - **Prévia visual real para DXF/DWG, PDF e Imagens**:
-            - **CAD (\`.dxf\` / \`.dwg\`)**: vetores reais renderizados com transformação afim alinhada 1:1 com as bolhas de tags.
-            - **PDF (\`.pdf\`)**: renderização **100% offline** via \`pdfjs-dist\`, navegação multi-página (\`← Pág. X/N →\`) e caixas de destaque (\`bbox\`) com pílulas \`Função [Unidade]\`.
-            - **Imagens**: PNG, JPEG, WebP (e conversão automática de TIFF/BMP) em resolução original, com modos *Original + Tags*, *Somente Original* e *Somente HMI* + controle de opacidade.
-          - **Fluxo Zero-Config em 4 etapas** (*Importar → Revisar → Prévia → Exportar*) + **Base de Tags (Excel \`.xlsx\`)**:
-            - **Entrada única inteligente** com arrastar e soltar, **catálogo embutido** de 38 unidades (\`bar ≠ barg\`), atribuição automática de Função HMI e Unidade (*Base de Tags → Registro HMI → ISA-5.1*), carregamento imediato com *Desfazer* em 1 clique e **10 alvos reais de exportação**.
+          - **Prévia visual real** para DXF/DWG, PDF multi-página offline e imagens, com sobreposição de tags alinhada (\`Função [Unidade]\`).
+          - **Fluxo Zero-Config em 4 etapas** (*Importar → Revisar → Prévia → Exportar*) + **Base de Tags (Excel \`.xlsx\`)** com catálogo embutido de 38 unidades e 10 alvos reais de exportação.
+          - **Tour interativo offline** da interface em \`docs/ui-tour.html\`.
 
           ### Requisitos e origem
           - Windows 10 / 11 x64 (usa o Microsoft Edge WebView2 Runtime nativo do sistema operacional).
