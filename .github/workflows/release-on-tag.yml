@@ -1,0 +1,244 @@
+name: Release on Tag (Tauri v2)
+
+# Publica o release automaticamente quando uma tag "v*" é enviada.
+# As notas são geradas automaticamente (changelog de commits/PRs desde a tag anterior),
+# então não existe mais texto fixo que fique desatualizado.
+#
+# Também permite republicar uma tag existente manualmente:
+#   Actions → "Release on Tag (Tauri v2)" → Run workflow → informar a tag (ex.: v0.5.0)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag existente para reconstruir e republicar (ex.: v0.5.0)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  windows-build:
+    name: Windows x64 — Instaladores + Portátil
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.target.outputs.tag }}
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - name: Checkout (tag alvo)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Definir tag alvo e validar versão do app
+        id: target
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:EVENT_NAME -eq "workflow_dispatch") { $env:INPUT_TAG } else { $env:GITHUB_REF_NAME }
+          if ([string]::IsNullOrWhiteSpace($tag)) { throw "Tag alvo não definida" }
+
+          $sha = (git rev-parse HEAD).Trim()
+          $conf = Get-Content -Raw "pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
+          if ("v$($conf.version)" -ne $tag) {
+            throw "A tag '$tag' não corresponde à versão v$($conf.version) de tauri.conf.json. Faça o bump de versão antes de criar a tag."
+          }
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "sha=$sha"
+          Write-Host "OK — tag $tag, commit $sha, versão $($conf.version)"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: pid2hmi/apps/pid-desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pid2hmi/apps/pid-desktop/src-tauri
+
+      - name: Build do frontend (React + Tailwind)
+        working-directory: pid2hmi/apps/pid-desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: Formatação, testes e Clippy (Windows MSVC)
+        working-directory: pid2hmi/apps/pid-desktop/src-tauri
+        run: |
+          cargo fmt --all -- --check
+          cargo test --workspace --all-targets
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build dos instaladores Tauri v2 (NSIS + WiX)
+        working-directory: pid2hmi/apps/pid-desktop
+        run: npx tauri build --bundles nsis,msi
+
+      - name: Empacotar portátil + SHA256SUMS
+        shell: pwsh
+        working-directory: pid2hmi/apps/pid-desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $conf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $version = $conf.version
+          if (-not $version) { throw "Could not read version from src-tauri/tauri.conf.json" }
+
+          $out = "dist-installers"
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
+          Get-ChildItem -Path "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
+
+          # Pacote portátil (sem instalação / sem admin)
+          $exeSource = "src-tauri/target/release/pid-desktop.exe"
+          if (-not (Test-Path $exeSource)) { $exeSource = "src-tauri/target/release/PID2HMI.exe" }
+          if (-not (Test-Path $exeSource)) { throw "Executável do app não encontrado em src-tauri/target/release/" }
+
+          $portableFolderName = "PID2HMI_${version}_x64-portable"
+          $stagingRoot = "dist-portable-staging"
+          $stagingDir = Join-Path $stagingRoot $portableFolderName
+          if (Test-Path $stagingRoot) { Remove-Item -Recurse -Force $stagingRoot }
+          New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
+
+          Copy-Item -LiteralPath $exeSource -Destination (Join-Path $stagingDir "PID2HMI.exe")
+          $webviewDll = "src-tauri/target/release/WebView2Loader.dll"
+          if (Test-Path $webviewDll) { Copy-Item -LiteralPath $webviewDll -Destination $stagingDir }
+          Copy-Item -LiteralPath "../../../LICENSE" -Destination (Join-Path $stagingDir "LICENSE.txt")
+
+          @(
+            "PID2HMI v$version — Versão Portátil (Windows x64)"
+            "================================================"
+            ""
+            "Como usar:"
+            "  1. Extraia toda esta pasta para qualquer diretório."
+            "  2. Execute PID2HMI.exe (não requer instalação nem privilégios de administrador)."
+            ""
+            "Requisitos:"
+            "  - Windows 10 / 11 (64 bits) com Microsoft Edge WebView2 Runtime (nativo no Windows)."
+            ""
+            "Licença: MIT (consulte LICENSE.txt)."
+          ) | Set-Content -LiteralPath (Join-Path $stagingDir "README-PORTABLE.txt") -Encoding UTF8
+
+          $portableZip = Join-Path $out "${portableFolderName}.zip"
+          Compress-Archive -Path $stagingDir -DestinationPath $portableZip -CompressionLevel Optimal -Force
+
+          # Gera SHA256SUMS.txt para .exe, .msi e -portable.zip
+          Get-ChildItem -Path $out -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Set-Content -Path "$out/SHA256SUMS.txt" -Encoding ASCII
+          Get-Content "$out/SHA256SUMS.txt"
+
+      - name: Upload dos instaladores e do portátil
+        uses: actions/upload-artifact@v4
+        with:
+          name: pid2hmi-tauri-windows-x64-installers
+          path: pid2hmi/apps/pid-desktop/dist-installers/*
+          if-no-files-found: error
+
+  publish:
+    name: Publicar GitHub Release
+    needs: windows-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout (histórico completo para changelog)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Baixar artefatos do build
+        uses: actions/download-artifact@v4
+        with:
+          name: pid2hmi-tauri-windows-x64-installers
+          path: dist
+
+      - name: Verificar checksums
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Gerar notas e publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.windows-build.outputs.tag }}
+          SHA: ${{ needs.windows-build.outputs.sha }}
+        run: |
+          set -euo pipefail
+
+          EXE_FILE=$(basename "$(ls dist/*.exe | head -n1)")
+          MSI_FILE=$(basename "$(ls dist/*.msi | head -n1)")
+          ZIP_FILE=$(basename "$(ls dist/*-portable.zip | head -n1)")
+          sha_of() { tr -d '\r' < dist/SHA256SUMS.txt | grep -F "  $1" | awk '{print $1}'; }
+          size_of() { du -h "dist/$1" | awk '{print $1}'; }
+
+          cat > notes.md <<EOF
+          ## Instaladores Windows x64 — \`${TAG}\` (\`${SHA:0:7}\`)
+
+          | Formato | Arquivo | Tamanho | SHA256 |
+          |---|---|---|---|
+          | **Instalador NSIS (\`.exe\`)** | \`${EXE_FILE}\` | $(size_of "$EXE_FILE") | \`$(sha_of "$EXE_FILE")\` |
+          | **Instalador Corporativo WiX (\`.msi\`)** | \`${MSI_FILE}\` | $(size_of "$MSI_FILE") | \`$(sha_of "$MSI_FILE")\` |
+          | **Versão Portátil (\`.zip\` — sem instalação)** | \`${ZIP_FILE}\` | $(size_of "$ZIP_FILE") | \`$(sha_of "$ZIP_FILE")\` |
+          | **Checksums SHA-256** | \`SHA256SUMS.txt\` | — | Verificado no CI |
+          EOF
+
+          # Changelog automático: commits/PRs desde a tag anterior (nada hardcoded)
+          PREV=$(git describe --tags --abbrev=0 "${SHA}^" 2>/dev/null || true)
+          BODY=""
+          if [ -n "$PREV" ]; then
+            BODY=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="$TAG" \
+              -f previous_tag_name="$PREV" \
+              -f target_commitish="$SHA" \
+              --jq .body 2>/dev/null || true)
+          fi
+          if [ -z "$BODY" ]; then
+            RANGE="$SHA"
+            [ -n "$PREV" ] && RANGE="${PREV}..${SHA}"
+            BODY=$(git log --pretty='- %s' "$RANGE" | head -n 100)
+          fi
+          printf '\n### O que mudou em %s\n\n%s\n' "$TAG" "$BODY" >> notes.md
+
+          cat >> notes.md <<EOF
+
+          ### Requisitos e origem
+          - Windows 10 / 11 x64 (usa o Microsoft Edge WebView2 Runtime nativo do sistema operacional).
+          - Build automático da tag \`${TAG}\` (commit \`${SHA}\`) no GitHub Actions.
+          - Binários \`windows-latest\` (\`x86_64-pc-windows-msvc\`) sem assinatura digital corporativa (uso para revisão de engenharia).
+          EOF
+
+          TITLE="PID2HMI ${TAG} — Tauri v2 + Instaladores Windows"
+          PRERELEASE_ARGS=""
+          case "$TAG" in
+            *-*) PRERELEASE_ARGS="--prerelease" ;;
+          esac
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG já existe — atualizando notas e assets (clobber)."
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file notes.md $PRERELEASE_ARGS
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TITLE" --notes-file notes.md $PRERELEASE_ARGS
+          fi
+
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '{url, assets: [.assets[] | {name, size}]}'
