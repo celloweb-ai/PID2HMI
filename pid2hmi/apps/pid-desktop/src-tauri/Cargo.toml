@@ -1,6 +1,6 @@
 [package]
 name = "pid-desktop"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 publish = false
 description = "PID2HMI Desktop — Conversor P&ID para telas Honeywell Experion PKS / ISA-101 (SVG, PNG e JPG para AVEVA PI Vision) com motor 100% Rust"
