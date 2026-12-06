@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Download,
   FileOutput,
-  Layers,
   Settings2,
   Sparkles,
 } from "lucide-react";
@@ -34,6 +33,15 @@ interface ExportStepProps {
   busy: boolean;
   lang: Lang;
 }
+
+const SHORT_FORMAT_LABEL: Record<ExportTarget, string> = {
+  experion_4k_pivision_zip: "ZIP (SVG+PNG+JPG)",
+  experion_4k_svg: "SVG 4K",
+  pi_vision_3072_png: "PNG 3072×1806",
+  experion_4k_png: "PNG 4K",
+  pi_vision_3072_jpg: "JPG 3072×1806",
+  experion_4k_jpg: "JPG 4K",
+};
 
 export function ExportStep({
   snapshot,
@@ -84,6 +92,11 @@ export function ExportStep({
     : Math.max(0, quality.total - quality.rejected);
   const hasExportableContent = snapshot.has_experion_model || exportCount > 0;
 
+  const safeStem = (snapshot.project.name || "Experion_HMI")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40) || "Experion_HMI";
+
   const triggerExperionPipeline = async () => {
     setProgress({
       stage: "ingest",
@@ -109,372 +122,467 @@ export function ExportStep({
     }
   };
 
+  const handlePrimaryExport = () => {
+    if (selectedTarget === "experion_4k_pivision_zip") {
+      void triggerExperionPipeline();
+    } else {
+      void onExport(selectedTarget, acceptedOnly);
+    }
+  };
+
+  const packagePreviewLines: string[] =
+    selectedTarget === "experion_4k_pivision_zip"
+      ? [
+          `${safeStem}_Experion_4K.svg  (3840×2160 · ≤ 2 MB · 9 camadas)`,
+          `${safeStem}_PIVision_3072x1806.png  (Lossless RGB8 · escala 0.8)`,
+          `${safeStem}_Experion_4K.png  (Lossless RGB8 · 3840×2160)`,
+          `${safeStem}_PIVision_3072x1806.jpg  (RGB8 Q=96 · 3072×1806)`,
+          `${safeStem}_Experion_4K.jpg  (RGB8 Q=96 · 3840×2160)`,
+          `${safeStem}_overlay_map.json  (coordenadas PI Vision)`,
+        ]
+      : selectedTarget === "experion_4k_svg"
+        ? [`${safeStem}_Experion_4K.svg  (3840×2160 · ≤ 2 MB · 9 camadas)`]
+        : selectedTarget === "pi_vision_3072_png"
+          ? [`${safeStem}_PIVision_3072x1806.png  (Lossless RGB8 · #C0C0C0)`]
+          : selectedTarget === "experion_4k_png"
+            ? [`${safeStem}_Experion_4K.png  (Lossless RGB8 · 3840×2160)`]
+            : selectedTarget === "pi_vision_3072_jpg"
+              ? [`${safeStem}_PIVision_3072x1806.jpg  (RGB8 Q=96 · #C0C0C0)`]
+              : [`${safeStem}_Experion_4K.jpg  (RGB8 Q=96 · 3840×2160)`];
+
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            {tr(
-              lang,
-              "4. Exportar Fundo de Tela para AVEVA PI Vision",
-              "4. Export Background for AVEVA PI Vision"
-            )}
-          </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {tr(
-              lang,
-              "Exporte telas estáticas Honeywell Experion PKS / ISA-101 prontas para fundo de tela no AVEVA PI Vision em SVG, PNG ou JPG (ou pacote completo .zip).",
-              "Export static Honeywell Experion PKS / ISA-101 backgrounds ready for AVEVA PI Vision in SVG, PNG, or JPG (or the complete .zip bundle)."
-            )}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          disabled={busy || !hasExportableContent}
-          onClick={() => {
-            if (selectedTarget === "experion_4k_pivision_zip") {
-              void triggerExperionPipeline();
-            } else {
-              void onExport(selectedTarget, acceptedOnly);
-            }
-          }}
-          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          <Download className="h-4 w-4" />
-          {selectedTarget === "experion_4k_pivision_zip"
-            ? tr(lang, "Gerar Pacote PI Vision (.zip)", "Generate PI Vision Bundle (.zip)")
-            : tr(lang, `Exportar (${exportCount} tags)`, `Export (${exportCount} tags)`)}
-        </button>
-      </div>
-
-      {/* Experion PKS 4K + AVEVA PI Vision 6-Stage Pipeline Control Card */}
-      <div className="rounded-xl border border-sky-500/30 bg-sky-500/[0.06] p-4 text-xs dark:border-sky-400/25 dark:bg-sky-500/[0.08]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white">
-              <Layers className="h-4 w-4" />
-            </div>
-            <div>
-              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                {tr(
-                  lang,
-                  "Pipeline Experion PKS 4K & AVEVA PI Vision (SVG, PNG e JPG — 100% Rust)",
-                  "Experion PKS 4K & AVEVA PI Vision Pipeline (SVG, PNG & JPG — Pure Rust)"
-                )}
-              </div>
-              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
-                {tr(
-                  lang,
-                  "Gera exclusivamente saídas compatíveis com fundo de tela AVEVA PI Vision: SVG 4K (3840×2160, ≤ 2 MB, 9 camadas, zero colisões), PNG/JPG 3072×1806 (escala 0.8 ancorada em y=0 sobre #C0C0C0), PNG/JPG 4K (3840×2160) e *_overlay_map.json.",
-                  "Produces exclusively AVEVA PI Vision background-compatible outputs: 4K SVG (3840×2160, ≤ 2 MB, 9 layers, zero collisions), 3072×1806 PNG/JPG (0.8 scale top-anchored over #C0C0C0), 4K PNG/JPG (3840×2160), and *_overlay_map.json."
-                )}
-              </p>
-            </div>
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      {/* Left Configuration Rail (1:1 with HMI-Migration-Tool step4_export.png) */}
+      <aside
+        style={{
+          backgroundColor: "var(--hmi-panel)",
+          borderRight: "1px solid var(--hmi-border)",
+        }}
+        className="w-full shrink-0 space-y-4 overflow-y-auto p-4 lg:w-80"
+      >
+        <div className="hmi-subtle space-y-3.5 p-4 text-xs">
+          <div style={{ color: "var(--hmi-teal)" }} className="text-[12px] font-bold">
+            {tr(lang, "Saída", "Output")}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 font-semibold">
+              <span>{tr(lang, "Escopo de tags", "Tag scope")}</span>
+              <span
+                className="hmi-help-tip"
+                title={tr(
+                  lang,
+                  "Quando marcado, exporta apenas instrumentos aprovados na Revisão.",
+                  "When checked, exports only instruments approved in Review."
+                )}
+              >
+                ?
+              </span>
+            </div>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={acceptedOnly}
+                onChange={(e) => setAcceptedOnly(e.target.checked)}
+                className="h-4 w-4 rounded accent-[var(--hmi-teal-btn)]"
+              />
+              <span>{tr(lang, "Somente tags aceitos", "Accepted tags only")}</span>
+            </label>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold">
+              <span>{tr(lang, "Padrão de fundo", "Background standard")}</span>
+              <span
+                className="hmi-help-tip"
+                title={tr(
+                  lang,
+                  "Fundo estático ASM Silver #C0C0C0 sem valores dinâmicos ou cores ativas de alarme.",
+                  "Static ASM Silver #C0C0C0 background with no live PV values or active alarm colors."
+                )}
+              >
+                ?
+              </span>
+            </div>
+            <p style={{ color: "var(--hmi-muted)" }} className="text-[11px] leading-relaxed">
+              {tr(
+                lang,
+                "Para máxima nitidez em textos pequenos e linhas, prefira SVG 4K (≤ 2 MB) ou PNG sem perdas. JPG Q=96 gera arquivos mais leves.",
+                "For sharpest small text and crisp lines, prefer 4K SVG (≤ 2 MB) or lossless PNG. JPG Q=96 produces smaller files."
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2 pt-1">
             <button
               type="button"
               disabled={busy}
               onClick={() => void onLoadPbeDemo()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="hmi-btn h-8 w-full px-3 text-[11.5px]"
             >
-              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-              {tr(lang, "Carregar Fixture PBE-1210B", "Load PBE-1210B Fixture")}
+              <Sparkles style={{ color: "var(--hmi-warning)" }} className="h-3.5 w-3.5" />
+              <span>{tr(lang, "Carregar Fixture PBE-1210B", "Load PBE-1210B Fixture")}</span>
             </button>
             <button
               type="button"
               onClick={() => setShowVlmPanel((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="hmi-btn h-8 w-full px-3 text-[11.5px]"
             >
               <Settings2 className="h-3.5 w-3.5" />
-              {tr(lang, "VLM / PDFium (Opcional)", "VLM / PDFium (Optional)")}
+              <span>{tr(lang, "VLM / PDFium (Opcional)", "VLM / PDFium (Optional)")}</span>
             </button>
           </div>
-        </div>
 
-        {/* Optional Stage 1 & 2 VLM + PDFium Settings */}
-        {showVlmPanel && (
-          <div className="mt-3 grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-2 dark:border-slate-800 dark:bg-[#0f1623]">
-            <label className="block">
-              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                {tr(lang, "Endpoint VLM (OpenAI-compat)", "VLM Endpoint (OpenAI-compat)")}
-              </span>
-              <input
-                type="text"
-                value={vlmEndpoint}
-                onChange={(e) => setVlmEndpoint(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-slate-700"
-                placeholder="https://api.openai.com/v1/chat/completions"
-              />
-            </label>
-            <label className="block">
-              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                {tr(lang, "Modelo VLM", "VLM Model")}
-              </span>
-              <input
-                type="text"
-                value={vlmModel}
-                onChange={(e) => setVlmModel(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-slate-700"
-                placeholder="gpt-4o"
-              />
-            </label>
-            <label className="block">
-              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                {tr(
-                  lang,
-                  "API Key (vazio = conversão determinística offline)",
-                  "API Key (empty = offline deterministic conversion)"
-                )}
-              </span>
-              <input
-                type="password"
-                value={vlmApiKey}
-                onChange={(e) => setVlmApiKey(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-slate-700"
-                placeholder="sk-..."
-              />
-            </label>
-            <label className="block">
-              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                {tr(
-                  lang,
-                  "Pasta da pdfium.dll (opcional — padrão: pasta do .exe)",
-                  "pdfium.dll folder (optional — default: next to .exe)"
-                )}
-              </span>
-              <input
-                type="text"
-                value={pdfiumDir}
-                onChange={(e) => setPdfiumDir(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs dark:border-slate-700"
-                placeholder="C:\PID2HMI\"
-              />
-            </label>
-          </div>
-        )}
-
-        {/* Live 6-Stage Async Progress Bar */}
-        {progress && (
-          <div className="mt-3 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-mono-tech font-semibold text-sky-700 dark:text-sky-300">
-                [{progress.stage.toUpperCase()}] {progress.message}
-              </span>
-              <span className="font-mono-tech font-bold text-slate-700 dark:text-slate-200">
-                {progress.percent}%
-              </span>
+          {showVlmPanel && (
+            <div className="space-y-2 border-t border-[var(--hmi-border)] pt-3">
+              <label className="block">
+                <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
+                  {tr(lang, "Endpoint VLM (OpenAI-compat)", "VLM Endpoint")}
+                </span>
+                <input
+                  type="text"
+                  value={vlmEndpoint}
+                  onChange={(e) => setVlmEndpoint(e.target.value)}
+                  className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
+                />
+              </label>
+              <label className="block">
+                <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
+                  {tr(lang, "Modelo VLM", "VLM Model")}
+                </span>
+                <input
+                  type="text"
+                  value={vlmModel}
+                  onChange={(e) => setVlmModel(e.target.value)}
+                  className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
+                />
+              </label>
+              <label className="block">
+                <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
+                  {tr(lang, "API Key (vazio = offline)", "API Key (empty = offline)")}
+                </span>
+                <input
+                  type="password"
+                  value={vlmApiKey}
+                  onChange={(e) => setVlmApiKey(e.target.value)}
+                  placeholder="sk-..."
+                  className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
+                />
+              </label>
+              <label className="block">
+                <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
+                  {tr(lang, "Pasta pdfium.dll (opcional)", "pdfium.dll folder (optional)")}
+                </span>
+                <input
+                  type="text"
+                  value={pdfiumDir}
+                  onChange={(e) => setPdfiumDir(e.target.value)}
+                  placeholder="C:\PID2HMI\"
+                  className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
+                />
+              </label>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-              <div
-                className="h-full rounded-full bg-sky-500 transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(4, progress.percent))}%` }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Readiness Bar */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#141c2b]">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            {tr(lang, "Tags prontos (Aceitos)", "Ready tags (Accepted)")}
-          </div>
-          <div className="font-mono-tech mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-              {quality.accepted}
-            </span>
-            <span className="text-xs text-slate-400">/ {quality.total}</span>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#141c2b]">
-          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            {tr(lang, "Tags com Função HMI", "Mapped HMI Functions")}
-          </div>
-          <div className="font-mono-tech mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-sky-600 dark:text-sky-400">
-              {quality.mapped}
-            </span>
-            <span className="text-xs text-slate-400">/ {quality.total}</span>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#141c2b]">
-          <div>
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              {tr(lang, "Alertas de Qualidade", "Quality Alerts")}
-            </div>
-            <div className="font-mono-tech mt-1 flex items-center gap-1.5 text-2xl font-bold">
-              {quality.unit_conflicts.length === 0 ? (
-                <>
-                  <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                  <span className="text-emerald-600 dark:text-emerald-400">0</span>
-                </>
-              ) : (
-                <>
-                  <AlertTriangle className="h-5 w-5 text-amber-500" />
-                  <span className="text-amber-600 dark:text-amber-400">
-                    {quality.unit_conflicts.length}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-          {quality.unit_conflicts.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigate("tools")}
-              className="text-xs font-semibold text-amber-600 hover:underline dark:text-amber-400"
-            >
-              {tr(lang, "Ver auditoria", "Inspect")}
-            </button>
           )}
         </div>
-      </div>
 
-      {/* UARU FPSO HMI Quality Compliance Panel (4103-50-6200-G18-0007-001 Rev AB1) */}
-      {quality.uaru_compliance && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-[#141c2b]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                  quality.uaru_compliance.compliant
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                }`}
-              >
-                {quality.uaru_compliance.compliant
-                  ? tr(lang, "Conforme UARU AB1", "UARU AB1 Compliant")
-                  : tr(lang, "Revisão QA UARU", "UARU QA Attention")}
-              </span>
-              <span className="font-mono-tech text-[11px] text-slate-500 dark:text-slate-400">
-                {quality.uaru_compliance.document_number} Rev {quality.uaru_compliance.revision} · ASM Silver #C0C0C0 · 3840×2160 / 3072×1806 · Arial/Segoe UI
-              </span>
+        {/* Batch / Export Summary Box (matching step4_export.png bottom-left card) */}
+        <div className="hmi-subtle space-y-2 p-4 text-xs">
+          <div
+            style={{ color: "var(--hmi-teal)" }}
+            className="text-[10.5px] font-bold uppercase tracking-wider"
+          >
+            {tr(lang, "RESUMO DA EXPORTAÇÃO", "EXPORT SUMMARY")}
+          </div>
+          <div className="font-semibold">
+            {exportCount} {tr(lang, "de", "of")} {quality.total}{" "}
+            {tr(lang, "tags prontos", "tags ready")}
+          </div>
+          <p style={{ color: "var(--hmi-muted)" }} className="text-[11px] leading-relaxed">
+            {tr(
+              lang,
+              "Todas as saídas são 100% compatíveis com fundo de tela estático no AVEVA PI Vision (SVG, PNG e JPG).",
+              "All outputs are 100% compatible with AVEVA PI Vision static display backgrounds (SVG, PNG, and JPG)."
+            )}
+          </p>
+        </div>
+      </aside>
+
+      {/* Right Main Export Area (1:1 with HMI-Migration-Tool step4_export.png) */}
+      <div className="flex-1 overflow-y-auto p-6">
+        <div className="mx-auto max-w-4xl space-y-5">
+          {/* Header + Primary Export CTA */}
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h1 className="text-[22px] font-bold tracking-tight">
+                {tr(lang, "Pronto para o AVEVA PI Vision", "Ready for AVEVA PI Vision")}
+              </h1>
+              <p style={{ color: "var(--hmi-muted)" }} className="mt-1 text-[13px]">
+                {tr(
+                  lang,
+                  "Um pacote ou arquivo individual Honeywell Experion PKS / ISA-101 em SVG, PNG ou JPG.",
+                  "A complete bundle or standalone Honeywell Experion PKS / ISA-101 background in SVG, PNG, or JPG."
+                )}
+              </p>
             </div>
-            <div className="font-mono-tech flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+
+            <button
+              type="button"
+              disabled={busy || !hasExportableContent}
+              onClick={handlePrimaryExport}
+              className="hmi-btn hmi-btn-teal h-10 px-5 text-xs"
+            >
+              <Download className="h-4 w-4" />
               <span>
-                {tr(lang, "Dados", "Bound")}: {quality.uaru_compliance.data_bound_objects}/
-                {quality.uaru_compliance.max_data_bound_objects}
+                {selectedTarget === "experion_4k_pivision_zip"
+                  ? tr(lang, "Exportar Pacote (.zip)", "Export Bundle (.zip)")
+                  : tr(lang, `Exportar ${SHORT_FORMAT_LABEL[selectedTarget]}`, `Export ${SHORT_FORMAT_LABEL[selectedTarget]}`)}
               </span>
-              <span>
-                {tr(lang, "Objetos", "Objects")}: {quality.uaru_compliance.estimated_total_objects}/
-                {quality.uaru_compliance.max_total_objects}
-              </span>
-              <span>
-                {tr(lang, "Grupos", "Groups")}: {quality.uaru_compliance.estimated_groups}/
-                {quality.uaru_compliance.max_groups_and_embedded_shapes}
-              </span>
-              {quality.uaru_compliance.safety_actuators_neutralized > 0 && (
-                <span>
-                  PROC-08 (#CECECE): {quality.uaru_compliance.safety_actuators_neutralized}
-                </span>
-              )}
-            </div>
+            </button>
           </div>
 
-          {(quality.uaru_compliance.detected_areas.length > 0 ||
-            quality.uaru_compliance.tagnames_over_max.length > 0 ||
-            quality.uaru_compliance.non_whitelisted_units.length > 0) && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
-              {quality.uaru_compliance.detected_areas.map((area) => (
+          {/* 4 KPI Summary Cards Row (matching step4_export.png) */}
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div className="hmi-panel p-4">
+              <div
+                style={{ color: "var(--hmi-muted)" }}
+                className="text-[10.5px] font-bold uppercase tracking-wider"
+              >
+                {tr(lang, "TAGS PRONTOS", "READY TAGS")}
+              </div>
+              <div
+                style={{ color: "var(--hmi-teal)" }}
+                className="font-mono-tech mt-1.5 text-xl font-bold"
+              >
+                {quality.accepted}
+              </div>
+            </div>
+
+            <div className="hmi-panel p-4">
+              <div
+                style={{ color: "var(--hmi-muted)" }}
+                className="text-[10.5px] font-bold uppercase tracking-wider"
+              >
+                {tr(lang, "RESOLUÇÃO BASE", "BASE RESOLUTION")}
+              </div>
+              <div
+                style={{ color: "var(--hmi-teal)" }}
+                className="font-mono-tech mt-1.5 text-xl font-bold"
+              >
+                {selectedTarget.includes("3072") ? "3072 × 1806" : "3840 × 2160"}
+              </div>
+            </div>
+
+            <div className="hmi-panel p-4">
+              <div
+                style={{ color: "var(--hmi-muted)" }}
+                className="text-[10.5px] font-bold uppercase tracking-wider"
+              >
+                {tr(lang, "ALERTAS QA", "QA ALERTS")}
+              </div>
+              <div className="font-mono-tech mt-1.5 flex items-center justify-between text-xl font-bold">
                 <span
-                  key={area}
-                  className="rounded bg-slate-100 px-2 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  style={{
+                    color:
+                      quality.unit_conflicts.length === 0
+                        ? "var(--hmi-emerald)"
+                        : "var(--hmi-warning)",
+                  }}
+                  className="inline-flex items-center gap-1.5"
                 >
-                  {tr(lang, "Área", "Area")} {area}
-                </span>
-              ))}
-              {quality.uaru_compliance.tagnames_over_max.length > 0 && (
-                <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">
-                  {tr(
-                    lang,
-                    `${quality.uaru_compliance.tagnames_over_max.length} tag(s) > 16 caracteres`,
-                    `${quality.uaru_compliance.tagnames_over_max.length} tag(s) > 16 chars`
+                  {quality.unit_conflicts.length === 0 ? (
+                    <CheckCircle2 className="h-5 w-5" />
+                  ) : (
+                    <AlertTriangle className="h-5 w-5" />
                   )}
+                  {quality.unit_conflicts.length}
                 </span>
-              )}
-              {quality.uaru_compliance.non_whitelisted_units.length > 0 && (
-                <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">
-                  {tr(lang, "Unidades fora da whitelist UARU", "Units outside UARU whitelist")}:{" "}
-                  {quality.uaru_compliance.non_whitelisted_units.join(", ")}
+                {quality.unit_conflicts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("tools")}
+                    style={{ color: "var(--hmi-teal)" }}
+                    className="text-[11px] font-semibold hover:underline"
+                  >
+                    {tr(lang, "Auditar", "Audit")}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="hmi-panel p-4">
+              <div
+                style={{ color: "var(--hmi-muted)" }}
+                className="text-[10.5px] font-bold uppercase tracking-wider"
+              >
+                {tr(lang, "FORMATO", "FORMAT")}
+              </div>
+              <div
+                style={{ color: "var(--hmi-teal)" }}
+                className="mt-1.5 truncate text-base font-bold"
+              >
+                {SHORT_FORMAT_LABEL[selectedTarget]}
+              </div>
+            </div>
+          </div>
+
+          {/* Live 6-Stage Async Progress Bar */}
+          {progress && (
+            <div className="hmi-panel space-y-2 p-4">
+              <div className="flex items-center justify-between text-xs">
+                <span
+                  style={{ color: "var(--hmi-teal)" }}
+                  className="font-mono-tech font-semibold"
+                >
+                  [{progress.stage.toUpperCase()}] {progress.message}
                 </span>
+                <span className="font-mono-tech font-bold">{progress.percent}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--hmi-subtle)]">
+                <div
+                  style={{
+                    width: `${Math.min(100, Math.max(4, progress.percent))}%`,
+                    backgroundColor: "var(--hmi-teal-btn)",
+                  }}
+                  className="h-full rounded-full transition-all duration-300"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Output Format Cards */}
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-1.5">
+              <span
+                style={{ color: "var(--hmi-teal)" }}
+                className="text-[11px] font-bold uppercase tracking-wider"
+              >
+                {tr(lang, "FORMATO DE SAÍDA (EXCLUSIVO AVEVA PI VISION)", "OUTPUT FORMAT (EXCLUSIVE AVEVA PI VISION)")}
+              </span>
+              <span
+                className="hmi-help-tip"
+                title={tr(
+                  lang,
+                  "Escolha o pacote .zip completo ou exporte individualmente em SVG, PNG ou JPG.",
+                  "Pick the complete .zip bundle or export standalone SVG, PNG, or JPG."
+                )}
+              >
+                ?
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {targets.map((t) => {
+                const isSelected = t.id === selectedTarget;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setSelectedTarget(t.id)}
+                    style={{
+                      backgroundColor: isSelected ? "var(--hmi-hover)" : "var(--hmi-panel)",
+                      borderColor: isSelected ? "var(--hmi-teal)" : "var(--hmi-border)",
+                    }}
+                    className="flex items-start gap-3 rounded-xl border p-3.5 text-left transition hover:border-[var(--hmi-teal)]"
+                  >
+                    <div
+                      style={{
+                        backgroundColor: isSelected ? "var(--hmi-teal-btn)" : "var(--hmi-subtle)",
+                        color: isSelected ? "#ffffff" : "var(--hmi-muted)",
+                      }}
+                      className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                    >
+                      <FileOutput className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold">
+                        {lang === "pt" ? t.label_pt : t.label_en}
+                      </div>
+                      <p
+                        style={{ color: "var(--hmi-muted)" }}
+                        className="mt-1 text-[11px] leading-relaxed"
+                      >
+                        {lang === "pt" ? t.note_pt : t.note_en}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Package Contents Preview Box (1:1 with step4_export.png "CONTEÚDO DO PACOTE") */}
+          <div className="hmi-panel space-y-2 p-4">
+            <div
+              style={{ color: "var(--hmi-teal)" }}
+              className="text-[10.5px] font-bold uppercase tracking-wider"
+            >
+              {tr(lang, "CONTEÚDO DO PACOTE", "PACKAGE CONTENTS")}
+            </div>
+            <div className="font-mono-tech space-y-1 text-[11.5px]">
+              {packagePreviewLines.map((line) => (
+                <div key={line}>{line}</div>
+              ))}
+            </div>
+          </div>
+
+          {/* UARU AB1 Compliance Strip */}
+          {quality.uaru_compliance && (
+            <div className="hmi-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  style={{
+                    backgroundColor: quality.uaru_compliance.compliant
+                      ? "var(--hmi-success-bg)"
+                      : "var(--hmi-warning-soft)",
+                    color: quality.uaru_compliance.compliant
+                      ? "var(--hmi-emerald)"
+                      : "var(--hmi-warning)",
+                  }}
+                  className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                >
+                  {quality.uaru_compliance.compliant
+                    ? tr(lang, "Conforme UARU AB1", "UARU AB1 Compliant")
+                    : tr(lang, "Revisão QA UARU", "UARU QA Attention")}
+                </span>
+                <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech text-[11px]">
+                  {quality.uaru_compliance.document_number} Rev {quality.uaru_compliance.revision} ·
+                  ASM Silver #C0C0C0
+                </span>
+              </div>
+              <div
+                style={{ color: "var(--hmi-muted)" }}
+                className="font-mono-tech flex flex-wrap items-center gap-3 text-[11px]"
+              >
+                <span>
+                  {tr(lang, "Dados", "Bound")}: {quality.uaru_compliance.data_bound_objects}/
+                  {quality.uaru_compliance.max_data_bound_objects}
+                </span>
+                <span>
+                  {tr(lang, "Objetos", "Objects")}: {quality.uaru_compliance.estimated_total_objects}/
+                  {quality.uaru_compliance.max_total_objects}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {activeTarget && !hasExportableContent && (
+            <div
+              style={{
+                backgroundColor: "var(--hmi-warning-soft)",
+                borderColor: "var(--hmi-warning)",
+                color: "var(--hmi-warning)",
+              }}
+              className="rounded-xl border px-4 py-3 text-xs font-medium"
+            >
+              {tr(
+                lang,
+                "Nenhum tag pronto para exportar. Importe um P&ID (ou carregue a fixture PBE-1210B), aprove os tags na etapa 2 ou desmarque 'Somente tags aceitos'.",
+                "No ready tags to export. Import a P&ID (or load the PBE-1210B fixture), approve tags in step 2, or uncheck 'Accepted tags only'."
               )}
             </div>
           )}
         </div>
-      )}
-
-      {/* Options Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-xs dark:border-slate-800 dark:bg-[#141c2b]">
-        <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
-          <input
-            type="checkbox"
-            checked={acceptedOnly}
-            onChange={(e) => setAcceptedOnly(e.target.checked)}
-            className="h-4 w-4 rounded accent-sky-500"
-          />
-          {tr(lang, "Exportar somente tags aceitos", "Export accepted tags only")}
-        </label>
-        <span className="font-mono-tech text-[11px] text-slate-500 dark:text-slate-400">
-          {tr(
-            lang,
-            "Formatos exclusivos AVEVA PI Vision: SVG (≤ 2 MB) · PNG RGB8 · JPG RGB8 · ZIP",
-            "Exclusive AVEVA PI Vision formats: SVG (≤ 2 MB) · RGB8 PNG · RGB8 JPG · ZIP"
-          )}
-        </span>
       </div>
-
-      {/* Export Target Cards */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {targets.map((t) => {
-          const isSelected = t.id === selectedTarget;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSelectedTarget(t.id)}
-              className={`flex items-start gap-3 rounded-xl border p-4 text-left transition ${
-                isSelected
-                  ? "border-sky-500 bg-sky-500/[0.07] shadow-xs dark:border-sky-400 dark:bg-sky-500/[0.11]"
-                  : "border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#141c2b] dark:hover:border-slate-700"
-              }`}
-            >
-              <div
-                className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                  isSelected
-                    ? "bg-sky-500 text-white"
-                    : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
-                }`}
-              >
-                <FileOutput className="h-4 w-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  {lang === "pt" ? t.label_pt : t.label_en}
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                  {lang === "pt" ? t.note_pt : t.note_en}
-                </p>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
-      {activeTarget && !hasExportableContent && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
-          {tr(
-            lang,
-            "Nenhum tag pronto para exportar. Importe um P&ID (ou carregue a fixture PBE-1210B), aprove os tags na etapa de Revisão ou desmarque 'Exportar somente tags aceitos'.",
-            "No ready tags to export. Import a P&ID (or load the PBE-1210B fixture), approve tags in the Review step, or uncheck 'Export accepted tags only'."
-          )}
-        </div>
-      )}
     </div>
   );
 }

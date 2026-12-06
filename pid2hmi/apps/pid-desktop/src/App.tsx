@@ -14,8 +14,9 @@ import type {
   UpsertTagInput,
   XlsxInspectDto,
 } from "./types";
-import { Sidebar } from "./components/Sidebar";
 import { StepperHeader } from "./components/StepperHeader";
+import { FooterBar } from "./components/FooterBar";
+import { HelpModal, AboutModal } from "./components/HelpAboutModals";
 import { ImportStep } from "./components/ImportStep";
 import { ReviewStep } from "./components/ReviewStep";
 import { PreviewStep } from "./components/PreviewStep";
@@ -77,6 +78,8 @@ export function App() {
   const [dark, setDark] = useState(true);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [sourcePreview, setSourcePreview] = useState<SourcePreviewPayload>({ kind: "none" });
   const [meta, setMeta] = useState<StaticMetadata>({
@@ -104,6 +107,21 @@ export function App() {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
+  // F1 shortcut opens Help modal (matching HMI-Migration-Tool)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F1") {
+        e.preventDefault();
+        setShowHelp((v) => !v);
+      } else if (e.key === "Escape") {
+        setShowHelp(false);
+        setShowAbout(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   // Fetch original CAD/PDF/Image source preview whenever a new file is loaded or undone
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -126,7 +144,6 @@ export function App() {
       if (res.kind === "project_loaded") {
         setSnapshot(res.snapshot);
         setSelectedIndex(res.snapshot.project.instruments.length > 0 ? 0 : null);
-        // Mostra imediatamente o preview visual do arquivo lido (DXF / PDF / Imagem)!
         setNav(res.snapshot.preview.has_source_preview ? "preview" : "review");
         notify("success", lang === "pt" ? res.summary_pt : res.summary_en);
       } else if (res.kind === "xlsx_auto_imported") {
@@ -158,7 +175,7 @@ export function App() {
     })();
   }, [notify]);
 
-  // Native Tauri v2 Drag & Drop listener (accepts ANY file directly!)
+  // Native Tauri v2 Drag & Drop listener (accepts ANY file directly)
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let unlisten: (() => void) | undefined;
@@ -209,383 +226,381 @@ export function App() {
     }
   };
 
+  const handleUndo = () =>
+    void runAction(async () => {
+      const prev = await api.undoLastImport();
+      setSnapshot(prev);
+      setSelectedIndex(null);
+      notify("info", tr(lang, "Última alteração desfeita.", "Last change undone."));
+    });
+
+  const handleLoadPbeDemo = async () => {
+    await runAction(async () => {
+      const next = await api.loadPbe1210bDemo();
+      setSnapshot(next);
+      const count = next.project.instruments.length;
+      notify(
+        "success",
+        tr(
+          lang,
+          `Fixture golden PBE-1210B carregada (${count} tags prontos para AVEVA PI Vision).`,
+          `Golden PBE-1210B fixture loaded (${count} tags ready for AVEVA PI Vision).`
+        )
+      );
+    });
+  };
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
-      <Sidebar active={nav} onSelect={setNav} snapshot={snapshot} lang={lang} />
-
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <StepperHeader
-          active={nav}
-          onSelect={setNav}
-          snapshot={snapshot}
-          onRenameProject={(name) => {
-            setSnapshot((prev) => ({ ...prev, project: { ...prev.project, name } }));
-            if (isTauriRuntime()) {
-              if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
-              renameTimerRef.current = setTimeout(() => {
-                void api
-                  .setProjectName(name)
-                  .then((updated) => {
-                    setSnapshot((prev) =>
-                      prev.source_revision === updated.source_revision
-                        ? {
-                            ...prev,
-                            quality: updated.quality,
-                            events: updated.events,
-                          }
-                        : prev
-                    );
-                  })
-                  .catch((e) => notify("error", String(e)));
-              }, 350);
-            }
-          }}
-          onUndo={() =>
-            void runAction(async () => {
-              const prev = await api.undoLastImport();
-              setSnapshot(prev);
-              setSelectedIndex(null);
-              notify("info", tr(lang, "Última alteração desfeita.", "Last change undone."));
-            })
-          }
-          lang={lang}
-          onToggleLang={() => setLang((l) => (l === "pt" ? "en" : "pt"))}
-          dark={dark}
-          onToggleTheme={() => setDark((d) => !d)}
-          busy={busy}
-        />
-
-        {/* Main Workspace Surface */}
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          {nav === "import" && (
-            <ImportStep
-              snapshot={snapshot}
-              busy={busy}
-              dragOver={dragOver}
-              lang={lang}
-              onPickAny={() =>
-                void runAction(async () => {
-                  const res = await api.pickAndImportAny();
-                  if (res) handleSmartImport(res);
+    <div
+      style={{ backgroundColor: "var(--hmi-bg)", color: "var(--hmi-text)" }}
+      className="flex h-screen w-screen flex-col overflow-hidden"
+    >
+      {/* Top 2-Band HMI-Migration-Tool Header */}
+      <StepperHeader
+        active={nav}
+        onSelect={setNav}
+        snapshot={snapshot}
+        onRenameProject={(name) => {
+          setSnapshot((prev) => ({ ...prev, project: { ...prev.project, name } }));
+          if (isTauriRuntime()) {
+            if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
+            renameTimerRef.current = setTimeout(() => {
+              void api
+                .setProjectName(name)
+                .then((updated) => {
+                  setSnapshot((prev) =>
+                    prev.source_revision === updated.source_revision
+                      ? {
+                          ...prev,
+                          quality: updated.quality,
+                          events: updated.events,
+                        }
+                      : prev
+                  );
                 })
+                .catch((e) => notify("error", String(e)));
+            }, 350);
+          }
+        }}
+        lang={lang}
+        onSetLang={setLang}
+        dark={dark}
+        onSetDark={setDark}
+        onOpenHelp={() => setShowHelp(true)}
+        onOpenAbout={() => setShowAbout(true)}
+        showHelp={showHelp}
+        showAbout={showAbout}
+      />
+
+      {/* Full-Width Main Workspace Surface */}
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        {nav === "import" && (
+          <ImportStep
+            snapshot={snapshot}
+            busy={busy}
+            dragOver={dragOver}
+            lang={lang}
+            onPickAny={() =>
+              void runAction(async () => {
+                const res = await api.pickAndImportAny();
+                if (res) handleSmartImport(res);
+              })
+            }
+            onLoadPbeDemo={handleLoadPbeDemo}
+            onUndo={handleUndo}
+            onToggleSettings={(autoAssign, isaHeuristic, autoAccept, expandMultiple) => {
+              setSnapshot((prev) => ({
+                ...prev,
+                auto_assign_on_import: autoAssign,
+                allow_isa_heuristic: isaHeuristic,
+                auto_accept_resolved: autoAccept,
+                expand_registry_multiple: expandMultiple,
+              }));
+              if (isTauriRuntime()) {
+                void api
+                  .setAutoAssignSettings(autoAssign, isaHeuristic, autoAccept, expandMultiple)
+                  .then(setSnapshot)
+                  .catch((e) => notify("error", String(e)));
               }
-              onToggleSettings={(autoAssign, isaHeuristic, autoAccept, expandMultiple) => {
-                setSnapshot((prev) => ({
-                  ...prev,
-                  auto_assign_on_import: autoAssign,
-                  allow_isa_heuristic: isaHeuristic,
-                  auto_accept_resolved: autoAccept,
-                  expand_registry_multiple: expandMultiple,
-                }));
-                if (isTauriRuntime()) {
-                  void api
-                    .setAutoAssignSettings(autoAssign, isaHeuristic, autoAccept, expandMultiple)
-                    .then(setSnapshot)
-                    .catch((e) => notify("error", String(e)));
-                }
-              }}
-              onNavigate={setNav}
-            />
-          )}
+            }}
+            onNavigate={setNav}
+          />
+        )}
 
-          {nav === "review" && (
-            <ReviewStep
-              snapshot={snapshot}
-              selectedIndex={selectedIndex}
-              onSelectIndex={setSelectedIndex}
-              onUpdateInstrument={async (input: UpdateInstrumentInput) => {
-                await runAction(async () => {
-                  setSnapshot(await api.updateInstrument(input));
-                });
-              }}
-              onBulkDecision={async (indices, decision) => {
-                await runAction(async () => {
-                  setSnapshot(await api.bulkSetDecision(indices, decision));
-                  notify(
-                    "success",
-                    tr(
-                      lang,
-                      `${indices.length} tag(s) atualizados.`,
-                      `${indices.length} tag(s) updated.`
-                    )
-                  );
-                });
-              }}
-              onRunAutoAssign={async () => {
-                await runAction(async () => {
-                  const next = await api.runAutoAssign();
-                  setSnapshot(next);
-                  notify(
-                    "success",
-                    tr(
-                      lang,
-                      `Atribuição ISA-5.1 aplicada: ${next.quality.accepted} prontos, ${next.quality.pending} para revisar.`,
-                      `ISA-5.1 assignment applied: ${next.quality.accepted} ready, ${next.quality.pending} to review.`
-                    )
-                  );
-                });
-              }}
-              onNavigate={setNav}
-              busy={busy}
-              lang={lang}
-            />
-          )}
-
-          {nav === "preview" && (
-            <PreviewStep
-              snapshot={snapshot}
-              sourcePreview={sourcePreview}
-              selectedIndex={selectedIndex}
-              onSelectIndex={setSelectedIndex}
-              onUpdateInstrument={async (input) => {
-                await runAction(async () => {
-                  setSnapshot(await api.updateInstrument(input));
-                });
-              }}
-              onSnapshotUpdated={(next, notice) => {
+        {nav === "review" && (
+          <ReviewStep
+            snapshot={snapshot}
+            selectedIndex={selectedIndex}
+            onSelectIndex={setSelectedIndex}
+            onUpdateInstrument={async (input: UpdateInstrumentInput) => {
+              await runAction(async () => {
+                setSnapshot(await api.updateInstrument(input));
+              });
+            }}
+            onBulkDecision={async (indices, decision) => {
+              await runAction(async () => {
+                setSnapshot(await api.bulkSetDecision(indices, decision));
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    `${indices.length} tag(s) atualizados.`,
+                    `${indices.length} tag(s) updated.`
+                  )
+                );
+              });
+            }}
+            onRunAutoAssign={async () => {
+              await runAction(async () => {
+                const next = await api.runAutoAssign();
                 setSnapshot(next);
-                if (notice) notify(notice.kind, notice.text);
-              }}
-              onNotify={notify}
-              onLoadPbeDemo={async () => {
-                await runAction(async () => {
-                  const next = await api.loadPbe1210bDemo();
-                  setSnapshot(next);
-                  const count = next.project.instruments.length;
-                  notify(
-                    "success",
-                    tr(
-                      lang,
-                      `Fixture golden PBE-1210B carregada (${count} tags prontos para AVEVA PI Vision).`,
-                      `Golden PBE-1210B fixture loaded (${count} tags ready for AVEVA PI Vision).`
-                    )
-                  );
-                });
-              }}
-              onNavigate={setNav}
-              dark={dark}
-              lang={lang}
-            />
-          )}
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    `Atribuição ISA-5.1 aplicada: ${next.quality.accepted} prontos, ${next.quality.pending} para revisar.`,
+                    `ISA-5.1 assignment applied: ${next.quality.accepted} ready, ${next.quality.pending} to review.`
+                  )
+                );
+              });
+            }}
+            onNavigate={setNav}
+            busy={busy}
+            lang={lang}
+          />
+        )}
 
-          {nav === "export" && (
-            <ExportStep
-              snapshot={snapshot}
-              targets={meta.export_targets}
-              onExport={async (target: ExportTarget, acceptedOnly) => {
-                await runAction(async () => {
-                  const summary = await api.exportProject(target, acceptedOnly);
-                  if (summary) {
-                    setSnapshot(await api.getState());
-                    notify("success", `${tr(lang, "Exportado", "Exported")}: ${summary}`);
-                  }
-                });
-              }}
-              onExportExperionZip={async (acceptedOnly, vlmConfig, pdfiumDir) => {
-                let completed = false;
-                await runAction(async () => {
-                  const summary = await api.exportExperionPipelineZip(
-                    acceptedOnly,
-                    vlmConfig,
-                    pdfiumDir
-                  );
-                  if (summary) {
-                    completed = true;
-                    setSnapshot(await api.getState());
-                    notify(
-                      "success",
-                      `${tr(lang, "Pacote PI Vision gerado", "PI Vision bundle exported")}: ${summary}`
-                    );
-                  }
-                });
-                return completed;
-              }}
-              onLoadPbeDemo={async () => {
-                await runAction(async () => {
-                  const next = await api.loadPbe1210bDemo();
-                  setSnapshot(next);
-                  notify(
-                    "success",
-                    tr(
-                      lang,
-                      "Fixture golden PBE-1210B carregada para exportação AVEVA PI Vision (SVG, PNG e JPG).",
-                      "Golden PBE-1210B fixture loaded for AVEVA PI Vision export (SVG, PNG & JPG)."
-                    )
-                  );
-                });
-              }}
-              onNavigate={setNav}
-              busy={busy}
-              lang={lang}
-            />
-          )}
+        {nav === "preview" && (
+          <PreviewStep
+            snapshot={snapshot}
+            sourcePreview={sourcePreview}
+            selectedIndex={selectedIndex}
+            onSelectIndex={setSelectedIndex}
+            onUpdateInstrument={async (input) => {
+              await runAction(async () => {
+                setSnapshot(await api.updateInstrument(input));
+              });
+            }}
+            onSnapshotUpdated={(next, notice) => {
+              setSnapshot(next);
+              if (notice) notify(notice.kind, notice.text);
+            }}
+            onNotify={notify}
+            onLoadPbeDemo={handleLoadPbeDemo}
+            onNavigate={setNav}
+            dark={dark}
+            lang={lang}
+          />
+        )}
 
-          {nav === "tags" && (
-            <TagDatabaseView
-              snapshot={snapshot}
-              pendingXlsx={pendingXlsx}
-              onPickXlsx={async (forceManual) => {
-                await runAction(async () => {
-                  const res = await api.pickAndImportXlsxSmart(forceManual);
-                  if (res) handleSmartImport(res);
-                });
-              }}
-              onSwitchSheet={async (sheetName) => {
-                await runAction(async () => {
-                  setPendingXlsx(await api.switchXlsxSheet(sheetName));
-                });
-              }}
-              onCommitXlsx={async (sheetName, mapping: ColumnMapping, mode) => {
-                await runAction(async () => {
-                  const next = await api.commitXlsxImport(sheetName, mapping, mode);
-                  setSnapshot(next);
-                  setPendingXlsx(null);
-                  notify(
-                    "success",
-                    tr(
-                      lang,
-                      "Planilha importada e aplicada ao projeto.",
-                      "Workbook imported and applied to project."
-                    )
-                  );
-                });
-              }}
-              onCancelXlsx={async () => {
-                setPendingXlsx(null);
-                if (isTauriRuntime()) {
-                  try {
-                    await api.cancelXlsxImport();
-                  } catch (e) {
-                    notify("error", String(e));
-                  }
+        {nav === "export" && (
+          <ExportStep
+            snapshot={snapshot}
+            targets={meta.export_targets}
+            onExport={async (target: ExportTarget, acceptedOnly) => {
+              await runAction(async () => {
+                const summary = await api.exportProject(target, acceptedOnly);
+                if (summary) {
+                  setSnapshot(await api.getState());
+                  notify("success", `${tr(lang, "Exportado", "Exported")}: ${summary}`);
                 }
-              }}
-              onUpsertTag={async (input: UpsertTagInput) => {
-                await runAction(async () => {
-                  setSnapshot(await api.upsertTagRecord(input));
-                  notify("success", tr(lang, "Tag salvo na base.", "Tag saved to database."));
-                });
-              }}
-              onDeleteTag={async (tag) => {
-                await runAction(async () => {
-                  setSnapshot(await api.deleteTagRecord(tag));
-                  notify("info", tr(lang, `Tag ${tag} removido.`, `Tag ${tag} deleted.`));
-                });
-              }}
-              onExportXlsx={async () => {
-                await runAction(async () => {
-                  const path = await api.exportTagsXlsx();
-                  if (path) {
-                    setSnapshot(await api.getState());
-                    notify("success", `${tr(lang, "Exportado", "Exported")}: ${path}`);
-                  }
-                });
-              }}
-              onDownloadTemplate={async () => {
-                await runAction(async () => {
-                  const path = await api.downloadTagsTemplate();
-                  if (path)
-                    notify(
-                      "success",
-                      `${tr(lang, "Modelo salvo em", "Template saved to")}: ${path}`
-                    );
-                });
-              }}
-              onEnrichProject={async () => {
-                await runAction(async () => {
-                  setSnapshot(await api.enrichProjectFromDb());
+              });
+            }}
+            onExportExperionZip={async (acceptedOnly, vlmConfig, pdfiumDir) => {
+              let completed = false;
+              await runAction(async () => {
+                const summary = await api.exportExperionPipelineZip(
+                  acceptedOnly,
+                  vlmConfig,
+                  pdfiumDir
+                );
+                if (summary) {
+                  completed = true;
+                  setSnapshot(await api.getState());
                   notify(
                     "success",
-                    tr(
-                      lang,
-                      "Projeto enriquecido com a Base de Tags.",
-                      "Project enriched from Tag Database."
-                    )
+                    `${tr(lang, "Pacote PI Vision gerado", "PI Vision bundle exported")}: ${summary}`
                   );
-                });
-              }}
-              onGenerateScreen={async (tags) => {
-                await runAction(async () => {
-                  const next = await api.generateScreenFromTags(tags);
-                  setSnapshot(next);
-                  setNav("preview");
-                  notify(
-                    "success",
-                    tr(
-                      lang,
-                      "Tela Experion PKS gerada a partir da Base de Tags.",
-                      "Experion PKS screen generated from Tag Database."
-                    )
-                  );
-                });
-              }}
-              busy={busy}
-              lang={lang}
-            />
-          )}
+                }
+              });
+              return completed;
+            }}
+            onLoadPbeDemo={handleLoadPbeDemo}
+            onNavigate={setNav}
+            busy={busy}
+            lang={lang}
+          />
+        )}
 
-          {nav === "tools" && (
-            <ToolsView
-              snapshot={snapshot}
-              symbols={meta.symbols}
-              credits={meta.credits}
-              onLoadRegistry={async () => {
-                await runAction(async () => {
-                  const next = await api.pickAndLoadRegistry();
-                  if (next) {
-                    setSnapshot(next);
-                    notify("success", tr(lang, "Registro HMI carregado.", "HMI Registry loaded."));
-                  }
-                });
-              }}
-              onLoadUnits={async () => {
-                await runAction(async () => {
-                  const next = await api.pickAndLoadUnits();
-                  if (next) {
-                    setSnapshot(next);
-                    notify(
-                      "success",
-                      tr(lang, "Catálogo de unidades atualizado.", "Unit catalog updated.")
-                    );
-                  }
-                });
-              }}
-              onRunRegistryMapping={async () => {
-                await runAction(async () => {
-                  const next = await api.runRegistryMapping();
+        {nav === "tags" && (
+          <TagDatabaseView
+            snapshot={snapshot}
+            pendingXlsx={pendingXlsx}
+            onPickXlsx={async (forceManual) => {
+              await runAction(async () => {
+                const res = await api.pickAndImportXlsxSmart(forceManual);
+                if (res) handleSmartImport(res);
+              });
+            }}
+            onSwitchSheet={async (sheetName) => {
+              await runAction(async () => {
+                setPendingXlsx(await api.switchXlsxSheet(sheetName));
+              });
+            }}
+            onCommitXlsx={async (sheetName, mapping: ColumnMapping, mode) => {
+              await runAction(async () => {
+                const next = await api.commitXlsxImport(sheetName, mapping, mode);
+                setSnapshot(next);
+                setPendingXlsx(null);
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    "Planilha importada e aplicada ao projeto.",
+                    "Workbook imported and applied to project."
+                  )
+                );
+              });
+            }}
+            onCancelXlsx={async () => {
+              setPendingXlsx(null);
+              if (isTauriRuntime()) {
+                try {
+                  await api.cancelXlsxImport();
+                } catch (e) {
+                  notify("error", String(e));
+                }
+              }
+            }}
+            onUpsertTag={async (input: UpsertTagInput) => {
+              await runAction(async () => {
+                setSnapshot(await api.upsertTagRecord(input));
+                notify("success", tr(lang, "Tag salvo na base.", "Tag saved to database."));
+              });
+            }}
+            onDeleteTag={async (tag) => {
+              await runAction(async () => {
+                setSnapshot(await api.deleteTagRecord(tag));
+                notify("info", tr(lang, `Tag ${tag} removido.`, `Tag ${tag} deleted.`));
+              });
+            }}
+            onExportXlsx={async () => {
+              await runAction(async () => {
+                const path = await api.exportTagsXlsx();
+                if (path) {
+                  setSnapshot(await api.getState());
+                  notify("success", `${tr(lang, "Exportado", "Exported")}: ${path}`);
+                }
+              });
+            }}
+            onDownloadTemplate={async () => {
+              await runAction(async () => {
+                const path = await api.downloadTagsTemplate();
+                if (path)
+                  notify(
+                    "success",
+                    `${tr(lang, "Modelo salvo em", "Template saved to")}: ${path}`
+                  );
+              });
+            }}
+            onEnrichProject={async () => {
+              await runAction(async () => {
+                setSnapshot(await api.enrichProjectFromDb());
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    "Projeto enriquecido com a Base de Tags.",
+                    "Project enriched from Tag Database."
+                  )
+                );
+              });
+            }}
+            onGenerateScreen={async (tags) => {
+              await runAction(async () => {
+                const next = await api.generateScreenFromTags(tags);
+                setSnapshot(next);
+                setNav("preview");
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    "Tela Experion PKS gerada a partir da Base de Tags.",
+                    "Experion PKS screen generated from Tag Database."
+                  )
+                );
+              });
+            }}
+            busy={busy}
+            lang={lang}
+          />
+        )}
+
+        {nav === "tools" && (
+          <ToolsView
+            snapshot={snapshot}
+            symbols={meta.symbols}
+            credits={meta.credits}
+            onLoadRegistry={async () => {
+              await runAction(async () => {
+                const next = await api.pickAndLoadRegistry();
+                if (next) {
+                  setSnapshot(next);
+                  notify("success", tr(lang, "Registro HMI carregado.", "HMI Registry loaded."));
+                }
+              });
+            }}
+            onLoadUnits={async () => {
+              await runAction(async () => {
+                const next = await api.pickAndLoadUnits();
+                if (next) {
                   setSnapshot(next);
                   notify(
                     "success",
-                    tr(lang, "Registro HMI aplicado ao projeto.", "HMI Registry applied.")
+                    tr(lang, "Catálogo de unidades atualizado.", "Unit catalog updated.")
                   );
-                });
-              }}
-              onInspectTag={(idx) => {
-                setSelectedIndex(idx);
-                setNav("review");
-              }}
-              busy={busy}
-              lang={lang}
-            />
-          )}
-        </main>
-      </div>
+                }
+              });
+            }}
+            onRunRegistryMapping={async () => {
+              await runAction(async () => {
+                const next = await api.runRegistryMapping();
+                setSnapshot(next);
+                notify(
+                  "success",
+                  tr(lang, "Registro HMI aplicado ao projeto.", "HMI Registry applied.")
+                );
+              });
+            }}
+            onInspectTag={(idx) => {
+              setSelectedIndex(idx);
+              setNav("review");
+            }}
+            busy={busy}
+            lang={lang}
+          />
+        )}
+      </main>
 
-      {/* Floating Toast Notification */}
-      {toast && (
-        <div
-          role="status"
-          className={`fixed bottom-4 right-4 z-50 max-w-md rounded-xl border px-4 py-3 text-xs font-medium shadow-xl backdrop-blur ${
-            toast.kind === "error"
-              ? "border-red-500/40 bg-red-950/90 text-red-100"
-              : toast.kind === "success"
-                ? "border-emerald-500/40 bg-emerald-950/90 text-emerald-100"
-                : "border-slate-700 bg-slate-900/95 text-slate-100"
-          }`}
-        >
-          {toast.text}
-        </div>
-      )}
+      {/* Persistent HMI-Migration-Tool Footer Bar */}
+      <FooterBar
+        active={nav}
+        onSelect={setNav}
+        snapshot={snapshot}
+        busy={busy}
+        notice={toast}
+        onUndo={handleUndo}
+        lang={lang}
+      />
+
+      {/* Help & About Modals (F1 / Ajuda / Sobre) */}
+      <HelpModal open={showHelp} onClose={() => setShowHelp(false)} lang={lang} />
+      <AboutModal
+        open={showAbout}
+        onClose={() => setShowAbout(false)}
+        credits={meta.credits}
+        lang={lang}
+      />
     </div>
   );
 }

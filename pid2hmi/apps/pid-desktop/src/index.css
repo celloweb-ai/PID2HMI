@@ -3,26 +3,82 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  /* HMI-Migration-Tool Exact Light Palette (src/preferences.rs) */
   :root {
-    --surface-canvas: #f4f6f9;
-    --surface-sidebar: #ffffff;
-    --surface-card: #ffffff;
-    --surface-inset: #f8fafc;
-    --border-subtle: #e2e8f0;
-    --text-primary: #0f172a;
-    --text-secondary: #475569;
-    --text-muted: #64748b;
+    --hmi-header-top: #0e2631;
+    --hmi-bg: #f2f6fa;
+    --hmi-panel: #ffffff;
+    --hmi-canvas: #e6edf3;
+    --hmi-subtle: #ebf2f7;
+    --hmi-inactive: #eef4f8;
+    --hmi-hover: #d2edef;
+    --hmi-active: #bae2e5;
+    --hmi-border: #cedbe5;
+    --hmi-input-bg: #fcfdff;
+    --hmi-text: #122830;
+    --hmi-muted: #586c78;
+
+    --hmi-teal: #0b7f8a;
+    --hmi-teal-btn: #0b7f8a;
+    --hmi-teal-soft: rgba(11, 127, 138, 0.14);
+    --hmi-indigo: #3b5bdb;
+    --hmi-indigo-btn: #3b5bdb;
+    --hmi-indigo-soft: rgba(59, 91, 219, 0.14);
+    --hmi-violet: #7c3aed;
+    --hmi-violet-btn: #7c3aed;
+    --hmi-violet-soft: rgba(124, 58, 237, 0.14);
+    --hmi-emerald: #0e9f6e;
+    --hmi-emerald-btn: #0e9f6e;
+    --hmi-emerald-soft: rgba(14, 159, 110, 0.14);
+    --hmi-warning: #b45309;
+    --hmi-warning-soft: rgba(217, 119, 6, 0.14);
+    --hmi-danger: #cd3232;
+    --hmi-danger-soft: rgba(205, 50, 50, 0.12);
+    --hmi-success-bg: #def7ec;
+
+    /* Compatibility aliases */
+    --surface-canvas: var(--hmi-bg);
+    --surface-sidebar: var(--hmi-panel);
+    --surface-card: var(--hmi-panel);
+    --surface-inset: var(--hmi-subtle);
+    --border-subtle: var(--hmi-border);
+    --text-primary: var(--hmi-text);
+    --text-secondary: var(--hmi-muted);
+    --text-muted: var(--hmi-muted);
   }
 
+  /* HMI-Migration-Tool Exact Dark Palette (src/preferences.rs) */
   .dark {
-    --surface-canvas: #0b0f17;
-    --surface-sidebar: #0f1623;
-    --surface-card: #141c2b;
-    --surface-inset: #0e1420;
-    --border-subtle: rgba(148, 163, 184, 0.14);
-    --text-primary: #f1f5f9;
-    --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
+    --hmi-header-top: #0c1822;
+    --hmi-bg: #0e1621;
+    --hmi-panel: #162232;
+    --hmi-canvas: #1d2b3d;
+    --hmi-subtle: #1b293b;
+    --hmi-inactive: #1f2f42;
+    --hmi-hover: #264856;
+    --hmi-active: #1a5c66;
+    --hmi-border: #374c62;
+    --hmi-input-bg: #111b28;
+    --hmi-text: #e8f1f6;
+    --hmi-muted: #9bb2c2;
+
+    --hmi-teal: #38d9c8;
+    --hmi-teal-btn: #0d7a84;
+    --hmi-teal-soft: rgba(56, 217, 200, 0.16);
+    --hmi-indigo: #748ffc;
+    --hmi-indigo-btn: #5c73e6;
+    --hmi-indigo-soft: rgba(116, 143, 252, 0.18);
+    --hmi-violet: #a78bfa;
+    --hmi-violet-btn: #8b68f0;
+    --hmi-violet-soft: rgba(167, 139, 250, 0.18);
+    --hmi-emerald: #34d399;
+    --hmi-emerald-btn: #16986d;
+    --hmi-emerald-soft: rgba(52, 211, 153, 0.16);
+    --hmi-warning: #fbbf24;
+    --hmi-warning-soft: rgba(251, 191, 36, 0.16);
+    --hmi-danger: #f87171;
+    --hmi-danger-soft: rgba(248, 113, 113, 0.15);
+    --hmi-success-bg: #144036;
   }
 
   html,
@@ -31,17 +87,181 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: var(--surface-canvas);
-    color: var(--text-primary);
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: var(--hmi-bg);
+    color: var(--hmi-text);
+    font-family: "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     overflow: hidden;
+    -webkit-font-smoothing: antialiased;
   }
 
   .font-mono-tech {
     font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Signature 2.5px 3-segment hairline below Brand Header (Teal 45% · Indigo 33% · Emerald 22%) */
+.hmi-tricolor-bar {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    #0b7f8a 0%,
+    #0b7f8a 45%,
+    var(--hmi-indigo) 45%,
+    var(--hmi-indigo) 78%,
+    var(--hmi-emerald) 78%,
+    var(--hmi-emerald) 100%
+  );
+}
+
+/* HMI-Migration-Tool Surface & Control Primitives (matching src/ui_kit.rs) */
+.hmi-panel {
+  background-color: var(--hmi-panel);
+  border: 1px solid var(--hmi-border);
+  border-radius: 12px;
+}
+
+.hmi-subtle {
+  background-color: var(--hmi-subtle);
+  border: 1px solid var(--hmi-border);
+  border-radius: 12px;
+}
+
+.hmi-input {
+  background-color: var(--hmi-input-bg);
+  border: 1px solid var(--hmi-border);
+  border-radius: 8px;
+  color: var(--hmi-text);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.hmi-input::placeholder {
+  color: var(--hmi-muted);
+  opacity: 0.8;
+}
+
+.hmi-input:focus {
+  outline: none;
+  border-color: var(--hmi-teal);
+  box-shadow: 0 0 0 2px var(--hmi-teal-soft);
+}
+
+.hmi-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 8px;
+  border: 1px solid var(--hmi-border);
+  background-color: var(--hmi-inactive);
+  color: var(--hmi-text);
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease,
+    color 140ms ease, transform 120ms ease;
+  cursor: pointer;
+}
+
+.hmi-btn:hover:not(:disabled) {
+  background-color: var(--hmi-hover);
+  border-color: var(--hmi-teal);
+  box-shadow: 0 0 0 2px var(--hmi-teal-soft);
+}
+
+.hmi-btn:active:not(:disabled) {
+  background-color: var(--hmi-active);
+}
+
+.hmi-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hmi-btn-teal {
+  background-color: var(--hmi-teal-btn);
+  border-color: var(--hmi-teal-btn);
+  color: #ffffff;
+}
+
+.hmi-btn-teal:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background-color: var(--hmi-teal-btn);
+  border-color: var(--hmi-teal);
+  box-shadow: 0 0 0 2.5px var(--hmi-teal-soft);
+}
+
+.hmi-btn-indigo {
+  background-color: var(--hmi-indigo-btn);
+  border-color: var(--hmi-indigo-btn);
+  color: #ffffff;
+}
+
+.hmi-btn-indigo:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background-color: var(--hmi-indigo-btn);
+  border-color: var(--hmi-indigo);
+  box-shadow: 0 0 0 2.5px var(--hmi-indigo-soft);
+}
+
+.hmi-btn-violet {
+  background-color: var(--hmi-violet-btn);
+  border-color: var(--hmi-violet-btn);
+  color: #ffffff;
+}
+
+.hmi-btn-violet:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background-color: var(--hmi-violet-btn);
+  border-color: var(--hmi-violet);
+  box-shadow: 0 0 0 2.5px var(--hmi-violet-soft);
+}
+
+.hmi-btn-emerald {
+  background-color: var(--hmi-emerald-btn);
+  border-color: var(--hmi-emerald-btn);
+  color: #ffffff;
+}
+
+.hmi-btn-emerald:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background-color: var(--hmi-emerald-btn);
+  border-color: var(--hmi-emerald);
+  box-shadow: 0 0 0 2.5px var(--hmi-emerald-soft);
+}
+
+.hmi-btn-danger {
+  background-color: var(--hmi-inactive);
+  border-color: var(--hmi-border);
+  color: var(--hmi-danger);
+}
+
+.hmi-btn-danger:hover:not(:disabled) {
+  background-color: var(--hmi-danger-soft);
+  border-color: var(--hmi-danger);
+  box-shadow: 0 0 0 2px var(--hmi-danger-soft);
+}
+
+.hmi-help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background-color: var(--hmi-subtle);
+  border: 1px solid var(--hmi-border);
+  color: var(--hmi-teal);
+  cursor: help;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.hmi-help-tip:hover {
+  background-color: var(--hmi-indigo-btn);
+  border-color: var(--hmi-indigo-btn);
+  color: #ffffff;
 }
 
 /* Custom sleek scrollbars */
@@ -53,9 +273,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: rgba(128, 154, 174, 0.34);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.48);
+  background: rgba(128, 154, 174, 0.56);
 }
