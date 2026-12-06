@@ -181,23 +181,89 @@ impl ExportArtifact {
     }
 }
 
+fn isa_alarm_prefix(tag: &str) -> &'static str {
+    let (_, letters, _) = pid_pipeline::extract_isa_parts(tag);
+    if letters.starts_with("PD") || letters.starts_with("DP") {
+        return "PDA";
+    }
+    match letters.chars().next() {
+        Some('P') => "PA",
+        Some('T') => "TA",
+        Some('L') => "LA",
+        Some('F') => "FA",
+        Some('V') => "VA",
+        Some('A') => "AA",
+        _ => "",
+    }
+}
+
 fn instrument_alarm_codes(inst: &Instrument) -> Vec<String> {
     let mut out = Vec::new();
+    let pfx = isa_alarm_prefix(&inst.tag);
     if let Some(al) = &inst.alarms {
         if al.ll.is_some() {
-            out.push("LL".to_string());
+            out.push(if pfx.is_empty() {
+                "LL".to_string()
+            } else {
+                format!("{pfx}LL")
+            });
         }
         if al.l.is_some() {
-            out.push("L".to_string());
+            out.push(if pfx.is_empty() {
+                "L".to_string()
+            } else {
+                format!("{pfx}L")
+            });
         }
         if al.h.is_some() {
-            out.push("H".to_string());
+            out.push(if pfx.is_empty() {
+                "H".to_string()
+            } else {
+                format!("{pfx}H")
+            });
         }
         if al.hh.is_some() {
-            out.push("HH".to_string());
+            out.push(if pfx.is_empty() {
+                "HH".to_string()
+            } else {
+                format!("{pfx}HH")
+            });
         }
     }
     out
+}
+
+fn is_structural_process_tag(tag: &str) -> bool {
+    let (_, prefix, _) = pid_pipeline::extract_isa_parts(tag);
+    matches!(
+        prefix.as_str(),
+        "P" | "PMP"
+            | "PU"
+            | "K"
+            | "C"
+            | "CMP"
+            | "COMP"
+            | "E"
+            | "HX"
+            | "HE"
+            | "EX"
+            | "V"
+            | "D"
+            | "T"
+            | "TK"
+            | "VES"
+            | "SEP"
+            | "DRUM"
+            | "R"
+            | "RX"
+            | "FLT"
+            | "STR"
+            | "FIL"
+            | "SPS"
+            | "FE"
+            | "FO"
+            | "RO"
+    )
 }
 
 fn is_included(decision: &str, only_accepted: bool) -> bool {
@@ -206,6 +272,27 @@ fn is_included(decision: &str, only_accepted: bool) -> bool {
     } else {
         decision != "rejected"
     }
+}
+
+fn project_coord_bounds(project: &Project) -> Option<(f64, f64, f64, f64)> {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut count = 0usize;
+    for i in &project.instruments {
+        if let (Some(x), Some(y)) = (i.x, i.y) {
+            if x.is_finite() && y.is_finite() {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+                count += 1;
+            }
+        }
+    }
+    (count >= 2 && (max_x - min_x) > 1.0 && (max_y - min_y) > 1.0)
+        .then_some((min_x, max_x, min_y, max_y))
 }
 
 /// Converte o `Project` desktop (ou sincroniza edições do usuário sobre um `HmiModel` semântico
@@ -267,17 +354,32 @@ pub fn project_to_hmi_model(
         return model;
     }
 
+    let bounds = project_coord_bounds(project);
     let inputs: Vec<pid_pipeline::SimpleInstrumentInput> = project
         .instruments
         .iter()
-        .filter(|i| is_included(&i.decision, only_accepted))
-        .map(|i| pid_pipeline::SimpleInstrumentInput {
-            tag: i.tag.clone(),
-            function: i.function.clone(),
-            unit: i.unit.clone(),
-            description: i.description.clone(),
-            alarms: instrument_alarm_codes(i),
-            layer: i.layer.clone(),
+        .filter(|i| {
+            is_included(&i.decision, only_accepted)
+                || (i.decision != "rejected" && is_structural_process_tag(&i.tag))
+        })
+        .map(|i| {
+            let (x_norm, y_norm) = match (bounds, i.x, i.y) {
+                (Some((min_x, max_x, min_y, max_y)), Some(x), Some(y)) => (
+                    Some(((x - min_x) / (max_x - min_x)).clamp(0.0, 1.0)),
+                    Some(((y - min_y) / (max_y - min_y)).clamp(0.0, 1.0)),
+                ),
+                _ => (None, None),
+            };
+            pid_pipeline::SimpleInstrumentInput {
+                tag: i.tag.clone(),
+                function: i.function.clone(),
+                unit: i.unit.clone(),
+                description: i.description.clone(),
+                alarms: instrument_alarm_codes(i),
+                layer: i.layer.clone(),
+                x_norm,
+                y_norm,
+            }
         })
         .collect();
     pid_pipeline::model_from_simple_instruments(&project.name, None, &inputs)
@@ -374,7 +476,7 @@ pub async fn export_via_dialog(
             .any(|i| is_included(&i.decision, only_accepted))
     {
         return Err(
-            "Nenhum instrumento elegível para exportar. Carregue um P&ID (ou a fixture PBE-1210B) e aprove os tags desejados."
+            "Nenhum instrumento elegível para exportar. Carregue um P&ID (ou o modelo demo P-101A) e aprove os tags desejados."
                 .to_string(),
         );
     }
@@ -554,12 +656,12 @@ mod tests {
 
     #[test]
     fn override_model_syncs_user_review_edits_and_rejections() {
-        let base = pid_pipeline::sample_pbe_1210b_model();
+        let base = pid_pipeline::sample_process_pump_model();
         let mut project = Project {
             name: "CUSTOM PUMP SCREEN".into(),
             instruments: vec![
                 Instrument {
-                    tag: "PI-1211-05".into(),
+                    tag: "PI-101".into(),
                     function: "PIT-CUSTOM".into(),
                     unit: "kPag".into(),
                     description: "Edited suction pressure".into(),
@@ -573,7 +675,7 @@ mod tests {
                     pdf_sources: Vec::new(),
                 },
                 Instrument {
-                    tag: "TI-1211-15".into(),
+                    tag: "TI-102".into(),
                     function: "TIT".into(),
                     unit: "°C".into(),
                     description: String::new(),
@@ -594,21 +696,17 @@ mod tests {
         let pi = synced
             .instruments
             .iter()
-            .find(|i| i.tag == "PI-1211-05")
-            .expect("PI-1211-05 kept");
+            .find(|i| i.tag == "PI-101")
+            .expect("PI-101 kept");
         assert_eq!(pi.unit, "kPag");
         assert_eq!(pi.transmitter_tag.as_deref(), Some("PIT-CUSTOM"));
         assert!(
-            !synced.instruments.iter().any(|i| i.tag == "TI-1211-15"),
+            !synced.instruments.iter().any(|i| i.tag == "TI-102"),
             "Rejected instrument must be filtered out of override_model"
         );
 
-        // Also ensure only_accepted filters pending
         project.instruments[0].decision = "pending".into();
         let accepted_only = project_to_hmi_model(&project, true, Some(&base));
-        assert!(!accepted_only
-            .instruments
-            .iter()
-            .any(|i| i.tag == "PI-1211-05"));
+        assert!(!accepted_only.instruments.iter().any(|i| i.tag == "PI-101"));
     }
 }

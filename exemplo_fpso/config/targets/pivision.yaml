@@ -1,4 +1,0 @@
-target: pivision
-output_format: svg
-data_tag_attr: data-tag
-data_confidence_attr: data-confidence

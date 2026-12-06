@@ -18,9 +18,9 @@ pub mod stage6_export;
 
 pub use ir::{
     classify_pipe_class, extract_isa_parts, model_from_simple_instruments, normalize_tag_canonical,
-    sample_pbe_1210b_model, DisplayMetadata, EquipmentKind, EquipmentNode, FlowElementNode,
+    sample_process_pump_model, DisplayMetadata, EquipmentKind, EquipmentNode, FlowElementNode,
     HmiModel, InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, PipeEdge,
-    SignalEdge, SimpleInstrumentInput, ValveKind, ValveNode, ZoneHint, PBE_1210B_FIXTURE_JSON,
+    SignalEdge, SimpleInstrumentInput, ValveKind, ValveNode, ZoneHint, DEMO_PROCESS_PUMP_JSON,
 };
 pub use stage1_ingest::{ingest_pid_file, IngestConfig, IngestError, IngestResult, TileKind};
 pub use stage2_extract::{
@@ -232,12 +232,12 @@ where
     Ok(output)
 }
 
-/// Convenience helper generating the 4K Experion PKS SVG for the ground-truth `PBE-1210B`
-/// (`4103-MI20-90DP-1211-001 Rev AB`) P&ID model.
-pub fn generate_pbe1210b_experion_4k_svg() -> String {
-    let model = sample_pbe_1210b_model();
+/// Convenience helper generating the 4K Experion PKS SVG for the built-in synthetic `P-101A`
+/// (`PID-100-001 Rev A`) process pump reference model.
+pub fn generate_demo_process_experion_4k_svg() -> String {
+    let model = sample_process_pump_model();
     let (_plan, _audit, rendered) =
-        render_model_preview_sync(&model).expect("PBE-1210B SVG generation must succeed");
+        render_model_preview_sync(&model).expect("Demo process SVG generation must succeed");
     rendered.svg
 }
 
@@ -247,135 +247,83 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
-    fn test_pbe1210b_svg_matches_real_pid_ground_truth() {
-        let svg = generate_pbe1210b_experion_4k_svg();
+    fn demo_process_svg_renders_expected_equipment_valves_and_empty_pi_vision_boxes() {
+        let svg = generate_demo_process_experion_4k_svg();
 
-        // Proibir terminantemente qualquer resquício do fixture alucinado antigo
-        for forbidden in [
-            "350 m",
-            "345 bar",
-            "4200 kW",
-            "PLAN 53B",
-            "PSV-1211-01",
-            "HP FLARE",
-            "XV-1211-01B",
-            "XV-1211-04B",
-            "XV-1211-12B",
-            "SPS-1210B",
-            "SEAL FLUSH OIL",
-            "PI-1211-14",
-            "SH 1212",
-        ] {
-            assert!(
-                !svg.contains(forbidden),
-                "Mock antigo encontrado no SVG: {forbidden}"
-            );
-        }
-
-        // Exigir presença obrigatória dos dados reais do P&ID 4103-MI20-90DP-1211-001 Rev AB
         for required in [
-            "484 m",
-            "270.8 bar",
-            "5553.2 kW",
-            "API 610 S-6",
-            "PSV-1211-04",
-            "14.9 barg",
-            "LP FLARE",
-            "3011",
-            "SPS-121103A/B",
-            "XV-1211-01",
-            "XV-1211-13",
-            "XV-1211-28",
-            "FV-1211-11A",
-            "FE-1211-11",
-            "FIC-1211-11A",
-            "FI-1211-11B",
-            "PDI-1211-02",
-            "PI-1211-05",
-            "TI-1211-15",
-            "TI-1211-12",
-            "PI-1211-07",
-            "PG-1211-09",
-            "PI-1211-10",
-            "ZZZ-1211B",
-            "ZZZ-1210B",
-            "8P-CP-6250A",
-            "VAHH-1210B-99",
-            "TAHH-1210B-99",
-            "XY-1210B-99",
-            "CARGO OIL TANK",
-            "3403",
-            "3414",
+            "P-101A",
+            "PID-100-001",
+            "UNIT 100",
+            "F-101A/B",
+            "V-102",
+            "XV-101",
+            "XV-102",
+            "FV-103",
+            "FE-103",
+            "FIC-103",
+            "PSV-101",
+            "PDI-101",
+            "PI-101",
+            "PI-102",
+            "TI-102",
+            "PG-104",
+            "VI-101A",
+            "TI-101A",
+            "LI-102",
+            "MCC-101A",
         ] {
             assert!(
                 svg.contains(required),
-                "Tag/dado real ausente no SVG: {required}"
+                "Expected tag/metadata missing in demo SVG: {required}"
             );
         }
+
+        // Valve status/position PI Vision boxes must never bake placeholder text inside #F2F4F6 rects
+        assert!(!svg.contains(">OPEN / CLS</text>"));
+        assert!(!svg.contains(">% OP</text>"));
     }
 
     #[test]
-    fn golden_pbe_1210b_layout_and_collision_has_zero_overlaps() {
-        let model = sample_pbe_1210b_model();
-        assert_eq!(model.metadata.primary_tag, "PBE-1210B");
-        assert!(model.connectors.len() >= 7);
-        assert!(model.instruments.len() >= 10);
-        assert!(model.valves.len() >= 14);
+    fn demo_process_layout_and_collision_has_zero_overlaps() {
+        let model = sample_process_pump_model();
+        assert_eq!(model.metadata.primary_tag, "P-101A");
+        assert!(model.connectors.len() >= 6);
+        assert!(model.instruments.len() >= 9);
+        assert!(model.valves.len() >= 9);
 
         let mut plan = compute_layout(&model);
         let audit = resolve_collisions(&mut plan);
 
         assert!(
             audit.residual_overlaps.is_empty(),
-            "Expected zero residual overlaps on PBE-1210B real fixture, got: {:?}",
+            "Expected zero residual overlaps on P-101A demo model, got: {:?}",
             audit.residual_overlaps
         );
 
-        // Verify PSV-1211-04 label sits to the right (cx + 28, start)
         let psv = plan
             .valves
             .iter()
-            .find(|v| v.node.tag == "PSV-1211-04")
-            .expect("PSV-1211-04 present");
+            .find(|v| v.node.tag == "PSV-101")
+            .expect("PSV-101 present");
         assert_eq!(psv.label_anchor, "start");
         assert!(psv.label_x >= psv.cx + 28.0);
 
-        // Verify Bug 1 fix: PDI-1211-02 has dual impulse taps (upstream + downstream of SPS-121103A/B)
         let pdi = plan
             .instruments
             .iter()
-            .find(|i| i.node.tag == "PDI-1211-02")
-            .expect("PDI-1211-02 present");
+            .find(|i| i.node.tag == "PDI-101")
+            .expect("PDI-101 present");
         assert_eq!(
             pdi.tap_points.len(),
             2,
-            "PDI-1211-02 must have dual impulse taps"
+            "PDI-101 must have dual impulse taps"
         );
         assert!(pdi.tap_points[0].0 < pdi.tap_points[1].0);
 
-        // Verify Bug 4 fix: Drain 3 vertical x < Drain 2 vertical x (zero "X" crossing below pump)
-        let d2 = plan
-            .pipes
-            .iter()
-            .find(|p| p.id == "pipe-drain-2")
-            .expect("drain-2");
-        let d3 = plan
-            .pipes
-            .iter()
-            .find(|p| p.id == "pipe-drain-3")
-            .expect("drain-3");
-        let x_baseplate = d2.points[1].0;
-        let x_casing = d3.points[1].0;
-        assert!(
-            x_casing < x_baseplate,
-            "Casing drain drop ({x_casing}) must sit strictly left of baseplate drain drop ({x_baseplate})"
-        );
-
-        // Verify Motor vs MCC/PSD lateral boxes clearance >= 35px
         let pump = plan
             .equipment
             .iter()
-            .find(|e| e.node.tag == "PBE-1210B")
+            .find(|e| e.node.tag == "P-101A")
             .expect("primary pump");
         let motor_max_x = pump.motor_rect.expect("motor rect").max_x();
         for mcc in plan.nav_packages.iter().filter(|p| p.node.is_motor_panel) {
@@ -390,8 +338,8 @@ mod tests {
     }
 
     #[test]
-    fn golden_pbe_1210b_svg_is_valid_xml_with_all_9_layers_and_no_active_alarm_colors() {
-        let model = sample_pbe_1210b_model();
+    fn demo_process_svg_is_valid_xml_with_all_9_layers_and_no_active_alarm_colors() {
+        let model = sample_process_pump_model();
         let (_plan, audit, rendered) = render_model_preview_sync(&model).expect("render svg");
         assert!(audit.residual_overlaps.is_empty());
 
@@ -400,7 +348,6 @@ mod tests {
             .svg
             .contains(r#"viewBox="0 0 3840 2160" width="3840" height="2160""#));
 
-        // Verify strict layer ordering
         let mut last_pos = 0usize;
         for layer in REQUIRED_LAYERS {
             let needle = format!("id=\"{layer}\"");
@@ -420,7 +367,6 @@ mod tests {
         assert!(!rendered.svg.contains("#FF0000"));
         assert!(!rendered.svg.contains("#00FF00"));
 
-        // Verify OverlayManifest populated for all non-local instruments + actuated valve chips + package chips
         let dcs_inst_count = model
             .instruments
             .iter()
@@ -434,13 +380,12 @@ mod tests {
     }
 
     #[test]
-    fn golden_pbe_1210b_rasterizes_exact_4k_and_3072x1806_pngs_and_valid_zip() {
-        let model = sample_pbe_1210b_model();
+    fn demo_process_rasterizes_exact_4k_and_3072x1806_pngs_jpgs_and_valid_zip() {
+        let model = sample_process_pump_model();
         let (_plan, _audit, rendered) = render_model_preview_sync(&model).expect("render svg");
-        let bundle = export_all_artifacts("PBE-1210B", &rendered.svg, &rendered.overlay_manifest)
+        let bundle = export_all_artifacts("P-101A", &rendered.svg, &rendered.overlay_manifest)
             .expect("export bundle");
 
-        // 1. Decode 4K PNG and verify dimensions, RGB8, top header gradient & bottom #C0C0C0 corners
         {
             let decoder = png::Decoder::new(Cursor::new(&bundle.png_4k_bytes));
             let mut reader = decoder.read_info().expect("decode 4K png");
@@ -460,7 +405,6 @@ mod tests {
             assert_eq!((buf[br], buf[br + 1], buf[br + 2]), (0xC0, 0xC0, 0xC0));
         }
 
-        // 2. Decode 3072x1806 PI Vision PNG and verify exact dimensions + 78px bottom #C0C0C0 pad
         {
             let decoder = png::Decoder::new(Cursor::new(&bundle.png_pivision_bytes));
             let mut reader = decoder.read_info().expect("decode 3072x1806 png");
@@ -479,7 +423,6 @@ mod tests {
             assert_eq!((buf[br], buf[br + 1], buf[br + 2]), (0xC0, 0xC0, 0xC0));
         }
 
-        // 3. Decode both 4K and 3072x1806 JPGs and verify JPEG SOI/EOI markers + exact dimensions
         for (bytes, exp_w, exp_h) in [
             (&bundle.jpg_4k_bytes, 3840u32, 2160u32),
             (&bundle.jpg_pivision_bytes, 3072u32, 1806u32),
@@ -497,7 +440,6 @@ mod tests {
             assert_eq!(img.height(), exp_h);
         }
 
-        // 4. Verify ZIP archive integrity and exact 6 expected AVEVA PI Vision filenames
         let mut archive =
             zip::ZipArchive::new(Cursor::new(&bundle.zip_bytes)).expect("open zip archive");
         assert_eq!(archive.len(), 6);
@@ -507,24 +449,25 @@ mod tests {
             assert!(f.size() > 0);
             names.push(f.name().to_string());
         }
-        assert!(names.contains(&"PBE-1210B_Experion_4K.svg".to_string()));
-        assert!(names.contains(&"PBE-1210B_Experion_4K.png".to_string()));
-        assert!(names.contains(&"PBE-1210B_Experion_3072x1806.png".to_string()));
-        assert!(names.contains(&"PBE-1210B_Experion_4K.jpg".to_string()));
-        assert!(names.contains(&"PBE-1210B_Experion_3072x1806.jpg".to_string()));
-        assert!(names.contains(&"PBE-1210B_overlay_map.json".to_string()));
+        assert!(names.contains(&"P-101A_Experion_4K.svg".to_string()));
+        assert!(names.contains(&"P-101A_Experion_4K.png".to_string()));
+        assert!(names.contains(&"P-101A_Experion_3072x1806.png".to_string()));
+        assert!(names.contains(&"P-101A_Experion_4K.jpg".to_string()));
+        assert!(names.contains(&"P-101A_Experion_3072x1806.jpg".to_string()));
+        assert!(names.contains(&"P-101A_overlay_map.json".to_string()));
     }
 
     #[test]
     fn stage1_watermark_stripping_and_tile_slicing_work() {
-        let raw = "UNCONTROLLED WHEN PRINTED\n4103-MI20-90DP-1211-001\nREV AB\nMODULE 2P\nPI-1211-05\nXV-1211-01\nAPI-610\n10-PAHH-1150A1-01";
+        let raw = "UNCONTROLLED WHEN PRINTED\n1000-PR01-PID-100-001\nREV A\nMODULE 1A\nPI-101\nXV-101\nP-101A\nAPI-610\n10-PAHH-1150A1-01";
         let (cleaned, hints) = stage1_ingest::parse_vector_text_hints(raw);
         assert_eq!(hints.watermarks_stripped, 1);
         assert!(!cleaned.contains("UNCONTROLLED"));
-        assert_eq!(hints.doc_number.as_deref(), Some("4103-MI20-90DP-1211-001"));
-        assert_eq!(hints.revision.as_deref(), Some("AB"));
-        assert_eq!(hints.module_code.as_deref(), Some("MODULE 2P"));
-        assert!(hints.detected_tags.contains(&"PI-1211-05".to_string()));
+        assert_eq!(hints.doc_number.as_deref(), Some("1000-PR01-PID-100-001"));
+        assert_eq!(hints.revision.as_deref(), Some("A"));
+        assert_eq!(hints.module_code.as_deref(), Some("MODULE 1A"));
+        assert!(hints.detected_tags.contains(&"PI-101".to_string()));
+        assert!(hints.detected_tags.contains(&"P-101A".to_string()));
         assert!(hints
             .detected_tags
             .contains(&"10-PAHH-1150A1-01".to_string()));
@@ -538,10 +481,10 @@ mod tests {
 
     #[test]
     fn stage2_reconciler_deduplicates_and_classifies_pipes() {
-        let mut p1 = sample_pbe_1210b_model();
-        let p2 = sample_pbe_1210b_model();
+        let mut p1 = sample_process_pump_model();
+        let p2 = sample_process_pump_model();
         let expected_inst_count = p2.instruments.len();
-        p1.instruments[0].tag = "pdi–1211–02".to_string(); // unicode en-dash + lowercase
+        p1.instruments[0].tag = "vi–101a".to_string(); // unicode en-dash + lowercase
 
         let (merged, audit) = reconcile_and_validate_models(
             vec![(TileKind::TileTopLeft, p1), (TileKind::TileBotMid, p2)],
@@ -551,15 +494,15 @@ mod tests {
         assert!(audit.deduplicated_entities > 0);
         assert_eq!(merged.instruments.len(), expected_inst_count);
         assert_eq!(
-            classify_pipe_class("02-DC-G2N-121128", "DC", ""),
+            classify_pipe_class("02-DC-A1-1010", "DC", ""),
             PipeClass::Drain
         );
         assert_eq!(
-            classify_pipe_class("10-FL-A2N-121107", "FL", ""),
+            classify_pipe_class("04-FL-A1-1005", "FL", ""),
             PipeClass::AuxReliefLube
         );
         assert_eq!(
-            classify_pipe_class("12-PO-A2-120101-6H1", "PO", ""),
+            classify_pipe_class("10-PR-A1-1001", "PR", ""),
             PipeClass::MainProcess
         );
     }
@@ -569,8 +512,8 @@ mod tests {
         let stages = Arc::new(std::sync::Mutex::new(Vec::new()));
         let stages_cb = stages.clone();
         let out = run_pipeline_from_model(
-            sample_pbe_1210b_model(),
-            "PBE-1210B".to_string(),
+            sample_process_pump_model(),
+            "P-101A".to_string(),
             move |p| {
                 stages_cb.lock().unwrap().push(p.stage);
             },
@@ -591,9 +534,9 @@ mod tests {
 
     #[test]
     fn stage5_renders_actual_gauge_prefix_and_sanitizes_connector_sheet_id() {
-        let mut model = sample_pbe_1210b_model();
+        let mut model = sample_process_pump_model();
         if let Some(g) = model.instruments.iter_mut().find(|i| i.is_local_gauge) {
-            g.tag = "TG-1211-09".to_string();
+            g.tag = "TG-104".to_string();
         }
         if let Some(c) = model.connectors.first_mut() {
             c.sheet_ref = "01 / A".to_string();
@@ -605,8 +548,8 @@ mod tests {
     }
 
     #[test]
-    fn golden_pbe_1210b_fic_signal_clears_fv_valve_body_and_chip() {
-        let model = sample_pbe_1210b_model();
+    fn demo_fic_signal_clears_fv_valve_body_and_chip() {
+        let model = sample_process_pump_model();
         let (plan, audit, _rendered) = render_model_preview_sync(&model).expect("render ok");
         assert!(
             audit.residual_overlaps.is_empty(),
@@ -616,14 +559,13 @@ mod tests {
         let sig = plan
             .signals
             .iter()
-            .find(|s| s.from_tag == "FIC-1211-11A" && s.to_tag == "FV-1211-11A")
+            .find(|s| s.from_tag == "FIC-103" && s.to_tag == "FV-103")
             .expect("FIC->FV signal present");
         let fv = plan
             .valves
             .iter()
-            .find(|v| v.node.tag == "FV-1211-11A")
-            .expect("FV-1211-11A present");
-        // Signal must remain strictly orthogonal (no diagonal segments) and stay strictly clear of valve body/chip
+            .find(|v| v.node.tag == "FV-103")
+            .expect("FV-103 present");
         for win in sig.points.windows(2) {
             let dx = (win[0].0 - win[1].0).abs();
             let dy = (win[0].1 - win[1].1).abs();
@@ -646,7 +588,7 @@ mod tests {
             if let Some(chip) = fv.chip_rect {
                 assert!(
                     seg_rect.intersection_area(&chip) < 1.0,
-                    "FIC->FV signal intersects FV % OP chip! pts={:?}",
+                    "FIC->FV signal intersects FV chip! pts={:?}",
                     sig.points
                 );
             }
@@ -654,152 +596,205 @@ mod tests {
     }
 
     #[test]
-    fn arbitrary_user_pid_has_zero_modec_leaks_and_zero_overlaps() {
+    fn arbitrary_user_pid_uses_spatial_coords_and_has_zero_overlaps() {
+        let mk = |tag: &str,
+                  function: &str,
+                  unit: &str,
+                  desc: &str,
+                  alarms: &[&str],
+                  layer: &str,
+                  x_norm: Option<f64>,
+                  y_norm: Option<f64>| SimpleInstrumentInput {
+            tag: tag.into(),
+            function: function.into(),
+            unit: unit.into(),
+            description: desc.into(),
+            alarms: alarms.iter().map(|s| (*s).to_string()).collect(),
+            layer: layer.into(),
+            x_norm,
+            y_norm,
+        };
         let inputs = vec![
-            SimpleInstrumentInput {
-                tag: "10-K-101".into(),
-                function: "K".into(),
-                unit: String::new(),
-                description: "GAS EXPORT COMPRESSOR".into(),
-                alarms: vec![],
-                layer: "MAIN".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-E-102".into(),
-                function: "E".into(),
-                unit: String::new(),
-                description: "DISCHARGE AFTERCOOLER".into(),
-                alarms: vec![],
-                layer: "MAIN".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-XV-1001".into(),
-                function: "XV".into(),
-                unit: String::new(),
-                description: "SUCTION ESD VALVE".into(),
-                alarms: vec![],
-                layer: "SIS".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-NRV-1002".into(),
-                function: "NRV".into(),
-                unit: String::new(),
-                description: "DISCHARGE CHECK VALVE".into(),
-                alarms: vec![],
-                layer: "DISCHARGE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-HV-1003".into(),
-                function: "HV".into(),
-                unit: String::new(),
-                description: "ISOLATION VALVE LO".into(),
-                alarms: vec![],
-                layer: "DISCHARGE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-FCV-200".into(),
-                function: "FCV".into(),
-                unit: String::new(),
-                description: "ANTI-SURGE RECYCLE VALVE".into(),
-                alarms: vec![],
-                layer: "RECYCLE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-FE-200".into(),
-                function: "FE".into(),
-                unit: String::new(),
-                description: "ORIFICE PLATE".into(),
-                alarms: vec![],
-                layer: "MAIN".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-FIC-200".into(),
-                function: "FIC".into(),
-                unit: "Nm³/h".into(),
-                description: "ANTI-SURGE CONTROLLER".into(),
-                alarms: vec!["FAL".into(), "FALL".into()],
-                layer: "DISCHARGE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-PAHH-1150A1-01".into(),
-                function: "PAHH".into(),
-                unit: "barg".into(),
-                description: "DISCHARGE HI-HI PRESSURE TRIP".into(),
-                alarms: vec!["PAHH".into()],
-                layer: "SIS".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-PT-1001".into(),
-                function: "PT".into(),
-                unit: "barg".into(),
-                description: "SUCTION PRESSURE".into(),
-                alarms: vec!["PAH".into(), "PAL".into()],
-                layer: "SUCTION".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-TT-1002".into(),
-                function: "TT".into(),
-                unit: "°C".into(),
-                description: "SUCTION TEMP".into(),
-                alarms: vec!["TAH".into()],
-                layer: "SUCTION".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-PT-1003".into(),
-                function: "PT".into(),
-                unit: "barg".into(),
-                description: "DISCHARGE PRESSURE".into(),
-                alarms: vec!["PAH".into()],
-                layer: "DISCHARGE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-TT-1004".into(),
-                function: "TT".into(),
-                unit: "°C".into(),
-                description: "DISCHARGE TEMP".into(),
-                alarms: vec!["TAH".into(), "TAHH".into()],
-                layer: "DISCHARGE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-VI-1005".into(),
-                function: "VI".into(),
-                unit: "mm/s".into(),
-                description: "SHAFT VIBRATION".into(),
-                alarms: vec!["VAH".into(), "VAHH".into()],
-                layer: "AUX".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-PG-1006".into(),
-                function: "PG".into(),
-                unit: "barg".into(),
-                description: "LOCAL PRESSURE GAUGE".into(),
-                alarms: vec![],
-                layer: "DISCHARGE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-TG-1007".into(),
-                function: "TG".into(),
-                unit: "°C".into(),
-                description: "LOCAL TEMP GAUGE".into(),
-                alarms: vec![],
-                layer: "DISCHARGE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-PSV-101".into(),
-                function: "PSV".into(),
-                unit: "45 barg".into(),
-                description: "STAGE 1 RELIEF".into(),
-                alarms: vec![],
-                layer: "FLARE".into(),
-            },
-            SimpleInstrumentInput {
-                tag: "10-PSV-102".into(),
-                function: "PSV".into(),
-                unit: "60 barg".into(),
-                description: "STAGE 2 RELIEF".into(),
-                alarms: vec![],
-                layer: "FLARE".into(),
-            },
+            mk(
+                "10-K-101",
+                "K",
+                "",
+                "GAS EXPORT COMPRESSOR",
+                &[],
+                "MAIN",
+                Some(0.45),
+                Some(0.5),
+            ),
+            mk(
+                "10-E-102",
+                "E",
+                "",
+                "DISCHARGE AFTERCOOLER",
+                &[],
+                "MAIN",
+                Some(0.60),
+                Some(0.35),
+            ),
+            mk(
+                "10-XV-1001",
+                "XV",
+                "",
+                "SUCTION ESD VALVE",
+                &[],
+                "SIS",
+                Some(0.20),
+                Some(0.55),
+            ),
+            mk(
+                "10-NRV-1002",
+                "NRV",
+                "",
+                "DISCHARGE CHECK VALVE",
+                &[],
+                "DISCHARGE",
+                Some(0.70),
+                Some(0.55),
+            ),
+            mk(
+                "10-HV-1003",
+                "HV",
+                "",
+                "ISOLATION VALVE LO",
+                &[],
+                "DISCHARGE",
+                Some(0.82),
+                Some(0.55),
+            ),
+            mk(
+                "10-FCV-200",
+                "FCV",
+                "",
+                "ANTI-SURGE RECYCLE VALVE",
+                &[],
+                "RECYCLE",
+                Some(0.65),
+                Some(0.25),
+            ),
+            mk(
+                "10-FE-200",
+                "FE",
+                "",
+                "ORIFICE PLATE",
+                &[],
+                "MAIN",
+                Some(0.62),
+                Some(0.55),
+            ),
+            mk(
+                "10-FIC-200",
+                "FIC",
+                "Nm³/h",
+                "ANTI-SURGE CONTROLLER",
+                &["FAL", "FALL"],
+                "DISCHARGE",
+                Some(0.68),
+                Some(0.45),
+            ),
+            mk(
+                "10-PAHH-1150A1-01",
+                "10-PAHH-1150A1-01",
+                "barg",
+                "DISCHARGE HI-HI PRESSURE TRIP",
+                &[],
+                "SIS",
+                Some(0.75),
+                Some(0.45),
+            ),
+            mk(
+                "10-PT-1001",
+                "PI-1001",
+                "barg",
+                "SUCTION PRESSURE",
+                &["PAH", "PAL"],
+                "PDF",
+                Some(0.25),
+                Some(0.50),
+            ),
+            mk(
+                "10-TT-1002",
+                "TI-1002",
+                "°C",
+                "SUCTION TEMP",
+                &["TAH"],
+                "PDF",
+                Some(0.30),
+                Some(0.52),
+            ),
+            mk(
+                "10-PT-1003",
+                "PI-1003",
+                "barg",
+                "DISCHARGE PRESSURE",
+                &["PAH"],
+                "PDF",
+                Some(0.72),
+                Some(0.50),
+            ),
+            mk(
+                "10-TT-1004",
+                "TI-1004",
+                "°C",
+                "DISCHARGE TEMP",
+                &["TAH", "TAHH"],
+                "PDF",
+                Some(0.78),
+                Some(0.50),
+            ),
+            mk(
+                "10-VI-1005",
+                "VI",
+                "mm/s",
+                "SHAFT VIBRATION",
+                &["VAH", "VAHH"],
+                "AUX",
+                Some(0.20),
+                Some(0.20),
+            ),
+            mk(
+                "10-PG-1006",
+                "PG",
+                "barg",
+                "LOCAL PRESSURE GAUGE",
+                &[],
+                "DISCHARGE",
+                Some(0.55),
+                Some(0.50),
+            ),
+            mk(
+                "10-TG-1007",
+                "TG",
+                "°C",
+                "LOCAL TEMP GAUGE",
+                &[],
+                "DISCHARGE",
+                Some(0.58),
+                Some(0.50),
+            ),
+            mk(
+                "10-PSV-101",
+                "PSV",
+                "45 barg",
+                "STAGE 1 RELIEF",
+                &[],
+                "FLARE",
+                Some(0.45),
+                Some(0.15),
+            ),
+            mk(
+                "10-PSV-102",
+                "PSV",
+                "60 barg",
+                "STAGE 2 RELIEF",
+                &[],
+                "FLARE",
+                Some(0.55),
+                Some(0.15),
+            ),
         ];
 
         let model = model_from_simple_instruments(
@@ -819,13 +814,15 @@ mod tests {
                 .any(|s| s.from_tag == "10-FIC-200" && s.to_tag == "10-FCV-200"),
             "Area-prefixed FIC->FCV control signal must link automatically"
         );
-        assert!(
-            model
-                .instruments
-                .iter()
-                .any(|i| i.tag == "10-PAHH-1150A1-01" && i.is_psd),
-            "Area-prefixed PAHH tag must be marked PSD"
-        );
+        // Verify transmitter footer never repeats long full tag and infers PAHH alarm automatically
+        let pahh = model
+            .instruments
+            .iter()
+            .find(|i| i.tag == "10-PAHH-1150A1-01")
+            .expect("PAHH tag present");
+        assert!(pahh.is_psd);
+        assert_eq!(pahh.transmitter_tag, None);
+        assert_eq!(pahh.alarms, vec!["PAHH".to_string()]);
 
         let (_plan, audit, rendered) = render_model_preview_sync(&model).expect("render ok");
         assert!(
@@ -834,25 +831,7 @@ mod tests {
             audit.residual_overlaps
         );
         assert!(rendered.svg.len() <= MAX_PI_VISION_SVG_BYTES);
-
-        // Zero MODEC / UARU / PBE-1210B / synthetic data leaks
-        for forbidden in [
-            "MODEC",
-            "EXXONMOBIL",
-            "UARU",
-            "4103-MI20",
-            "04-DO-A2-121102",
-            "12-PO-A2-0001",
-            "10-PO-G2-0002",
-            "XV-IN",
-            "NRV-OUT",
-            "SH 1201",
-            "SH 3403",
-        ] {
-            assert!(
-                !rendered.svg.contains(forbidden),
-                "Leaked foreign/synthetic string '{forbidden}' in user P&ID SVG!"
-            );
-        }
+        assert!(!rendered.svg.contains(">OPEN / CLS</text>"));
+        assert!(!rendered.svg.contains(">% OP</text>"));
     }
 }

@@ -1,14 +1,13 @@
-# Fixture de referencia: P&ID DOC-PID-3326 (rev AB) -> tela HMI normalizada.
-# Origem: comparacao manual do PDF (texto extraido) com a imagem da HMI.
-# Itens marcados com verified: false nao constam no PDF 3326 (vem do desenho 3346) ou sao inferencia.
-# Rotulos MOS/MSUO/ASUO sao estados dinamicos de shapes SIS do DDS HMI, nao vem do P&ID.
-# Nenhum teste automatizado consome este arquivo ainda.
+# Fixture de referencia: P&ID 3326 (floculante) -> tela HMI normalizada.
+# Origem: mapeamento de referencia entre simbologia ISA-5.1 e shapes Experion PKS.
+# Itens marcados com verified: false sao referencias cruzadas ou inferencias.
+# Rotulos MOS/MSUO/ASUO sao estados dinamicos de shapes SIS, nao derivam do P&ID.
 
 fixture:
   id: pid_3326_flocculant
   source_pid:
-    document: DOC-PID-3326
-    revision: AB
+    document: PID-3326-SAMPLE
+    revision: "1"
     system: "33"
     area: 7S
     title: WATER CLARIFIER (FLOCCULANT) STORAGE TANK AND PUMPS
@@ -122,7 +121,7 @@ side_b_items_not_in_pdf:
 # Estados dinamicos de override dos shapes SIS (DDS HMI, secoes 10.3.1, 10.3.2, 10.5.4 a 10.5.6).
 # Ficam ocultos quando inativos. Nao derivam do P&ID.
 hmi_override_indicators:
-  source: "DDS HMI, DOC-DDS-HMI rev AB1"
+  source: "Honeywell Experion PKS / ISA-101 / ASM Reference Catalog"
   abbreviations:
     MOS: Maintenance Override Switch
     MSUO: Manual StartUp Override

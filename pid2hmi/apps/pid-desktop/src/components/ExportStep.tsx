@@ -22,13 +22,15 @@ import { tr, type Lang } from "../i18n";
 interface ExportStepProps {
   snapshot: AppSnapshot;
   targets: ExportTargetInfo[];
+  acceptedOnly: boolean;
+  onSetAcceptedOnly: (v: boolean) => void;
   onExport: (target: ExportTarget, acceptedOnly: boolean) => Promise<void>;
   onExportExperionZip: (
     acceptedOnly: boolean,
     vlmConfig: VlmConfigInput | null,
     pdfiumDir: string | null
   ) => Promise<boolean>;
-  onLoadPbeDemo: () => Promise<void>;
+  onLoadSampleDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
   lang: Lang;
@@ -46,15 +48,16 @@ const SHORT_FORMAT_LABEL: Record<ExportTarget, string> = {
 export function ExportStep({
   snapshot,
   targets,
+  acceptedOnly,
+  onSetAcceptedOnly,
   onExport,
   onExportExperionZip,
-  onLoadPbeDemo,
+  onLoadSampleDemo,
   onNavigate,
   busy,
   lang,
 }: ExportStepProps) {
   const [selectedTarget, setSelectedTarget] = useState<ExportTarget>("experion_4k_pivision_zip");
-  const [acceptedOnly, setAcceptedOnly] = useState(true);
   const [showVlmPanel, setShowVlmPanel] = useState(false);
   const [vlmEndpoint, setVlmEndpoint] = useState("https://api.openai.com/v1/chat/completions");
   const [vlmModel, setVlmModel] = useState("gpt-4o");
@@ -134,20 +137,20 @@ export function ExportStep({
     selectedTarget === "experion_4k_pivision_zip"
       ? [
           `${safeStem}_Experion_4K.svg  (3840×2160 · ≤ 2 MB · 9 camadas)`,
-          `${safeStem}_PIVision_3072x1806.png  (Lossless RGB8 · escala 0.8)`,
+          `${safeStem}_Experion_3072x1806.png  (Lossless RGB8 · escala 0.8)`,
           `${safeStem}_Experion_4K.png  (Lossless RGB8 · 3840×2160)`,
-          `${safeStem}_PIVision_3072x1806.jpg  (RGB8 Q=96 · 3072×1806)`,
+          `${safeStem}_Experion_3072x1806.jpg  (RGB8 Q=96 · 3072×1806)`,
           `${safeStem}_Experion_4K.jpg  (RGB8 Q=96 · 3840×2160)`,
-          `${safeStem}_overlay_map.json  (coordenadas PI Vision)`,
+          `${safeStem}_overlay_map.json  (coordenadas dos boxes vazios PI Vision)`,
         ]
       : selectedTarget === "experion_4k_svg"
         ? [`${safeStem}_Experion_4K.svg  (3840×2160 · ≤ 2 MB · 9 camadas)`]
         : selectedTarget === "pi_vision_3072_png"
-          ? [`${safeStem}_PIVision_3072x1806.png  (Lossless RGB8 · #C0C0C0)`]
+          ? [`${safeStem}_Experion_3072x1806.png  (Lossless RGB8 · #C0C0C0)`]
           : selectedTarget === "experion_4k_png"
             ? [`${safeStem}_Experion_4K.png  (Lossless RGB8 · 3840×2160)`]
             : selectedTarget === "pi_vision_3072_jpg"
-              ? [`${safeStem}_PIVision_3072x1806.jpg  (RGB8 Q=96 · #C0C0C0)`]
+              ? [`${safeStem}_Experion_3072x1806.jpg  (RGB8 Q=96 · #C0C0C0)`]
               : [`${safeStem}_Experion_4K.jpg  (RGB8 Q=96 · 3840×2160)`];
 
   return (
@@ -183,7 +186,7 @@ export function ExportStep({
               <input
                 type="checkbox"
                 checked={acceptedOnly}
-                onChange={(e) => setAcceptedOnly(e.target.checked)}
+                onChange={(e) => onSetAcceptedOnly(e.target.checked)}
                 className="h-4 w-4 rounded accent-[var(--hmi-teal-btn)]"
               />
               <span>{tr(lang, "Somente tags aceitos", "Accepted tags only")}</span>
@@ -197,8 +200,8 @@ export function ExportStep({
                 className="hmi-help-tip"
                 title={tr(
                   lang,
-                  "Fundo estático ASM Silver #C0C0C0 sem valores dinâmicos ou cores ativas de alarme.",
-                  "Static ASM Silver #C0C0C0 background with no live PV values or active alarm colors."
+                  "Fundo estático ASM Silver #C0C0C0 com caixas de PV/status vazias para inserção manual dos valores no AVEVA PI Vision.",
+                  "Static ASM Silver #C0C0C0 background with empty PV/status boxes for manual value placement in AVEVA PI Vision."
                 )}
               >
                 ?
@@ -217,11 +220,11 @@ export function ExportStep({
             <button
               type="button"
               disabled={busy}
-              onClick={() => void onLoadPbeDemo()}
+              onClick={() => void onLoadSampleDemo()}
               className="hmi-btn h-8 w-full px-3 text-[11.5px]"
             >
               <Sparkles style={{ color: "var(--hmi-warning)" }} className="h-3.5 w-3.5" />
-              <span>{tr(lang, "Carregar Fixture PBE-1210B", "Load PBE-1210B Fixture")}</span>
+              <span>{tr(lang, "Carregar Demo (P-101A)", "Load Demo (P-101A)")}</span>
             </button>
             <button
               type="button"
@@ -295,13 +298,13 @@ export function ExportStep({
           </div>
           <div className="font-semibold">
             {exportCount} {tr(lang, "de", "of")} {quality.total}{" "}
-            {tr(lang, "tags prontos", "tags ready")}
+            {tr(lang, "tags no escopo", "tags in scope")}
           </div>
           <p style={{ color: "var(--hmi-muted)" }} className="text-[11px] leading-relaxed">
             {tr(
               lang,
-              "Todas as saídas são 100% compatíveis com fundo de tela estático no AVEVA PI Vision (SVG, PNG e JPG).",
-              "All outputs are 100% compatible with AVEVA PI Vision static display backgrounds (SVG, PNG, and JPG)."
+              "Todas as saídas são 100% compatíveis com fundo de tela estático no AVEVA PI Vision (SVG, PNG e JPG) com caixas vazias para posicionamento manual dos valores.",
+              "All outputs are 100% compatible with AVEVA PI Vision static display backgrounds (SVG, PNG, and JPG) with empty boxes for manual live value placement."
             )}
           </p>
         </div>
@@ -347,13 +350,13 @@ export function ExportStep({
                 style={{ color: "var(--hmi-muted)" }}
                 className="text-[10.5px] font-bold uppercase tracking-wider"
               >
-                {tr(lang, "TAGS PRONTOS", "READY TAGS")}
+                {tr(lang, "TAGS NO ESCOPO", "TAGS IN SCOPE")}
               </div>
               <div
                 style={{ color: "var(--hmi-teal)" }}
                 className="font-mono-tech mt-1.5 text-xl font-bold"
               >
-                {quality.accepted}
+                {exportCount}
               </div>
             </div>
 
@@ -525,27 +528,27 @@ export function ExportStep({
             </div>
           </div>
 
-          {/* UARU AB1 Compliance Strip */}
-          {quality.uaru_compliance && (
+          {/* Experion PKS / ISA-101 / ASM Compliance Strip */}
+          {quality.hmi_compliance && (
             <div className="hmi-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span
                   style={{
-                    backgroundColor: quality.uaru_compliance.compliant
+                    backgroundColor: quality.hmi_compliance.compliant
                       ? "var(--hmi-success-bg)"
                       : "var(--hmi-warning-soft)",
-                    color: quality.uaru_compliance.compliant
+                    color: quality.hmi_compliance.compliant
                       ? "var(--hmi-emerald)"
                       : "var(--hmi-warning)",
                   }}
                   className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
                 >
-                  {quality.uaru_compliance.compliant
-                    ? tr(lang, "Conforme UARU AB1", "UARU AB1 Compliant")
-                    : tr(lang, "Revisão QA UARU", "UARU QA Attention")}
+                  {quality.hmi_compliance.compliant
+                    ? tr(lang, "Conforme Experion PKS / ISA-101", "Experion PKS / ISA-101 Compliant")
+                    : tr(lang, "Revisão QA Experion PKS", "Experion PKS QA Attention")}
                 </span>
                 <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech text-[11px]">
-                  {quality.uaru_compliance.document_number} Rev {quality.uaru_compliance.revision} ·
+                  {quality.hmi_compliance.document_number} v{quality.hmi_compliance.revision} ·
                   ASM Silver #C0C0C0
                 </span>
               </div>
@@ -554,12 +557,12 @@ export function ExportStep({
                 className="font-mono-tech flex flex-wrap items-center gap-3 text-[11px]"
               >
                 <span>
-                  {tr(lang, "Dados", "Bound")}: {quality.uaru_compliance.data_bound_objects}/
-                  {quality.uaru_compliance.max_data_bound_objects}
+                  {tr(lang, "Dados", "Bound")}: {quality.hmi_compliance.data_bound_objects}/
+                  {quality.hmi_compliance.max_data_bound_objects}
                 </span>
                 <span>
-                  {tr(lang, "Objetos", "Objects")}: {quality.uaru_compliance.estimated_total_objects}/
-                  {quality.uaru_compliance.max_total_objects}
+                  {tr(lang, "Objetos", "Objects")}: {quality.hmi_compliance.estimated_total_objects}/
+                  {quality.hmi_compliance.max_total_objects}
                 </span>
               </div>
             </div>
@@ -576,8 +579,8 @@ export function ExportStep({
             >
               {tr(
                 lang,
-                "Nenhum tag pronto para exportar. Importe um P&ID (ou carregue a fixture PBE-1210B), aprove os tags na etapa 2 ou desmarque 'Somente tags aceitos'.",
-                "No ready tags to export. Import a P&ID (or load the PBE-1210B fixture), approve tags in step 2, or uncheck 'Accepted tags only'."
+                "Nenhum tag pronto para exportar. Importe um P&ID (ou carregue a demonstração P-101A), aprove os tags na etapa 2 ou desmarque 'Somente tags aceitos'.",
+                "No ready tags to export. Import a P&ID (or load the P-101A demo), approve tags in step 2, or uncheck 'Accepted tags only'."
               )}
             </div>
           )}

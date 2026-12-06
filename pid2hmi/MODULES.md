@@ -1,6 +1,6 @@
 # Documentação dos Módulos — PID2HMI
 
-O repositório é composto por **20 crates** no workspace principal (`pid2hmi/Cargo.toml`) e **2 aplicações desktop** em workspaces independentes (`pid2hmi/apps/pid-desktop/src-tauri` e `pid2hmi/apps/pid-iced`).
+O repositório é composto por **13 crates** no workspace principal (`pid2hmi/Cargo.toml`) e **1 aplicação desktop** em workspace independente (`pid2hmi/apps/pid-desktop/src-tauri`).
 
 ---
 
@@ -32,7 +32,7 @@ Parser, normalizador, scanner e registro de mapeamento HMI conforme ISA-5.1.
 - `registry`: registro CSV de mapeamento tag → função HMI / unidade
 
 ### `pid-symbols` — Dicionário de Símbolos e Catálogo HMI
-Carrega dicionários de símbolos ISA-5.1 e legendas de projeto em YAML, reconhece símbolos e fornece o catálogo de shapes HMI.
+Carrega dicionários de símbolos ISA-5.1 e legendas de projeto em YAML, reconhece símbolos e fornece o catálogo de shapes HMI (`data/hmi_catalog.yaml`).
 - `dictionary`, `yaml`, `pid_legends`, `hmi_catalog`: catálogos e legendas configuráveis
 - `recognizer`, `confidence`: reconhecimento de símbolos e pontuação de confiança
 
@@ -43,51 +43,26 @@ Associa tags extraídas aos símbolos identificados por proximidade espacial, co
 Constrói o grafo de conectividade de linhas e equipamentos do P&ID utilizando `petgraph` e `geo` (`connectivity`).
 
 ### `pid-model` — Modelo Intermediário
-Modelo intermediário plataforma-agnóstico (`PidModel`, `Instrument`, `Decision`) consumido por todos os exportadores.
+Modelo intermediário plataforma-agnóstico (`PidModel`, `Instrument`, `Decision`) consumido por `pid-report` e pela pipeline de conversão.
 
-### `pid-tags` — Base de Tags Excel, Regras UARU e Telas Normalizadas
+### `pid-tags` — Base de Tags Excel, Regras Experion PKS / ASM e Telas Normalizadas
 Gerenciamento da base de tags de engenharia e conformidade visual ISA-101 / ASM Silver:
-- Importação/exportação `.xlsx` (`calamine` / `rust_xlsxwriter`) com detecção automática de colunas e status (`Active`, `Inactive`, `Struck`, `Future`)
-- `uaru_rules` + `assets/uaru_rules.json`: regras de formatação de PV (`D3`/`D2`/`D1`/`D0`), whitelist de unidades, atuadores de segurança PROC-08 (`ESD`/`PSD`/`FGS`) e auditoria de conformidade QA
-- `screen_gen`: gerador de telas HMI normalizadas em SVG (`1908×1032`, fundo `#C0C0C0`)
+- Importação/exportação `.xlsx` (`calamine` / `rust_xlsxwriter`) com detecção automática de colunas, validação `LL < L < H < HH` e status (`Active`, `Inactive`, `Struck`, `Future`)
+- `hmi_rules` + `assets/experion_asm_rules.json`: regras de formatação de PV (`D3`/`D2`/`D1`/`D0`), whitelist de unidades, atuadores de segurança (`ESD`/`PSD`/`FGS`) e auditoria de conformidade QA
+- `screen_gen`: gerador de telas HMI normalizadas em SVG (`1908×1032`, fundo `#C0C0C0`) com caixas PV vazias (`data-pv-slot="true"`) prontas para inserção manual no AVEVA PI Vision
 
 ---
 
-## Pipeline 4K Experion PKS & PI Vision
+## Pipeline 4K Experion PKS & AVEVA PI Vision
 
 ### `pid_pipeline` — Pipeline End-to-End em 6 Estágios
-Converte P&IDs (PDF/imagem ou `HmiModel`) em pacote pronto para Honeywell Experion PKS 4K e AVEVA PI Vision:
-1. `stage1_ingest`: renderização de alta resolução (`>= 5600 px`) com 8 tiles sobrepostos (PDFium) ou fallback vetorial puro em Rust (`pdf_oxide`)
-2. `stage2_extract`: extração semântica paralela via VLM (JSON estruturado) ou modo offline + reconciliação e validação topológica
+Converte P&IDs (DXF/DWG, PDF, imagem ou `HmiModel` JSON) em fundos de tela estáticos Honeywell Experion PKS 4K prontos para **AVEVA PI Vision**:
+1. `stage1_ingest`: renderização de alta resolução (`>= 5600 px`) com 8 tiles sobrepostos (PDFium) ou fallback vetorial puro em Rust (`pdf_oxide`) e imagens raster (PNG/JPG/TIFF/BMP/WebP)
+2. `stage2_extract`: extração semântica paralela via VLM (JSON estruturado) ou modo offline preservando coordenadas espaciais `(x_norm, y_norm)` + reconciliação e validação topológica
 3. `stage3_layout`: normalização espacial ISA-101 em canvas 4K (`3840×2160`), raias Y canônicas e roteamento Manhattan 90°
 4. `stage4_collision`: solver determinístico de colisões de caixas e rótulos (até 8 iterações) com `LayoutAudit`
-5. `stage5_svg`: gerador SVG em 9 camadas com gradientes metálicos 2.5D, validação XML (IDs únicos, ordenação de camadas, limite ≤ 2 MB para PI Vision) e `OverlayManifest`
+5. `stage5_svg`: gerador SVG em 9 camadas com equipamentos 2.5D, caixas vazias `#F2F4F6` para valores manuais no AVEVA PI Vision, validação XML (IDs únicos, ordenação de camadas, limite ≤ 2 MB) e `OverlayManifest` (`*_overlay_map.json`)
 6. `stage6_export`: rasterização RGB8 de passo único em PNG lossless e JPG alta qualidade (`3840×2160` e `3072×1806`) via `resvg`/`tiny-skia` com fontes DejaVu embarcadas + empacotamento `.zip` (6 arquivos: SVG, 2 PNGs, 2 JPGs, JSON)
-
----
-
-## Exportadores HMI e Relatórios
-
-### `hmi-core` — Núcleo HMI
-Define o trait `Exporter`, `ExportOptions` (filtragem `only_accepted` / `skip_rejected`, metadados), mapeamento de destinos (`mapping`) e bindings (`binding`).
-
-### `hmi-export-pivision` — AVEVA PI Vision
-Gera fundo estático SVG validado (≤ 2 MB) + listas `tags.csv`/`tags.json`, além do pacote **Custom Symbol** (controller AngularJS + template/config HTML).
-
-### `hmi-export-fuxa` — FUXA (≥ 1.3.6)
-Gera widgets SVG dinâmicos com bloco `//!export-start` / `//!export-end` (`_pn_`, `_ps_`, `_pc_`) e hooks `putValue`/`postValue`.
-
-### `hmi-export-rapidscada` — Rapid SCADA
-Gera o par `fundo.svg` + `esquema.xml` (`<SchemeView>`) para o Scheme Editor e mantém o formato legado `.mim`.
-
-### `hmi-export-svg` — SVG Genérico e AVEVA InTouch
-Gera SVG genérico (`SvgExporter`) e SVG agrupado por camada/símbolo para importação no AVEVA InTouch Industrial Graphics (`InTouchSvgExporter`).
-
-### `hmi-export-jointjs` — JointJS
-Exporta diagrama JSON compatível com JointJS (`JointJsExporter`).
-
-### `pid-dexpi` — DEXPI 2.0.1 XML
-Serializador clean-room em `quick-xml` para intercâmbio no padrão DEXPI 2.0.1 (`PlantModel` / `ProcessInstrumentationFunctions`).
 
 ### `pid-report` — Relatório de Conferência
 Gera resumo de cobertura (`ConferenceReport`) e matriz de rastreabilidade (`TraceabilityMatrix`) em CSV e TXT.
@@ -99,23 +74,20 @@ Gera resumo de cobertura (`ConferenceReport`) e matriz de rastreabilidade (`Trac
 ### `pid-cli` — Interface de Linha de Comando
 CLI em `clap` 4 com os subcomandos:
 - `parse`: lê DXF/DWG e grava `PidModel` em JSON
-- `convert`: exporta para `pivision`, `fuxa`, `rapidscada`, `svg`, `intouch`, `jointjs` ou `dexpi`
+- `experion`: gera pacote `.zip` e/ou arquivos individuais `.svg`, `.png` e `.jpg` compatíveis com AVEVA PI Vision via `pid_pipeline`
 - `report`: gera relatório de cobertura a partir de `model.json`
-- `experion`: gera o pacote `.zip` 4K Experion PKS + AVEVA PI Vision via `pid_pipeline`
 
-### `apps/pid-desktop` — App Desktop Principal (Tauri v2 + React)
-Interface moderna (v0.7.0) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
-- Fluxo guiado em 4 passos (Importar → Revisar → Prévia visual CAD/PDF/Imagem/Experion 4K com guias PI Vision → Exportar) + Base de Tags Excel e Ferramentas/Auditoria UARU
-- Ponte vetorial `pdfjs-dist` + OCR offline nativo (`Windows.Media.Ocr` no Windows 10/11, `oar-ocr` opcional ou `tesseract` CLI no Linux/macOS)
-- Desfazer (Undo) de alterações/importações e exportação exclusiva para fundos de tela **AVEVA PI Vision** em **SVG 4K (≤ 2 MB), PNG (`3072×1806` & `3840×2160`), JPG (`3072×1806` & `3840×2160`) e pacote `.zip`**
-
-### `apps/pid-iced` — App Desktop Nativo (Iced 0.14)
-Interface desktop alternativa em Rust puro (workspace separado `pid2hmi/apps/pid-iced`, v0.1.3), mantida para ambientes sem WebView.
+### `apps/pid-desktop` — App Desktop Principal (Tauri v2 + React 19)
+Interface moderna (`v0.7.0`) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
+- Fluxo guiado em 4 passos (**Importar → Revisar → Prévia e Experion 4K → Exportar PI Vision**) + **Base Excel** + **Qualidade**
+- Importação unificada de PDF, DXF, DWG, imagens, Excel (`.xlsx`), Registro HMI (`.csv`) e JSON (Catálogo de Unidades, Modelo `HmiModel`, Base de Tags)
+- Adição manual de tags (`+ Adicionar Tag`), tabela copiável **Boxes PI Vision** (CSV/JSON), ponte vetorial `pdfjs-dist` e OCR offline nativo (`Windows.Media.Ocr`, `oar-ocr` ou `tesseract`)
+- Exportação exclusiva para fundos de tela **AVEVA PI Vision** em **SVG 4K (≤ 2 MB), PNG (`3072×1806` & `3840×2160`), JPG (`3072×1806` & `3840×2160`) e pacote `.zip`**
 
 ---
 
 ## Pastas Auxiliares
 
-- `integracao/`: ponte entre `PidModel` e o projeto `pi-vision-display-extractor`
-- `exemplo_fpso/`: DXF sintético de topsides de FPSO com configurações YAML e referência esperada
-- `docs/`: guia de símbolos ISA-5.1 (`simbolos-hmi-isa-5-1.md`, `simbolos_hmi_isa51.yaml`), tour offline da interface (`ui-tour.html`) e exemplos visuais
+- `templates/`: modelos oficiais prontos para importação (`.csv`, `.json`, `.xlsx`, `.dxf`) com guia de validação
+- `exemplo_fpso/`: DXF sintético de topsides de FPSO com script `executar.sh` e configurações YAML
+- `docs/`: guia de símbolos ISA-5.1 (`simbolos-hmi-isa-5-1.md`, `simbolos_hmi_isa51.yaml`) e ilustrações

@@ -2,6 +2,6 @@
 *.svg
 *.csv
 *.json
-!crates/pid-tags/assets/uaru_rules.json
+!crates/pid-tags/assets/experion_asm_rules.json
 *.mim
 target/

@@ -55,12 +55,12 @@ pub struct QualityReport {
     pub orphans: Vec<OrphanTag>,
     pub orphans_missing_in_registry: usize,
     pub unit_conflicts: Vec<UnitConflict>,
-    pub uaru_compliance: pid_tags::HmiComplianceReport,
+    pub hmi_compliance: pid_tags::HmiComplianceReport,
 }
 
 impl QualityReport {
     /// Calcula métricas de qualidade a partir do projeto, registro HMI, catálogo de unidades
-    /// e perfil oficial UARU FPSO (`uaru_rules.json` — `4103-50-6200-G18-0007-001` Rev AB1).
+    /// e perfil Honeywell Experion PKS / ASM / ISA-101 (`experion_asm_rules.json`).
     pub fn compute(project: &Project, registry: &[Mapping], catalog: &Catalog) -> Self {
         let mut report = Self {
             total: project.instruments.len(),
@@ -178,8 +178,8 @@ impl QualityReport {
             .filter(|i| i.decision != "rejected")
             .map(|i| (i.tag.clone(), i.function.clone(), i.unit.clone()))
             .collect();
-        report.uaru_compliance =
-            pid_tags::default_uaru_rules().audit_instruments(&project.name, &audit_items);
+        report.hmi_compliance =
+            pid_tags::default_hmi_rules().audit_instruments(&project.name, &audit_items);
 
         report
     }
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn counts_decisions_and_orphans() {
         let project = Project {
-            name: "fpso".into(),
+            name: "process-unit".into(),
             instruments: vec![
                 inst("FIT-101", "FI-101", "m3/h", "accepted"),
                 inst("PIT-201", "", "", "pending"),

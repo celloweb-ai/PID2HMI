@@ -100,7 +100,7 @@ export function ToolsView({
               <span>{t.label}</span>
               {t.count !== undefined && (
                 <span
-                  className={`font-mono-tech rounded-full px-1.5 py-0.2 text-[10px] ${
+                  className={`font-mono-tech rounded-full px-1.5 py-0.5 text-[10px] ${
                     isActive
                       ? "bg-white/20 text-white"
                       : "bg-[var(--hmi-subtle)] text-[var(--hmi-muted)]"

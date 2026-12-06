@@ -88,7 +88,7 @@ impl TileKind {
             Self::TileTitleblock => "Title block: client, project name, display title, document number, revision.",
             Self::TileNotes => "Process & interlock notes (e.g. PSD 5s timing, bypasses, setpoints).",
             Self::TileTopLeft => "Suction side, inlet valves, strainers/filters, VMS & auxiliary monitoring panels.",
-            Self::TileTopMid => "Auxiliary tanks (ZZZ), seal/lube oil packages, and PSV overpressure relief.",
+            Self::TileTopMid => "Auxiliary vessels/drums, seal/lube oil packages, and PSV overpressure relief.",
             Self::TileTopRight => "Flare header lines, minimum flow / recycle loop, control valves (FV) and shutdown valves (XV).",
             Self::TileBotMid => "Primary rotating equipment (pump/compressor + motor), nozzles (N1/N2), MCC/ICSS panels.",
             Self::TileBotRight => "Main discharge, check/NRV valves, flow elements (FE), closed/open/casing drains, and outbound connectors.",
@@ -185,8 +185,10 @@ pub fn parse_vector_text_hints(raw_text: &str) -> (String, VectorMetadataHints) 
         .get_or_init(|| Regex::new(r"(?i)\bREV(?:ISION)?\.?\s*[:\-]?\s*([A-Z0-9]{1,3})\b").ok());
     let mod_re = MOD_RE.get_or_init(|| Regex::new(r"(?i)\b(MODULE\s+[A-Z0-9]{1,4})\b").ok());
     let tag_re = TAG_RE.get_or_init(|| {
-        Regex::new(r"\b((?:\d{1,3}-)?[A-Z]{2,5}-\d{3,5}[A-Z0-9]{0,2}(?:-[A-Z0-9]{1,4})?[A-Z]?)\b")
-            .ok()
+        Regex::new(
+            r"\b((?:\d{1,3}-)?(?:[A-Z]{2,5}|[PKCEVDTRFM])-\d{3,5}[A-Z0-9]{0,2}(?:-[A-Z0-9]{1,4})?[A-Z]?)\b",
+        )
+        .ok()
     });
 
     let doc_number = doc_re
@@ -338,10 +340,10 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    // Direct raster image ingestion (PNG/JPG) -> adaptive 8 tiles
+    // Direct raster image ingestion (PNG/JPG/TIFF/BMP/WEBP) -> adaptive 8 tiles
     if matches!(
         ext.as_str(),
-        "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp"
+        "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp"
     ) {
         let img = image::open(path).map_err(|e| IngestError::ReadFailed(e.to_string()))?;
         let (w, h) = img.dimensions();

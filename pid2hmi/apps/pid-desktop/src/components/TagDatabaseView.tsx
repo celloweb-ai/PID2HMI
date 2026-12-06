@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Download,
@@ -91,6 +91,28 @@ export function TagDatabaseView({
   // Delete confirmation
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
+  // Reset manual column mapping override whenever a new Excel file or worksheet is inspected
+  useEffect(() => {
+    setMappingOverride(null);
+  }, [pendingXlsx?.file_name, pendingXlsx?.preview.selected_sheet]);
+
+  // Close open dialogs on Escape key
+  useEffect(() => {
+    if (!modalOpen && !confirmDelete && !pendingXlsx) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (confirmDelete) {
+        setConfirmDelete(null);
+      } else if (modalOpen) {
+        setModalOpen(false);
+      } else if (pendingXlsx) {
+        void onCancelXlsx();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalOpen, confirmDelete, pendingXlsx, onCancelXlsx]);
+
   const activeMapping = mappingOverride ?? pendingXlsx?.preview.suggested_mapping ?? null;
 
   const filtered = useMemo(() => {
@@ -129,12 +151,21 @@ export function TagDatabaseView({
 
   const openEdit = (rec: TagRecord) => {
     setFormErr(null);
+    const fnEntry = Object.entries(rec.extra_columns).find(([k]) => {
+      const low = k.trim().toLowerCase();
+      return (
+        low === "function tag" ||
+        low === "function_tag" ||
+        low === "function_tag_norm" ||
+        low === "função hmi"
+      );
+    });
     setForm({
       original_tag: rec.tag,
       tag: rec.tag,
       description: rec.description,
       engineering_unit: rec.engineering_unit,
-      function_tag: rec.extra_columns["Function Tag"] ?? "",
+      function_tag: fnEntry?.[1] ?? "",
       ll: formatAlarmLimit(rec.alarms.ll),
       l: formatAlarmLimit(rec.alarms.l),
       h: formatAlarmLimit(rec.alarms.h),
@@ -374,15 +405,30 @@ export function TagDatabaseView({
       <div className="flex-1 overflow-y-auto px-5 pb-5">
         {snapshot.tag_db_count === 0 ? (
           <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              if (!busy) {
+                setMappingOverride(null);
+                void onPickXlsx(false);
+              }
+            }}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && !busy) {
+                e.preventDefault();
+                setMappingOverride(null);
+                void onPickXlsx(false);
+              }
+            }}
             style={{
               backgroundColor: "var(--hmi-panel)",
               borderColor: "var(--hmi-border)",
             }}
-            className="flex h-64 flex-col items-center justify-center rounded-xl border-2 border-dashed text-center"
+            className="flex h-64 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed text-center transition hover:border-[var(--hmi-teal)]"
           >
             <FileSpreadsheet style={{ color: "var(--hmi-emerald)" }} className="h-8 w-8" />
             <p style={{ color: "var(--hmi-text)" }} className="mt-3 text-sm font-bold">
-              {tr(lang, "Base de Tags vazia", "Tag Database is empty")}
+              {tr(lang, "Base de Tags vazia — clique para importar Excel (.xlsx)", "Tag Database is empty — click to import Excel (.xlsx)")}
             </p>
             <p style={{ color: "var(--hmi-muted)" }} className="mt-1 max-w-md text-xs">
               {tr(

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AddInstrumentInput,
   AppSnapshot,
   ColumnMapping,
   ExperionPreviewDto,
@@ -57,6 +58,8 @@ export const api = {
   undoLastImport: () => call<AppSnapshot>("undo_last_import"),
   runAutoAssign: () => call<AppSnapshot>("run_auto_assign"),
   runRegistryMapping: () => call<AppSnapshot>("run_registry_mapping"),
+  addInstrument: (input: AddInstrumentInput) =>
+    call<AppSnapshot>("add_instrument", { input }),
   updateInstrument: (input: UpdateInstrumentInput) =>
     call<AppSnapshot>("update_instrument", { input }),
   bulkSetDecision: (indices: number[], decision: string) =>
@@ -67,7 +70,7 @@ export const api = {
     call<string | null>("export_project", { target, acceptedOnly }),
   renderExperion4kPreview: (useGoldenDemo = false, acceptedOnly = true) =>
     call<ExperionPreviewDto>("render_experion_4k_preview", { useGoldenDemo, acceptedOnly }),
-  loadPbe1210bDemo: () => call<AppSnapshot>("load_pbe_1210b_demo"),
+  loadSampleProcessDemo: () => call<AppSnapshot>("load_sample_process_demo"),
   exportExperionPipelineZip: (
     acceptedOnly: boolean,
     vlmConfig: VlmConfigInput | null,

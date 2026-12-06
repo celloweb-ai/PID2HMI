@@ -1,9 +1,8 @@
-//! CLI do PID2HMI: conversor de P&ID DXF/DWG para telas de SDCD/SCADA.
+//! CLI do PID2HMI: conversor de P&ID (DXF/DWG/PDF/Imagem/JSON) para telas sinóticas
+//! Honeywell Experion PKS 4K compatíveis como fundo estático no AVEVA PI Vision (SVG, PNG, JPG, ZIP).
 
 use anyhow::Result;
 use clap::Parser;
-use hmi_core::Exporter;
-use hmi_export_jointjs::JointJsExporter;
 use pid_dxf::DxfEntity;
 use pid_isa::find_tags;
 use pid_model::{Decision, Instrument, PidModel};
@@ -11,7 +10,9 @@ use std::path::Path;
 
 #[derive(Parser)]
 #[command(name = "pid2hmi")]
-#[command(about = "PID2HMI — Conversor de P&ID DXF/DWG para telas de SDCD/SCADA")]
+#[command(
+    about = "PID2HMI — Conversor de P&ID para telas sinóticas Honeywell Experion PKS / AVEVA PI Vision"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Commands,
@@ -19,36 +20,27 @@ struct Cli {
 
 #[derive(clap::Subcommand)]
 enum Commands {
+    /// Extrai tags ISA-5.1 de um arquivo CAD (DXF/DWG) para JSON PidModel
     Parse {
         #[arg(short, long)]
         input: String,
         #[arg(short, long)]
         output: String,
     },
-    Convert {
-        #[arg(short, long)]
-        input: String,
-        #[arg(short, long)]
-        output: String,
-        #[arg(short, long, default_value = "pivision")]
-        target: String,
-        /// Exporta apenas instrumentos marcados como aceitos no modelo
-        #[arg(long, default_value_t = false)]
-        only_accepted: bool,
-    },
+    /// Gera relatório de cobertura a partir de um JSON PidModel
     Report {
         #[arg(short, long)]
         model: String,
         #[arg(short, long)]
         output: String,
     },
-    /// Gera pacote Experion PKS 4K + AVEVA PI Vision (.zip: SVG 4K + PNG 4K + PNG 3072x1806 + JSON)
+    /// Gera tela Experion PKS 4K + AVEVA PI Vision (.zip, .svg, .png ou .jpg)
     Experion {
-        /// Arquivo JSON de HmiModel ou PDF de entrada (omitir para usar fixture golden PBE-1210B)
+        /// Arquivo de entrada: JSON (HmiModel), DXF, DWG, PDF ou Imagem (omitir para usar modelo demo P-101A)
         #[arg(short, long)]
         input: Option<String>,
-        /// Caminho do arquivo .zip de saída
-        #[arg(short, long, default_value = "PBE-1210B_Experion_PIVision_Bundle.zip")]
+        /// Caminho de saída (.zip pacote completo, .svg 4K, .png ou .jpg)
+        #[arg(short, long, default_value = "P-101A_Experion_PIVision_Bundle.zip")]
         output: String,
     },
 }
@@ -58,56 +50,11 @@ fn main() -> Result<()> {
     match cli.cmd {
         Commands::Parse { input, output } => {
             let (modelo, ignoradas) = carregar_modelo(&input)?;
-            std::fs::write(&output, serde_json::to_string(&modelo)?)?;
+            std::fs::write(&output, serde_json::to_string_pretty(&modelo)?)?;
             println!(
                 "Parse: {} -> {} ({} instrumentos, {} duplicadas ignoradas)",
                 input,
                 output,
-                modelo.instruments.len(),
-                ignoradas
-            );
-        }
-        Commands::Convert {
-            input,
-            output,
-            target,
-            only_accepted,
-        } => {
-            let (modelo, ignoradas) = if input.to_ascii_lowercase().ends_with(".json") {
-                let raw = std::fs::read_to_string(&input)?;
-                (serde_json::from_str::<PidModel>(&raw)?, 0)
-            } else {
-                carregar_modelo(&input)?
-            };
-            let options = hmi_core::ExportOptions {
-                only_accepted,
-                skip_rejected: true,
-                include_metadata: true,
-            };
-            let texto = match target.as_str() {
-                "jointjs" => JointJsExporter::default().export_with_options(&modelo, &options)?,
-                "svg" => hmi_export_svg::SvgExporter.export_with_options(&modelo, &options)?,
-                "intouch" => {
-                    hmi_export_svg::InTouchSvgExporter.export_with_options(&modelo, &options)?
-                }
-                "fuxa" => hmi_export_fuxa::FuxaExporter.export_with_options(&modelo, &options)?,
-                "rapidscada" => {
-                    hmi_export_rapidscada::MimExporter.export_with_options(&modelo, &options)?
-                }
-                "pivision" => {
-                    hmi_export_pivision::PiVisionExporter.export_with_options(&modelo, &options)?
-                }
-                "dexpi" => {
-                    pid_dexpi::DexpiExporter::default().export_with_options(&modelo, &options)?
-                }
-                _ => anyhow::bail!("target nao suportado: {}", target),
-            };
-            std::fs::write(&output, texto)?;
-            println!(
-                "Convert: {} -> {} (target: {}, {} instrumentos, {} duplicadas ignoradas)",
-                input,
-                output,
-                target,
                 modelo.instruments.len(),
                 ignoradas
             );
@@ -140,45 +87,110 @@ fn main() -> Result<()> {
         }
         Commands::Experion { input, output } => {
             let model = match input {
-                Some(ref p) if p.to_ascii_lowercase().ends_with(".json") => {
-                    let raw = std::fs::read_to_string(p)?;
-                    serde_json::from_str::<pid_pipeline::HmiModel>(&raw)?
-                }
                 Some(ref p) => {
-                    let ingest = pid_pipeline::ingest_pid_file(
-                        Path::new(p),
-                        &pid_pipeline::IngestConfig::default(),
-                    )?;
-                    let title = Path::new(p)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("PID2HMI");
-                    pid_pipeline::extract_offline_from_ingest(&ingest, title).0
+                    let lower = p.to_ascii_lowercase();
+                    if lower.ends_with(".json") {
+                        let raw = std::fs::read_to_string(p)?;
+                        serde_json::from_str::<pid_pipeline::HmiModel>(&raw)?
+                    } else if lower.ends_with(".dxf") || lower.ends_with(".dwg") {
+                        let (cad_model, _) = carregar_modelo(p)?;
+                        let title = Path::new(p)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("PID2HMI");
+                        let (min_x, max_x, min_y, max_y) = cad_bounds(&cad_model.instruments);
+                        let dx = (max_x - min_x).max(1.0);
+                        let dy = (max_y - min_y).max(1.0);
+                        let inputs: Vec<pid_pipeline::SimpleInstrumentInput> = cad_model
+                            .instruments
+                            .iter()
+                            .map(|inst| pid_pipeline::SimpleInstrumentInput {
+                                tag: inst.full_code(),
+                                function: String::new(),
+                                unit: String::new(),
+                                description: String::new(),
+                                alarms: Vec::new(),
+                                layer: inst.layer.clone(),
+                                x_norm: Some(((inst.x - min_x) / dx).clamp(0.0, 1.0)),
+                                y_norm: Some((1.0 - ((inst.y - min_y) / dy)).clamp(0.0, 1.0)),
+                            })
+                            .collect();
+                        pid_pipeline::model_from_simple_instruments(title, None, &inputs)
+                    } else {
+                        let ingest = pid_pipeline::ingest_pid_file(
+                            Path::new(p),
+                            &pid_pipeline::IngestConfig::default(),
+                        )?;
+                        let title = Path::new(p)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("PID2HMI");
+                        pid_pipeline::extract_offline_from_ingest(&ingest, title).0
+                    }
                 }
-                None => pid_pipeline::sample_pbe_1210b_model(),
+                None => pid_pipeline::sample_process_pump_model(),
             };
+
             let stem = if model.metadata.primary_tag.trim().is_empty() {
                 "PID2HMI"
             } else {
                 model.metadata.primary_tag.as_str()
             };
             let (_plan, audit, rendered) = pid_pipeline::render_model_preview_sync(&model)?;
-            let bundle = pid_pipeline::export_all_artifacts(
-                stem,
-                &rendered.svg,
-                &rendered.overlay_manifest,
-            )?;
-            std::fs::write(&output, &bundle.zip_bytes)?;
+            let out_lower = output.to_ascii_lowercase();
+            if out_lower.ends_with(".svg") {
+                std::fs::write(&output, &rendered.svg)?;
+            } else if out_lower.ends_with(".png") {
+                let tree = pid_pipeline::parse_svg_tree(&rendered.svg)?;
+                let bytes = if out_lower.contains("3072") || out_lower.contains("pivision") {
+                    pid_pipeline::rasterize_pivision_3072_png(&tree)?
+                } else {
+                    pid_pipeline::rasterize_4k_png(&tree)?
+                };
+                std::fs::write(&output, bytes)?;
+            } else if out_lower.ends_with(".jpg") || out_lower.ends_with(".jpeg") {
+                let tree = pid_pipeline::parse_svg_tree(&rendered.svg)?;
+                let bytes = if out_lower.contains("3072") || out_lower.contains("pivision") {
+                    pid_pipeline::rasterize_pivision_3072_jpg(&tree)?
+                } else {
+                    pid_pipeline::rasterize_4k_jpg(&tree)?
+                };
+                std::fs::write(&output, bytes)?;
+            } else {
+                let bundle = pid_pipeline::export_all_artifacts(
+                    stem,
+                    &rendered.svg,
+                    &rendered.overlay_manifest,
+                )?;
+                std::fs::write(&output, &bundle.zip_bytes)?;
+            }
             println!(
-                "Experion 4K ZIP: {} ({} bytes, {} overlays PI Vision, {} colisoes residuais)",
+                "Experion 4K / AVEVA PI Vision: {} ({} overlays PI Vision, {} colisoes residuais)",
                 output,
-                bundle.zip_bytes.len(),
                 rendered.overlay_manifest.overlays.len(),
                 audit.residual_overlaps.len()
             );
         }
     }
     Ok(())
+}
+
+fn cad_bounds(instruments: &[Instrument]) -> (f64, f64, f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for i in instruments {
+        min_x = min_x.min(i.x);
+        max_x = max_x.max(i.x);
+        min_y = min_y.min(i.y);
+        max_y = max_y.max(i.y);
+    }
+    if !min_x.is_finite() {
+        (0.0, 1.0, 0.0, 1.0)
+    } else {
+        (min_x, max_x, min_y, max_y)
+    }
 }
 
 /// Le o arquivo CAD (DXF ASCII/Binario ou DWG via mmap + acadrust) e monta o modelo.
