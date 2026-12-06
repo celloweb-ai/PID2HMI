@@ -589,10 +589,13 @@ pub fn parse_units_catalog(source: &str) -> Result<Catalog, String> {
 }
 
 /// Enriquece os instrumentos de um `Project` com dados da base de tags (`pid_tags::TagDatabase`):
-/// preenche descrição, unidade de engenharia (normalizada pelo catálogo padrão), limites de alarme
+/// preenche descrição, unidade de engenharia (normalizada pelo catálogo ativo), limites de alarme
 /// (LL, L, H, HH) e `Function Tag` para registros ativos, ignorando tags `Struck`/`Future`.
-pub fn enrich_from_tag_database(project: &Project, db: &pid_tags::TagDatabase) -> (Project, usize) {
-    let catalog = Catalog::default();
+pub fn enrich_from_tag_database(
+    project: &Project,
+    db: &pid_tags::TagDatabase,
+    catalog: &Catalog,
+) -> (Project, usize) {
     let mut out = project.clone();
     let mut matched = 0usize;
     for inst in &mut out.instruments {
@@ -1018,17 +1021,6 @@ pub fn parse_cad_file_with_drawing(
     Ok((project, drawing))
 }
 
-/// Lê um arquivo DXF (ASCII/Binário) ou DWG do disco via `memmap2` + `acadrust`,
-/// resolvendo `BLOCKS`, `INSERT` e `ATTRIB` com limite configurável.
-#[allow(dead_code)]
-pub fn parse_cad_file(path: &std::path::Path) -> Result<Project, String> {
-    let (project, _) = parse_cad_file_with_drawing(path)?;
-    if project.instruments.is_empty() {
-        return Err("No candidate tags / Nenhuma tag candidata".into());
-    }
-    Ok(project)
-}
-
 /// Lê DXF ASCII (com ou sem `BLOCKS`) a partir de texto em memória.
 #[cfg(test)]
 fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
@@ -1115,9 +1107,10 @@ mod tests {
         rec.extra_columns.insert("Seção".into(), "Topside".into());
         db.upsert_validated(rec);
 
+        let catalog = Catalog::default();
         let dxf = "0\nTEXT\n1\nFT-101\n0\nEOF\n";
         let base = parse_dxf("demo.dxf", dxf).unwrap();
-        let (enriched, count) = enrich_from_tag_database(&base, &db);
+        let (enriched, count) = enrich_from_tag_database(&base, &db, &catalog);
         assert_eq!(count, 1);
         assert_eq!(enriched.instruments[0].unit, "m3/h");
         assert_eq!(enriched.instruments[0].function, "FI-101");
@@ -1139,7 +1132,7 @@ mod tests {
         db.upsert_validated(struck);
         let dxf_struck = "0\nTEXT\n1\nPT-999\n0\nEOF\n";
         let base_struck = parse_dxf("struck.dxf", dxf_struck).unwrap();
-        let (enriched_struck, struck_count) = enrich_from_tag_database(&base_struck, &db);
+        let (enriched_struck, struck_count) = enrich_from_tag_database(&base_struck, &db, &catalog);
         assert_eq!(struck_count, 0);
         assert!(enriched_struck.instruments[0].unit.is_empty());
 

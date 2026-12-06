@@ -26,6 +26,7 @@ import { ToolsView } from "./components/ToolsView";
 const EMPTY_SNAPSHOT: AppSnapshot = {
   project: { name: "", instruments: [] },
   can_undo: false,
+  has_experion_model: false,
   source_revision: 0,
   last_auto_assign: null,
   registry: [],
@@ -225,10 +226,15 @@ export function App() {
                 void api
                   .setProjectName(name)
                   .then((updated) => {
-                    setSnapshot((prev) => ({
-                      ...updated,
-                      project: { ...updated.project, name: prev.project.name },
-                    }));
+                    setSnapshot((prev) =>
+                      prev.source_revision === updated.source_revision
+                        ? {
+                            ...prev,
+                            quality: updated.quality,
+                            events: updated.events,
+                          }
+                        : prev
+                    );
                   })
                   .catch((e) => notify("error", String(e)));
               }, 350);
@@ -340,16 +346,18 @@ export function App() {
                 setSnapshot(next);
                 if (notice) notify(notice.kind, notice.text);
               }}
+              onNotify={notify}
               onLoadPbeDemo={async () => {
                 await runAction(async () => {
                   const next = await api.loadPbe1210bDemo();
                   setSnapshot(next);
+                  const count = next.project.instruments.length;
                   notify(
                     "success",
                     tr(
                       lang,
-                      "Fixture golden PBE-1210B carregada (12 instrumentos, 15 válvulas, 8 conectores).",
-                      "Golden PBE-1210B fixture loaded (12 instruments, 15 valves, 8 connectors)."
+                      `Fixture golden PBE-1210B carregada (${count} tags prontos para AVEVA PI Vision).`,
+                      `Golden PBE-1210B fixture loaded (${count} tags ready for AVEVA PI Vision).`
                     )
                   );
                 });
@@ -364,9 +372,9 @@ export function App() {
             <ExportStep
               snapshot={snapshot}
               targets={meta.export_targets}
-              onExport={async (target: ExportTarget, acceptedOnly, includeMetadata) => {
+              onExport={async (target: ExportTarget, acceptedOnly) => {
                 await runAction(async () => {
-                  const summary = await api.exportProject(target, acceptedOnly, includeMetadata);
+                  const summary = await api.exportProject(target, acceptedOnly);
                   if (summary) {
                     setSnapshot(await api.getState());
                     notify("success", `${tr(lang, "Exportado", "Exported")}: ${summary}`);
@@ -384,7 +392,10 @@ export function App() {
                   if (summary) {
                     completed = true;
                     setSnapshot(await api.getState());
-                    notify("success", `${tr(lang, "Pacote 4K gerado", "4K bundle exported")}: ${summary}`);
+                    notify(
+                      "success",
+                      `${tr(lang, "Pacote PI Vision gerado", "PI Vision bundle exported")}: ${summary}`
+                    );
                   }
                 });
                 return completed;
@@ -397,8 +408,8 @@ export function App() {
                     "success",
                     tr(
                       lang,
-                      "Fixture golden PBE-1210B carregada para exportação Experion PKS 4K.",
-                      "Golden PBE-1210B fixture loaded for Experion PKS 4K export."
+                      "Fixture golden PBE-1210B carregada para exportação AVEVA PI Vision (SVG, PNG e JPG).",
+                      "Golden PBE-1210B fixture loaded for AVEVA PI Vision export (SVG, PNG & JPG)."
                     )
                   );
                 });
@@ -450,8 +461,10 @@ export function App() {
                 }
               }}
               onUpsertTag={async (input: UpsertTagInput) => {
-                setSnapshot(await api.upsertTagRecord(input));
-                notify("success", tr(lang, "Tag salvo na base.", "Tag saved to database."));
+                await runAction(async () => {
+                  setSnapshot(await api.upsertTagRecord(input));
+                  notify("success", tr(lang, "Tag salvo na base.", "Tag saved to database."));
+                });
               }}
               onDeleteTag={async (tag) => {
                 await runAction(async () => {
@@ -500,8 +513,8 @@ export function App() {
                     "success",
                     tr(
                       lang,
-                      "Tela normalizada gerada a partir da Base de Tags.",
-                      "Normalized HMI screen generated from Tag Database."
+                      "Tela Experion PKS gerada a partir da Base de Tags.",
+                      "Experion PKS screen generated from Tag Database."
                     )
                   );
                 });
@@ -551,7 +564,6 @@ export function App() {
                 setSelectedIndex(idx);
                 setNav("review");
               }}
-              onNavigate={setNav}
               busy={busy}
               lang={lang}
             />

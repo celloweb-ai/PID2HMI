@@ -184,8 +184,10 @@ pub fn parse_vector_text_hints(raw_text: &str) -> (String, VectorMetadataHints) 
     let rev_re = REV_RE
         .get_or_init(|| Regex::new(r"(?i)\bREV(?:ISION)?\.?\s*[:\-]?\s*([A-Z0-9]{1,3})\b").ok());
     let mod_re = MOD_RE.get_or_init(|| Regex::new(r"(?i)\b(MODULE\s+[A-Z0-9]{1,4})\b").ok());
-    let tag_re = TAG_RE
-        .get_or_init(|| Regex::new(r"\b([A-Z]{2,4}-\d{3,5}(?:-[A-Z0-9]{1,4})?[A-Z]?)\b").ok());
+    let tag_re = TAG_RE.get_or_init(|| {
+        Regex::new(r"\b((?:\d{1,3}-)?[A-Z]{2,5}-\d{3,5}[A-Z0-9]{0,2}(?:-[A-Z0-9]{1,4})?[A-Z]?)\b")
+            .ok()
+    });
 
     let doc_number = doc_re
         .as_ref()
@@ -207,6 +209,22 @@ pub fn parse_vector_text_hints(raw_text: &str) -> (String, VectorMetadataHints) 
         for cap in re.captures_iter(&cleaned) {
             if let Some(m) = cap.get(1) {
                 let t = m.as_str().to_string();
+                let first = t.split('-').next().unwrap_or("");
+                if matches!(
+                    first,
+                    "API"
+                        | "ISO"
+                        | "ANSI"
+                        | "ASME"
+                        | "NFPA"
+                        | "ISA"
+                        | "REV"
+                        | "DOC"
+                        | "DWG"
+                        | "PID"
+                ) {
+                    continue;
+                }
                 if !detected_tags.contains(&t) {
                     detected_tags.push(t);
                 }
@@ -357,8 +375,12 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
 
         let w_pt = page.width().value.max(1.0);
         let h_pt = page.height().value.max(1.0);
-        let scale = (cfg.min_master_width_px as f32 / w_pt).max(1.0);
-        let target_w = ((w_pt * scale).round() as i32).max(cfg.min_master_width_px as i32);
+        const MAX_MASTER_HEIGHT_PX: f32 = 12_000.0;
+        let max_scale_h = MAX_MASTER_HEIGHT_PX / h_pt;
+        let scale = (cfg.min_master_width_px as f32 / w_pt)
+            .max(1.0)
+            .min(max_scale_h.max(1.0));
+        let target_w = ((w_pt * scale).round() as i32).max(1024);
 
         let raw_text = page.text().map(|t| t.all()).unwrap_or_default();
         let (cleaned_text, hints) = parse_vector_text_hints(&raw_text);

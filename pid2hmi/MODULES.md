@@ -61,8 +61,8 @@ Converte P&IDs (PDF/imagem ou `HmiModel`) em pacote pronto para Honeywell Experi
 2. `stage2_extract`: extração semântica paralela via VLM (JSON estruturado) ou modo offline + reconciliação e validação topológica
 3. `stage3_layout`: normalização espacial ISA-101 em canvas 4K (`3840×2160`), raias Y canônicas e roteamento Manhattan 90°
 4. `stage4_collision`: solver determinístico de colisões de caixas e rótulos (até 8 iterações) com `LayoutAudit`
-5. `stage5_svg`: gerador SVG em 9 camadas com gradientes metálicos 2.5D, validação XML e `OverlayManifest`
-6. `stage6_export`: rasterização lossless RGB8 (`3840×2160` e `3072×1806`) via `resvg`/`tiny-skia` com fontes DejaVu embarcadas + empacotamento `.zip` nível 9
+5. `stage5_svg`: gerador SVG em 9 camadas com gradientes metálicos 2.5D, validação XML (IDs únicos, ordenação de camadas, limite ≤ 2 MB para PI Vision) e `OverlayManifest`
+6. `stage6_export`: rasterização RGB8 de passo único em PNG lossless e JPG alta qualidade (`3840×2160` e `3072×1806`) via `resvg`/`tiny-skia` com fontes DejaVu embarcadas + empacotamento `.zip` (6 arquivos: SVG, 2 PNGs, 2 JPGs, JSON)
 
 ---
 
@@ -105,9 +105,9 @@ CLI em `clap` 4 com os subcomandos:
 
 ### `apps/pid-desktop` — App Desktop Principal (Tauri v2 + React)
 Interface moderna (v0.5.0) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
-- Fluxo guiado em 4 passos (Importar → Revisar → Prévia visual CAD/PDF/Imagem/Experion 4K → Exportar) + Base de Tags Excel e Ferramentas/Auditoria UARU
+- Fluxo guiado em 4 passos (Importar → Revisar → Prévia visual CAD/PDF/Imagem/Experion 4K com guias PI Vision → Exportar) + Base de Tags Excel e Ferramentas/Auditoria UARU
 - Ponte vetorial `pdfjs-dist` + OCR offline nativo (`Windows.Media.Ocr` no Windows 10/11, `oar-ocr` opcional ou `tesseract` CLI no Linux/macOS)
-- Desfazer (Undo) de importação e prévia/exportação integrada do pipeline Experion 4K
+- Desfazer (Undo) de alterações/importações e exportação exclusiva para fundos de tela **AVEVA PI Vision** em **SVG 4K (≤ 2 MB), PNG (`3072×1806` & `3840×2160`), JPG (`3072×1806` & `3840×2160`) e pacote `.zip`**
 
 ### `apps/pid-iced` — App Desktop Nativo (Iced 0.14)
 Interface desktop alternativa em Rust puro (workspace separado `pid2hmi/apps/pid-iced`, v0.1.3), mantida para ambientes sem WebView.

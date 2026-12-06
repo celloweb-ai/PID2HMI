@@ -614,7 +614,7 @@ export function TagDatabaseView({
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !activeMapping.tag}
                 onClick={() =>
                   void onCommitXlsx(
                     pendingXlsx.preview.selected_sheet,

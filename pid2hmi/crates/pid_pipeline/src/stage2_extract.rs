@@ -49,15 +49,27 @@ pub struct ExtractionAudit {
 
 /// System prompt enforcing strict `HmiModel` JSON output and explicit P&ID noise removal.
 pub fn vlm_system_prompt() -> &'static str {
-    "You are an expert industrial P&ID-to-DCS (Honeywell Experion PKS / ISA-101) semantic extractor.
-Return ONLY valid JSON conforming strictly to the `HmiModel` schema (metadata, equipment, nav_packages, valves, instruments, flow_elements, connectors, pipes, control_signals, design_specs).
+    r#"You are an expert industrial P&ID-to-DCS (Honeywell Experion PKS / ISA-101) semantic extractor.
+Return ONLY valid JSON conforming strictly to the `HmiModel` schema:
+{
+  "metadata": { "doc_number": "", "revision": "", "title": "", "primary_tag": "", "module_code": "", "project_name": "", "equipment_rating": "" },
+  "equipment": [{ "tag": "P-101", "label": "FEED PUMP", "subtitle": "", "ref_doc": null, "kind": "centrifugal_pump|duplex_filter|vertical_vessel|heat_exchanger|compressor|generic", "is_primary": true, "motor_tag": null, "motor_power": null, "nozzles": ["N1","N2"], "zone_hint": "main_process|top_mid" }],
+  "nav_packages": [{ "tag": "", "title": "", "subtitle": "", "extra_lines": [], "target_sheet": null, "show_nav_button": true, "zone_hint": "top_left|top_mid|main_process", "is_motor_panel": false, "is_psd": false, "status_chips": [] }],
+  "valves": [{ "tag": "XV-101", "kind": { "type": "manual_isolation|check_non_return|shutdown_actuated|control_modulating|pressure_safety_angle", "fail_mode": "FC", "size": "8\"", "setpoint": "10 barg" }, "line_ref": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "order": 1, "normal_state": "LO|NC|null", "spec_break": null }],
+  "instruments": [{ "tag": "PI-101", "transmitter_tag": "PIT", "unit": "barg", "alarms": ["PAH","PAL"], "is_psd": false, "is_local_gauge": false, "detail_note": null, "linked_to": null, "attached_to": { "kind": "main_suction|main_discharge|recycle_line|flare_line|aux_zone" }, "controls_valve": null }],
+  "flow_elements": [{ "tag": "FE-101", "element_type": "FE", "line_ref": "", "lane_hint": "main|recycle", "order": 1 }],
+  "connectors": [{ "direction": "inbound|outbound", "title": "", "line_number": "", "sheet_ref": "", "pipe_class": "main_process|aux_relief_lube|drain", "lane_hint": "main|recycle|flare|drain1|drain2|drain3" }],
+  "pipes": [{ "id": "p-1", "line_number": "", "service_code": "", "class": "main_process|aux_relief_lube|drain", "from": "", "to": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "spec_break": null }],
+  "control_signals": [{ "from_tag": "FIC-101", "to_tag": "FV-101", "label": "CTRL", "is_psd": false }],
+  "design_specs": [["KEY", "VALUE"]]
+}
 CRITICAL NOISE FILTERING RULES — EXPLICITLY DISCARD:
 - Drawing sheet borders and alphanumeric grid coordinates (A..J, 1..10)
 - Pipe flanges (RF/RTJ), spectacle blinds, reducers, and minor weld/gasket specs
-- Local 0.75\" instrument root drains/vents and tie-points (TP)
+- Local 0.75" instrument root drains/vents and tie-points (TP)
 - Minor thermal insulation/tracing callouts and approval/revision stamp signatures
 - Watermarks such as UNCONTROLLED WHEN PRINTED
-Preserve all process equipment, valves (XV, FV, PV, LV, PSV, NRV, HV), instruments (PI, TI, FI, LI, PDI, VI, FIC, etc. with units & alarm codes), flow elements (FE), off-page connectors with sheet references, main/aux/drain pipe line numbers, and control/PSD interlock signals."
+Preserve all process equipment, valves (XV, FV, PV, LV, PSV, NRV, HV), instruments (PI, TI, FI, LI, PDI, VI, FIC, etc. with units & alarm codes), flow elements (FE), off-page connectors with sheet references, main/aux/drain pipe line numbers, and control/PSD interlock signals."#
 }
 
 /// Extracts a partial `HmiModel` from a single rendered tile via an OpenAI-compatible VLM endpoint.
@@ -138,7 +150,8 @@ fn strip_markdown_fences(s: &str) -> &str {
 }
 
 /// Runs parallel VLM extraction across all tiles via `tokio::task::JoinSet`, then reconciles,
-/// deduplicates by canonical tag, and validates topology.
+/// deduplicates by canonical tag, and validates topology. Tolerates partial tile failures as long
+/// as at least one tile succeeds (recording any failed tiles in `topology_warnings`).
 pub async fn extract_from_ingest_with_vlm(
     ingest: &IngestResult,
     cfg: &VlmConfig,
@@ -169,33 +182,64 @@ pub async fn extract_from_ingest_with_vlm(
         let c = client.clone();
         let conf = cfg.clone();
         let hs = hints_summary.clone();
-        set.spawn(async move { extract_single_tile(c, conf, tile, hs).await });
+        set.spawn(async move {
+            let kind = tile.kind;
+            (kind, extract_single_tile(c, conf, tile, hs).await)
+        });
     }
 
     let mut partials: Vec<(TileKind, HmiModel)> = Vec::new();
+    let mut tile_errors: Vec<String> = Vec::new();
+    let mut last_err: Option<ExtractError> = None;
+
     while let Some(res) = set.join_next().await {
         match res {
-            Ok(Ok(pair)) => partials.push(pair),
-            Ok(Err(err)) => return Err(err),
-            Err(join_err) => return Err(ExtractError::TaskJoin(join_err.to_string())),
+            Ok((_kind, Ok(pair))) => partials.push(pair),
+            Ok((kind, Err(err))) => {
+                tile_errors.push(format!("Tile {} failed: {err}", kind.name()));
+                last_err = Some(err);
+            }
+            Err(join_err) => {
+                let err = ExtractError::TaskJoin(join_err.to_string());
+                tile_errors.push(format!("Tile task failed: {err}"));
+                last_err = Some(err);
+            }
         }
     }
 
+    if partials.is_empty() {
+        return Err(last_err.unwrap_or_else(|| {
+            ExtractError::Http("All VLM tile extraction requests failed".to_string())
+        }));
+    }
+
+    let tiles_ok = partials.len();
     let (model, mut audit) = reconcile_and_validate_models(partials, &ingest.hints, fallback_title);
     audit.used_vlm = true;
-    audit.tiles_processed = ingest.tiles.len();
+    audit.tiles_processed = tiles_ok;
+    audit.topology_warnings.extend(tile_errors);
     Ok((model, audit))
 }
 
+fn tile_sort_rank(kind: TileKind) -> usize {
+    TileKind::ALL
+        .iter()
+        .position(|&k| k == kind)
+        .unwrap_or(usize::MAX)
+}
+
 /// Reconciles partial `HmiModel` outputs from overlapping tiles:
-/// 1. Deduplicates entities by canonical normalized tag (preferring more complete/central entries).
-/// 2. Validates topology (`controls_valve` -> existing `ValveNode`, auto-classifies `PipeClass`).
-/// 3. Fills missing metadata from native vector PDF text hints.
+/// 1. Sorts tiles deterministically by `TileKind::ALL` order.
+/// 2. Deduplicates entities by canonical normalized tag (preferring more complete/central entries).
+/// 3. Validates topology (`controls_valve` -> existing `ValveNode`, auto-classifies `PipeClass`).
+/// 4. Fills missing metadata strictly from native vector PDF text hints (never injecting foreign project data).
 pub fn reconcile_and_validate_models(
-    partials: Vec<(TileKind, HmiModel)>,
+    mut partials: Vec<(TileKind, HmiModel)>,
     hints: &VectorMetadataHints,
     fallback_title: &str,
 ) -> (HmiModel, ExtractionAudit) {
+    partials.sort_by_key(|(k, _)| tile_sort_rank(*k));
+
     let mut merged = HmiModel::default();
     let mut audit = ExtractionAudit::default();
 
@@ -371,27 +415,21 @@ pub fn reconcile_and_validate_models(
         }
     }
 
-    // Backfill reliable titleblock metadata from Stage 1 vector text hints
+    // Backfill reliable titleblock metadata strictly from Stage 1 vector text hints (no foreign defaults)
     if merged.metadata.doc_number.is_empty() {
-        merged.metadata.doc_number = hints
-            .doc_number
-            .clone()
-            .unwrap_or_else(|| "4103-MI20-00DP-0001-001".to_string());
+        merged.metadata.doc_number = hints.doc_number.clone().unwrap_or_default();
     }
     if merged.metadata.revision.is_empty() {
-        merged.metadata.revision = hints.revision.clone().unwrap_or_else(|| "AB1".to_string());
+        merged.metadata.revision = hints.revision.clone().unwrap_or_default();
     }
     if merged.metadata.module_code.is_empty() {
-        merged.metadata.module_code = hints
-            .module_code
-            .clone()
-            .unwrap_or_else(|| "MODULE 2P".to_string());
+        merged.metadata.module_code = hints.module_code.clone().unwrap_or_default();
     }
     if merged.metadata.title.is_empty() {
         merged.metadata.title = fallback_title.trim().to_ascii_uppercase();
     }
-    if merged.metadata.project_name.is_empty() {
-        merged.metadata.project_name = "MODEC / EXXONMOBIL UARU PROJECT".to_string();
+    if merged.metadata.equipment_rating.is_empty() {
+        merged.metadata.equipment_rating = "ISA-101 / EXPERION PKS".to_string();
     }
 
     // Topological validation: verify every controls_valve points to an existing ValveNode

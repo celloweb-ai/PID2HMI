@@ -202,6 +202,20 @@ impl BackendState {
         }
     }
 
+    fn push_undo_snapshot(&mut self) {
+        self.previous_project = Some(self.project.clone());
+        self.previous_backdrop = Some(self.source_backdrop.clone());
+        self.previous_pdf_diagnostics = Some(self.pdf_diagnostics.clone());
+        self.previous_experion_model = Some(self.experion_model.clone());
+        self.previous_source_path = Some(self.last_source_path.clone());
+    }
+
+    fn has_active_workspace(&self) -> bool {
+        !self.project.instruments.is_empty()
+            || !matches!(self.source_backdrop.payload, SourcePreviewPayload::None)
+            || self.experion_model.is_some()
+    }
+
     /// Aplica atribuição automática e carrega imediatamente o projeto + prévia do arquivo fonte.
     fn load_imported_project(
         &mut self,
@@ -210,14 +224,8 @@ impl BackendState {
         pdf_diagnostics: Option<pdf::PdfDiagnostics>,
         source_path: Option<PathBuf>,
     ) -> Option<AutoAssignReport> {
-        if !self.project.instruments.is_empty()
-            || !matches!(self.source_backdrop.payload, SourcePreviewPayload::None)
-        {
-            self.previous_project = Some(self.project.clone());
-            self.previous_backdrop = Some(self.source_backdrop.clone());
-            self.previous_pdf_diagnostics = Some(self.pdf_diagnostics.clone());
-            self.previous_experion_model = Some(self.experion_model.clone());
-            self.previous_source_path = Some(self.last_source_path.clone());
+        if self.has_active_workspace() {
+            self.push_undo_snapshot();
         }
         self.source_backdrop = backdrop;
         self.pdf_diagnostics = pdf_diagnostics;
@@ -257,6 +265,7 @@ impl BackendState {
         AppSnapshot {
             project: self.project.clone(),
             can_undo: self.previous_project.is_some(),
+            has_experion_model: self.experion_model.is_some(),
             source_revision: self.source_revision,
             last_auto_assign: self.last_auto_assign.clone(),
             registry: self.registry.clone(),
@@ -296,6 +305,7 @@ impl Default for ManagedState {
 pub struct AppSnapshot {
     pub project: Project,
     pub can_undo: bool,
+    pub has_experion_model: bool,
     pub source_revision: u64,
     pub last_auto_assign: Option<AutoAssignReport>,
     pub registry: Vec<Mapping>,
@@ -322,7 +332,6 @@ pub struct ExportTargetInfo {
     pub label_pt: String,
     pub note_en: String,
     pub note_pt: String,
-    pub is_directory: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -407,7 +416,6 @@ fn get_static_metadata() -> StaticMetadata {
             label_pt: t.label_pt().to_string(),
             note_en: t.technical_note(false),
             note_pt: t.technical_note(true),
-            is_directory: t.is_folder_bundle(),
         })
         .collect();
 
@@ -583,8 +591,9 @@ async fn import_xlsx_smart_inner(
         // Se já houver um P&ID aberto, aplica automaticamente os dados da planilha ao projeto!
         let mut enriched_count = 0usize;
         if !s.project.instruments.is_empty() {
+            s.push_undo_snapshot();
             let options = s.auto_assign_options();
-            let (enriched, _) = domain::enrich_from_tag_database(&s.project, &s.tag_db);
+            let (enriched, _) = domain::enrich_from_tag_database(&s.project, &s.tag_db, &s.catalog);
             let (assigned, auto_rep) = domain::auto_assign_hmi_and_units(
                 &enriched,
                 &s.tag_db,
@@ -860,7 +869,7 @@ async fn run_auto_assign(state: tauri::State<'_, ManagedState>) -> Result<AppSna
     if s.project.instruments.is_empty() {
         return Err("Nenhum instrumento carregado no projeto atual.".into());
     }
-    s.previous_project = Some(s.project.clone());
+    s.push_undo_snapshot();
     let options = s.auto_assign_options();
     let (assigned, report) =
         domain::auto_assign_hmi_and_units(&s.project, &s.tag_db, &s.registry, &s.catalog, &options);
@@ -884,7 +893,7 @@ async fn run_registry_mapping(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    s.previous_project = Some(s.project.clone());
+    s.push_undo_snapshot();
     s.project = domain::enrich(&s.project, &s.registry, s.expand_registry_multiple);
     s.log("Mapeamento do Registro HMI aplicado ao projeto.");
     Ok(s.snapshot())
@@ -1005,10 +1014,17 @@ async fn load_units_from_path_inner(
     let count = catalog.units.len();
     let mut s = state.0.write().await;
     s.catalog = catalog;
+    let had_registry = !s.registry.is_empty();
     s.registry.clear();
-    s.log(format!(
-        "Catálogo de unidades substituído ({count} unidades canônicas)."
-    ));
+    if had_registry {
+        s.log(format!(
+            "Catálogo de unidades substituído ({count} unidades canônicas); registro HMI CSV anterior limpo para revalidação."
+        ));
+    } else {
+        s.log(format!(
+            "Catálogo de unidades substituído ({count} unidades canônicas)."
+        ));
+    }
     Ok(s.snapshot())
 }
 
@@ -1031,21 +1047,13 @@ async fn pick_and_load_units(
 async fn export_project(
     target: ExportTarget,
     accepted_only: bool,
-    include_metadata: bool,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<Option<String>, String> {
     let (project, experion_model) = {
         let s = state.0.read().await;
         (s.project.clone(), s.experion_model.clone())
     };
-    let result = export::export_via_dialog(
-        project,
-        target,
-        accepted_only,
-        include_metadata,
-        experion_model,
-    )
-    .await?;
+    let result = export::export_via_dialog(project, target, accepted_only, experion_model).await?;
     if let Some(summary) = &result {
         let mut s = state.0.write().await;
         s.log(format!("Exportado: {summary}"));
@@ -1084,9 +1092,34 @@ async fn render_experion_4k_preview(
     .map_err(|e| format!("Experion 4K preview worker failed: {e}"))?
 }
 
+fn alarm_limits_from_codes(codes: &[String]) -> Option<AlarmLimits> {
+    let mut limits = AlarmLimits::default();
+    let mut any = false;
+    for raw in codes {
+        let up = raw.trim().to_ascii_uppercase();
+        if up.ends_with("HH") || up == "HH" {
+            limits.hh = Some(AlarmLimit::Configured);
+            any = true;
+        } else if up.ends_with("LL") || up == "LL" {
+            limits.ll = Some(AlarmLimit::Configured);
+            any = true;
+        } else if up.ends_with('H') || up == "H" {
+            limits.h = Some(AlarmLimit::Configured);
+            any = true;
+        } else if up.ends_with('L') || up == "L" {
+            limits.l = Some(AlarmLimit::Configured);
+            any = true;
+        }
+    }
+    any.then_some(limits)
+}
+
 #[tauri::command]
 async fn load_pbe_1210b_demo(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
     let model = pid_pipeline::sample_pbe_1210b_model();
+    let inst_count = model.instruments.len();
+    let valve_count = model.valves.len();
+    let conn_count = model.connectors.len();
     let mut s = state.0.write().await;
     let mut instruments = Vec::new();
     for (idx, inst) in model.instruments.iter().enumerate() {
@@ -1094,12 +1127,17 @@ async fn load_pbe_1210b_demo(state: tauri::State<'_, ManagedState>) -> Result<Ap
             .catalog
             .normalize(&inst.unit)
             .unwrap_or_else(|| inst.unit.clone());
+        let description = if inst.alarms.is_empty() {
+            model.metadata.title.clone()
+        } else {
+            format!("{} ({})", model.metadata.title, inst.alarms.join("/"))
+        };
         instruments.push(domain::Instrument {
             tag: inst.tag.clone(),
             function: inst.transmitter_tag.clone().unwrap_or_default(),
             unit,
-            description: format!("{} ({})", model.metadata.title, inst.alarms.join("/")),
-            alarms: None,
+            description,
+            alarms: alarm_limits_from_codes(&inst.alarms),
             assignment_source: "pbe_1210b_fixture".to_string(),
             decision: "accepted".to_string(),
             layer: if inst.is_psd {
@@ -1135,12 +1173,8 @@ async fn load_pbe_1210b_demo(state: tauri::State<'_, ManagedState>) -> Result<Ap
         instruments,
     };
 
-    if !s.project.instruments.is_empty() {
-        s.previous_project = Some(s.project.clone());
-        s.previous_backdrop = Some(s.source_backdrop.clone());
-        s.previous_pdf_diagnostics = Some(s.pdf_diagnostics.clone());
-        s.previous_experion_model = Some(s.experion_model.clone());
-        s.previous_source_path = Some(s.last_source_path.clone());
+    if s.has_active_workspace() {
+        s.push_undo_snapshot();
     }
     s.project = proj;
     s.experion_model = Some(model);
@@ -1148,7 +1182,9 @@ async fn load_pbe_1210b_demo(state: tauri::State<'_, ManagedState>) -> Result<Ap
     s.pdf_diagnostics = None;
     s.last_source_path = None;
     s.source_revision = s.source_revision.saturating_add(1);
-    s.log("Fixture golden PBE-1210B (FLOWLINE CIRCULATION PUMP B) carregada para preview/export Experion PKS 4K.");
+    s.log(format!(
+        "Fixture golden PBE-1210B carregada ({inst_count} instrumentos, {valve_count} válvulas, {conn_count} conectores) para preview/export Experion PKS 4K."
+    ));
     Ok(s.snapshot())
 }
 
@@ -1169,13 +1205,32 @@ async fn export_experion_pipeline_zip(
         )
     };
 
+    let use_vlm_on_source = vlm_config
+        .as_ref()
+        .is_some_and(|c| !c.api_key.trim().is_empty() && !c.endpoint_url.trim().is_empty())
+        && source_path.as_ref().is_some_and(|p| p.exists());
+
+    if !use_vlm_on_source && cached_model.is_none() {
+        let has_exportable = if accepted_only {
+            project.instruments.iter().any(|i| i.decision == "accepted")
+        } else {
+            project.instruments.iter().any(|i| i.decision != "rejected")
+        };
+        if !has_exportable {
+            return Err(
+                "Nenhum instrumento pronto para exportar. Importe um P&ID (ou carregue a demo PBE-1210B) antes de gerar o pacote AVEVA PI Vision."
+                    .into(),
+            );
+        }
+    }
+
     let default_stem = cached_model
         .as_ref()
         .map(|m| m.metadata.primary_tag.clone())
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| {
             if project.name.trim().is_empty() {
-                "PBE-1210B".to_string()
+                "Experion_HMI".to_string()
             } else {
                 project.name.clone()
             }
@@ -1191,11 +1246,6 @@ async fn export_experion_pipeline_zip(
     else {
         return Ok(None);
     };
-
-    let use_vlm_on_source = vlm_config
-        .as_ref()
-        .is_some_and(|c| !c.api_key.trim().is_empty() && !c.endpoint_url.trim().is_empty())
-        && source_path.as_ref().is_some_and(|p| p.exists());
 
     let app_for_events = app.clone();
     let progress_cb = move |p: pid_pipeline::PipelineProgress| {
@@ -1225,11 +1275,7 @@ async fn export_experion_pipeline_zip(
         .await
         .map_err(|e| e.to_string())?
     } else {
-        let model = if cached_model.is_none() && project.instruments.is_empty() {
-            pid_pipeline::sample_pbe_1210b_model()
-        } else {
-            export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref())
-        };
+        let model = export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref());
         pid_pipeline::run_pipeline_from_model(model, safe_stem, progress_cb)
             .await
             .map_err(|e| e.to_string())?
@@ -1240,7 +1286,7 @@ async fn export_experion_pipeline_zip(
         .map_err(|e| e.to_string())?;
 
     let summary = format!(
-        "{} ({} overlays PI Vision · {} colisões residuais · SVG 4K + PNG 3840×2160 + PNG 3072×1806 + JSON)",
+        "{} ({} overlays PI Vision · {} colisões residuais · SVG 4K + PNG/JPG 3840×2160 & 3072×1806 + JSON)",
         file.file_name(),
         output.overlay_manifest.overlays.len(),
         output.layout_audit.residual_overlaps.len()
@@ -1337,8 +1383,9 @@ async fn commit_xlsx_import(
     s.tag_db = updated_db;
     s.pending_xlsx = None;
     if !s.project.instruments.is_empty() {
+        s.push_undo_snapshot();
         let options = s.auto_assign_options();
-        let (enriched, _) = domain::enrich_from_tag_database(&s.project, &s.tag_db);
+        let (enriched, _) = domain::enrich_from_tag_database(&s.project, &s.tag_db, &s.catalog);
         let (assigned, auto_rep) = domain::auto_assign_hmi_and_units(
             &enriched,
             &s.tag_db,
@@ -1475,7 +1522,8 @@ async fn enrich_project_from_db(
     if s.project.instruments.is_empty() {
         return Err("Importe um P&ID antes de enriquecer o projeto.".into());
     }
-    let (enriched, matched) = domain::enrich_from_tag_database(&s.project, &s.tag_db);
+    s.push_undo_snapshot();
+    let (enriched, matched) = domain::enrich_from_tag_database(&s.project, &s.tag_db, &s.catalog);
     s.project = enriched;
     s.log(format!(
         "Projeto enriquecido com a Base de Tags ({matched} tag(s) atualizados)."
@@ -1506,12 +1554,8 @@ async fn generate_screen_from_tags(
             domain::project_from_tag_records("Tela Normalizada (Base de Tags)", &records),
         )
     };
-    if !s.project.instruments.is_empty() {
-        s.previous_project = Some(s.project.clone());
-        s.previous_backdrop = Some(s.source_backdrop.clone());
-        s.previous_pdf_diagnostics = Some(s.pdf_diagnostics.clone());
-        s.previous_experion_model = Some(s.experion_model.clone());
-        s.previous_source_path = Some(s.last_source_path.clone());
+    if s.has_active_workspace() {
+        s.push_undo_snapshot();
     }
     s.project = proj;
     s.experion_model = None;

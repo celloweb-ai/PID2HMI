@@ -5,14 +5,18 @@
 //! the exact `OverlayManifest` (`*_overlay_map.json`) of all empty PI Vision value/status boxes.
 
 use crate::ir::{ConnectorDirection, EquipmentKind, PipeClass, ValveKind};
-use crate::stage3_layout::{LayoutPlan, CANVAS_H, CANVAS_W, HEADER_H};
+use crate::stage3_layout::{estimate_text_width, LayoutPlan, CANVAS_H, CANVAS_W, HEADER_H};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use thiserror::Error;
 
 pub const FONT_STACK: &str = "Segoe UI, DejaVu Sans, Arial, Helvetica, sans-serif";
+
+/// AVEVA PI Vision recommends keeping imported static SVG backgrounds strictly under 2 MB.
+pub const MAX_PI_VISION_SVG_BYTES: usize = 2 * 1024 * 1024;
 
 pub const REQUIRED_LAYERS: [&str; 9] = [
     "layer-bg",
@@ -78,15 +82,29 @@ pub struct SvgRenderOutput {
     pub overlay_manifest: OverlayManifest,
 }
 
-/// Validates that an SVG string is strictly well-formed XML and contains all 9 mandatory layers.
+/// Validates that an SVG string is strictly well-formed XML, stays within the AVEVA PI Vision
+/// 2 MB budget, contains all 9 mandatory layers in strict order, and has no duplicate `id` values.
 pub fn validate_svg_xml(svg: &str) -> Result<(), SvgError> {
+    if svg.len() > MAX_PI_VISION_SVG_BYTES {
+        return Err(SvgError::XmlValidation(format!(
+            "SVG size ({} bytes) exceeds AVEVA PI Vision 2 MB limit ({MAX_PI_VISION_SVG_BYTES} bytes)",
+            svg.len()
+        )));
+    }
     let mut reader = Reader::from_str(svg);
     reader.config_mut().trim_text(false);
     let mut buf = Vec::new();
     let mut depth = 0usize;
+    let mut seen_ids: HashSet<String> = HashSet::new();
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(_)) => depth += 1,
+            Ok(Event::Start(e)) => {
+                depth += 1;
+                check_unique_id(&e, &mut seen_ids)?;
+            }
+            Ok(Event::Empty(e)) => {
+                check_unique_id(&e, &mut seen_ids)?;
+            }
             Ok(Event::End(_)) => {
                 if depth == 0 {
                     return Err(SvgError::XmlValidation("Unexpected closing XML tag".into()));
@@ -104,21 +122,87 @@ pub fn validate_svg_xml(svg: &str) -> Result<(), SvgError> {
             "Unclosed XML tags remaining: depth={depth}"
         )));
     }
+    let mut last_pos = 0usize;
     for layer in REQUIRED_LAYERS {
         let needle = format!("id=\"{layer}\"");
-        if !svg.contains(&needle) {
+        let Some(pos) = svg.find(&needle) else {
             return Err(SvgError::XmlValidation(format!(
                 "Missing mandatory SVG layer: {layer}"
             )));
+        };
+        if pos < last_pos {
+            return Err(SvgError::XmlValidation(format!(
+                "Mandatory SVG layer out of order: {layer}"
+            )));
+        }
+        last_pos = pos;
+    }
+    Ok(())
+}
+
+fn check_unique_id(
+    elem: &quick_xml::events::BytesStart<'_>,
+    seen_ids: &mut HashSet<String>,
+) -> Result<(), SvgError> {
+    for attr in elem.attributes().flatten() {
+        if attr.key.as_ref() == "id" {
+            let val = attr.value.as_ref();
+            if !val.is_empty() && !seen_ids.insert(val.to_string()) {
+                return Err(SvgError::XmlValidation(format!(
+                    "Duplicate SVG element id detected: '{val}'"
+                )));
+            }
         }
     }
     Ok(())
+}
+
+fn fit_font_size(text: &str, default_fs: f64, min_fs: f64, max_w: f64, bold: bool) -> f64 {
+    if text.is_empty() || max_w <= 0.0 {
+        return default_fs;
+    }
+    let est = estimate_text_width(text, default_fs, bold);
+    if est <= max_w {
+        default_fs
+    } else {
+        (default_fs * (max_w / est)).clamp(min_fs, default_fs)
+    }
+}
+
+fn truncate_to_width(text: &str, font_size: f64, max_w: f64, bold: bool) -> String {
+    if estimate_text_width(text, font_size, bold) <= max_w {
+        return text.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while chars.len() > 3 {
+        chars.pop();
+        let cand = format!("{}...", chars.iter().collect::<String>().trim_end());
+        if estimate_text_width(&cand, font_size, bold) <= max_w {
+            return cand;
+        }
+    }
+    text.to_string()
+}
+
+fn unique_svg_id(base: String, used: &mut HashSet<String>) -> String {
+    if used.insert(base.clone()) {
+        return base;
+    }
+    let mut n = 2usize;
+    loop {
+        let cand = format!("{base}-{n}");
+        if used.insert(cand.clone()) {
+            return cand;
+        }
+        n += 1;
+    }
 }
 
 /// Generates the 4K Experion PKS SVG and parallel PI Vision `OverlayManifest` from a solved `LayoutPlan`.
 pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgError> {
     let mut svg = String::with_capacity(64 * 1024);
     let mut overlays: Vec<OverlayBox> = Vec::new();
+    let mut used_ids: HashSet<String> = HashSet::new();
 
     let push_overlay = |list: &mut Vec<OverlayBox>,
                         tag: &str,
@@ -213,12 +297,13 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     // 2. layer-zones (#B8BCC0 fill, #8D949B 2px border) + Design Basis panel
     writeln!(svg, r##"  <g id="layer-zones">"##).ok();
     for z in &plan.zones {
+        let zid = unique_svg_id(sanitize_id(&z.id), &mut used_ids);
         writeln!(
             svg,
             r##"    <rect id="{id}" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="4" fill="#B8BCC0" stroke="#8D949B" stroke-width="2"/>
     <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="34" rx="4" fill="#A9B0B7" stroke="#8D949B" stroke-width="1.5"/>
     <text x="{tx:.1}" y="{ty:.1}" font-family="{font}" font-size="16" font-weight="700" fill="#2F3740" letter-spacing="0.6">{title}</text>"##,
-            id = esc(&z.id),
+            id = esc(&zid),
             x = z.rect.x,
             y = z.rect.y,
             w = z.rect.w,
@@ -231,7 +316,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         .ok();
     }
 
-    // Design Specs Table inside zone-design-specs
+    // Design Specs Table inside zone-design-specs (clamped strictly inside rect bounds)
     let sp = &plan.specs_panel;
     if !sp.rows.is_empty() {
         writeln!(
@@ -243,8 +328,18 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             h = sp.rect.h,
         )
         .ok();
-        let row_h = ((sp.rect.h - 24.0) / (sp.rows.len().max(1) as f64)).clamp(32.0, 56.0);
-        for (i, (k, v)) in sp.rows.iter().enumerate() {
+        let max_rows = (((sp.rect.h - 24.0) / 32.0).floor() as usize).max(1);
+        let visible_rows = sp.rows.len().min(max_rows);
+        let row_h = ((sp.rect.h - 24.0) / (visible_rows.max(1) as f64)).clamp(32.0, 56.0);
+        let max_key_w = sp.rows[..visible_rows]
+            .iter()
+            .map(|(k, _)| estimate_text_width(k, 15.0, true))
+            .fold(180.0_f64, f64::max);
+        let key_col_w = (max_key_w + 26.0).clamp(220.0, 320.0);
+        let vx = sp.rect.x + key_col_w;
+        let max_val_w = (sp.rect.max_x() - vx - 16.0).max(200.0);
+
+        for (i, (k, v)) in sp.rows.iter().take(visible_rows).enumerate() {
             let ry = sp.rect.y + 12.0 + (i as f64) * row_h;
             if i % 2 == 1 {
                 writeln!(
@@ -257,16 +352,21 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 )
                 .ok();
             }
+            let k_fs = fit_font_size(k, 15.0, 12.0, key_col_w - 24.0, true);
+            let v_fs = fit_font_size(v, 14.5, 11.5, max_val_w, false);
+            let v_txt = truncate_to_width(v, v_fs, max_val_w, false);
             writeln!(
                 svg,
-                r##"    <text x="{kx:.1}" y="{ty:.1}" font-family="{font}" font-size="15" font-weight="700" fill="#3A424A">{k}</text>
-    <text x="{vx:.1}" y="{ty:.1}" font-family="{font}" font-size="14.5" font-weight="600" fill="#252B31">{v}</text>"##,
+                r##"    <text x="{kx:.1}" y="{ty:.1}" font-family="{font}" font-size="{k_fs:.1}" font-weight="700" fill="#3A424A">{k}</text>
+    <text x="{vx:.1}" y="{ty:.1}" font-family="{font}" font-size="{v_fs:.1}" font-weight="600" fill="#252B31">{v}</text>"##,
                 kx = sp.rect.x + 16.0,
-                vx = sp.rect.x + 255.0,
+                vx = vx,
                 ty = ry + row_h * 0.65,
                 font = FONT_STACK,
+                k_fs = k_fs,
+                v_fs = v_fs,
                 k = esc(k),
-                v = esc(v),
+                v = esc(&v_txt),
             )
             .ok();
         }
@@ -281,11 +381,12 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             PipeClass::AuxReliefLube => ("#4E5760", 5.5),
             PipeClass::Drain => ("#616A73", 5.0),
         };
+        let pid = unique_svg_id(sanitize_id(&pipe.id), &mut used_ids);
         let pts_attr = format_points(&pipe.points);
         writeln!(
             svg,
             r##"    <polyline id="{id}" points="{pts}" fill="none" stroke="{stroke}" stroke-width="{width:.1}" stroke-linejoin="miter" stroke-linecap="square"/>"##,
-            id = esc(&pipe.id),
+            id = esc(&pid),
             pts = pts_attr,
             stroke = stroke,
             width = width,
@@ -345,19 +446,20 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     }
     writeln!(svg, "  </g>").ok();
 
-    // 5. layer-equipment (2.5D API 610 pump + motor M, PARALLEL duplex basket strainer A/B, Rundown Tank ZZZ-1211B, nav panels)
+    // 5. layer-equipment (2.5D API 610 pump, compressor, shell-and-tube HX, duplex basket strainer, vertical vessel, generic process unit + nav panels)
     writeln!(svg, r##"  <g id="layer-equipment">"##).ok();
     for eq in &plan.equipment {
         let r = eq.body_rect;
+        let eq_gid = unique_svg_id(format!("eq-{}", sanitize_id(&eq.node.tag)), &mut used_ids);
         match eq.node.kind {
-            EquipmentKind::CentrifugalPump | EquipmentKind::Compressor => {
+            EquipmentKind::CentrifugalPump => {
                 let n1 = eq.suction_x;
                 let n2 = eq.discharge_x;
                 let n1_lbl = eq.node.nozzles.first().map(|s| s.as_str()).unwrap_or("N1");
                 let n2_lbl = eq.node.nozzles.get(1).map(|s| s.as_str()).unwrap_or("N2");
                 writeln!(
                     svg,
-                    r##"    <g id="eq-{tag}">
+                    r##"    <g id="{gid}">
       <rect x="{n1x:.1}" y="{ny:.1}" width="26" height="24" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.5"/>
       <rect x="{n2x:.1}" y="{ny:.1}" width="26" height="24" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.5"/>
       <text x="{n1t:.1}" y="{nly:.1}" text-anchor="end" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{n1l}</text>
@@ -368,7 +470,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
       <line x1="{r3:.1}" y1="{y:.1}" x2="{r3:.1}" y2="{yb:.1}" stroke="#596169" stroke-width="2.2"/>
       <line x1="{r4:.1}" y1="{y:.1}" x2="{r4:.1}" y2="{yb:.1}" stroke="#596169" stroke-width="2.2"/>
       <rect x="{bx:.1}" y="{yb:.1}" width="{bw:.1}" height="10" fill="#596169" stroke="#252B31" stroke-width="2"/>"##,
-                    tag = esc(&sanitize_id(&eq.node.tag)),
+                    gid = esc(&eq_gid),
                     n1x = n1 - 13.0,
                     n2x = n2 - 13.0,
                     ny = r.min_y() - 20.0,
@@ -391,68 +493,125 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     bw = r.w - 28.0,
                 )
                 .ok();
-
-                if let Some(mr) = eq.motor_rect {
-                    let shaft_y = mr.cy() - 9.0;
-                    let shaft_w = (mr.min_x() - r.max_x()).max(16.0);
-                    writeln!(
-                        svg,
-                        r##"      <rect x="{sx:.1}" y="{sy:.1}" width="{sw:.1}" height="18" fill="url(#metal-v)" stroke="#252B31" stroke-width="2.2"/>
-      <rect x="{cx:.1}" y="{cy:.1}" width="14" height="32" fill="#4E5760" stroke="#252B31" stroke-width="2"/>
-      <rect x="{mx:.1}" y="{my:.1}" width="{mw:.1}" height="{mh:.1}" rx="10" fill="url(#motor-v)" stroke="#252B31" stroke-width="3.2"/>
-      <rect x="{tx:.1}" y="{ty:.1}" width="44" height="22" rx="3" fill="#6C737A" stroke="#252B31" stroke-width="2.2"/>
-      <line x1="{fx1:.1}" y1="{f1:.1}" x2="{fx2:.1}" y2="{f1:.1}" stroke="#3A424A" stroke-width="2"/>
-      <line x1="{fx1:.1}" y1="{f2:.1}" x2="{fx2:.1}" y2="{f2:.1}" stroke="#3A424A" stroke-width="2"/>
-      <line x1="{fx1:.1}" y1="{f3:.1}" x2="{fx2:.1}" y2="{f3:.1}" stroke="#3A424A" stroke-width="2"/>
-      <line x1="{fx1:.1}" y1="{f4:.1}" x2="{fx2:.1}" y2="{f4:.1}" stroke="#3A424A" stroke-width="2"/>
-      <circle cx="{mcx:.1}" cy="{mcy:.1}" r="26" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <text x="{mcx:.1}" y="{mty:.1}" text-anchor="middle" font-family="{font}" font-size="28" font-weight="700" fill="#252B31">M</text>"##,
-                        sx = r.max_x(),
-                        sy = shaft_y,
-                        sw = shaft_w,
-                        cx = r.max_x() + shaft_w * 0.5 - 7.0,
-                        cy = mr.cy() - 16.0,
-                        mx = mr.x,
-                        my = mr.y,
-                        mw = mr.w,
-                        mh = mr.h,
-                        tx = mr.cx() - 22.0,
-                        ty = mr.min_y() - 20.0,
-                        fx1 = mr.x + 14.0,
-                        fx2 = mr.max_x() - 14.0,
-                        f1 = mr.y + 18.0,
-                        f2 = mr.y + 34.0,
-                        f3 = mr.max_y() - 34.0,
-                        f4 = mr.max_y() - 18.0,
-                        mcx = mr.cx(),
-                        mcy = mr.cy(),
-                        mty = mr.cy() + 10.0,
-                        font = FONT_STACK,
-                    )
-                    .ok();
-                }
-
-                let label_cx = eq
-                    .motor_rect
-                    .map(|m| (r.min_x() + m.max_x()) * 0.5)
-                    .unwrap_or_else(|| r.cx());
+                render_motor_if_present(&mut svg, r, eq.motor_rect);
+                render_equipment_label(
+                    &mut svg,
+                    r,
+                    eq.motor_rect,
+                    eq.text_rect,
+                    &eq.node.tag,
+                    &eq.node.subtitle,
+                    eq.node.is_primary,
+                );
+                writeln!(svg, "    </g>").ok();
+            }
+            EquipmentKind::Compressor => {
+                // Dedicated 2.5D centrifugal compressor trapezoidal volute + suction/discharge nozzles
+                let n1 = eq.suction_x;
+                let n2 = eq.discharge_x;
+                let n1_lbl = eq.node.nozzles.first().map(|s| s.as_str()).unwrap_or("SUC");
+                let n2_lbl = eq.node.nozzles.get(1).map(|s| s.as_str()).unwrap_or("DIS");
                 writeln!(
                     svg,
-                    r##"      <text x="{lcx:.1}" y="{ty1:.1}" text-anchor="middle" font-family="{font}" font-size="28" font-weight="700" fill="#1F252B">{tag}</text>
-      <text x="{lcx:.1}" y="{ty2:.1}" text-anchor="middle" font-family="{font}" font-size="15" font-weight="600" fill="#3A424A">{sub}</text>
-    </g>"##,
-                    lcx = label_cx,
-                    ty1 = eq.text_rect.min_y() + 26.0,
-                    ty2 = eq.text_rect.min_y() + 50.0,
+                    r##"    <g id="{gid}">
+      <rect x="{n1x:.1}" y="{ny:.1}" width="26" height="24" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.5"/>
+      <rect x="{n2x:.1}" y="{ny:.1}" width="22" height="24" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.5"/>
+      <text x="{n1t:.1}" y="{nly:.1}" text-anchor="end" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{n1l}</text>
+      <text x="{n2t:.1}" y="{nly:.1}" text-anchor="start" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{n2l}</text>
+      <polygon points="{x:.1},{y:.1} {xe:.1},{yt2:.1} {xe:.1},{yb2:.1} {x:.1},{yb:.1}" fill="url(#metal-v)" stroke="#252B31" stroke-width="3.2" stroke-linejoin="round"/>
+      <line x1="{m1:.1}" y1="{y1:.1}" x2="{m1:.1}" y2="{y2:.1}" stroke="#596169" stroke-width="2.2"/>
+      <line x1="{m2:.1}" y1="{y3:.1}" x2="{m2:.1}" y2="{y4:.1}" stroke="#596169" stroke-width="2.2"/>
+      <rect x="{bx:.1}" y="{yb:.1}" width="{bw:.1}" height="10" fill="#596169" stroke="#252B31" stroke-width="2"/>"##,
+                    gid = esc(&eq_gid),
+                    n1x = n1 - 13.0,
+                    n2x = n2 - 11.0,
+                    ny = r.min_y() - 20.0,
+                    n1t = n1 - 18.0,
+                    n2t = n2 + 16.0,
+                    nly = r.min_y() - 6.0,
+                    n1l = esc(n1_lbl),
+                    n2l = esc(n2_lbl),
                     font = FONT_STACK,
-                    tag = esc(&eq.node.tag),
-                    sub = esc(&eq.node.subtitle),
+                    x = r.x,
+                    xe = r.max_x(),
+                    y = r.y,
+                    yb = r.max_y(),
+                    yt2 = r.y + r.h * 0.16,
+                    yb2 = r.max_y() - r.h * 0.16,
+                    m1 = r.x + r.w * 0.35,
+                    m2 = r.x + r.w * 0.68,
+                    y1 = r.y + r.h * 0.06,
+                    y2 = r.max_y() - r.h * 0.06,
+                    y3 = r.y + r.h * 0.11,
+                    y4 = r.max_y() - r.h * 0.11,
+                    bx = r.x + 14.0,
+                    bw = r.w - 28.0,
                 )
                 .ok();
+                render_motor_if_present(&mut svg, r, eq.motor_rect);
+                render_equipment_label(
+                    &mut svg,
+                    r,
+                    eq.motor_rect,
+                    eq.text_rect,
+                    &eq.node.tag,
+                    &eq.node.subtitle,
+                    eq.node.is_primary,
+                );
+                writeln!(svg, "    </g>").ok();
+            }
+            EquipmentKind::HeatExchanger => {
+                // Dedicated 2.5D shell-and-tube heat exchanger (metallic cylinder + domed bonnets + internal coil)
+                let cy = r.cy();
+                let x1 = r.x + r.w * 0.18;
+                let x2 = r.x + r.w * 0.82;
+                let z1 = r.x + r.w * 0.30;
+                let z2 = r.x + r.w * 0.45;
+                let z3 = r.x + r.w * 0.60;
+                let z4 = r.x + r.w * 0.72;
+                writeln!(
+                    svg,
+                    r##"    <g id="{gid}">
+      <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{rx:.1}" fill="url(#metal-v)" stroke="#252B31" stroke-width="3.2"/>
+      <line x1="{x1:.1}" y1="{y:.1}" x2="{x1:.1}" y2="{yb:.1}" stroke="#434B54" stroke-width="2.4"/>
+      <line x1="{x2:.1}" y1="{y:.1}" x2="{x2:.1}" y2="{yb:.1}" stroke="#434B54" stroke-width="2.4"/>
+      <polyline points="{x1:.1},{cy:.1} {z1:.1},{zt:.1} {z2:.1},{zb:.1} {z3:.1},{zt:.1} {z4:.1},{zb:.1} {x2:.1},{cy:.1}" fill="none" stroke="#2F3740" stroke-width="2.6" stroke-linejoin="round"/>
+      <rect x="{n1x:.1}" y="{ny:.1}" width="20" height="18" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.2"/>
+      <rect x="{n2x:.1}" y="{ny:.1}" width="20" height="18" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.2"/>"##,
+                    gid = esc(&eq_gid),
+                    x = r.x,
+                    y = r.y,
+                    w = r.w,
+                    h = r.h,
+                    rx = r.h * 0.44,
+                    yb = r.max_y(),
+                    x1 = x1,
+                    x2 = x2,
+                    cy = cy,
+                    z1 = z1,
+                    z2 = z2,
+                    z3 = z3,
+                    z4 = z4,
+                    zt = cy - r.h * 0.24,
+                    zb = cy + r.h * 0.24,
+                    n1x = eq.suction_x - 10.0,
+                    n2x = eq.discharge_x - 10.0,
+                    ny = r.min_y() - 16.0,
+                )
+                .ok();
+                render_equipment_label(
+                    &mut svg,
+                    r,
+                    None,
+                    eq.text_rect,
+                    &eq.node.tag,
+                    &eq.node.subtitle,
+                    eq.node.is_primary,
+                );
+                writeln!(svg, "    </g>").ok();
             }
             EquipmentKind::DuplexFilter => {
-                // BUG 2 FIX: True Parallel Duplex Basket Strainer Manifold!
-                // Left 3-way transfer valve + Horizontal Basket A (top) + Horizontal Basket B (bottom) + Right 3-way transfer valve
+                // Parallel Duplex Basket Strainer Manifold (Basket A top, Basket B bottom, 3-way transfer valves)
                 let lv_x = r.min_x() + 14.0;
                 let rv_x = r.max_x() - 14.0;
                 let cy = r.cy();
@@ -464,26 +623,20 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
 
                 writeln!(
                     svg,
-                    r##"    <g id="eq-{id}">
-      <!-- Mask main straight pipe across parallel manifold -->
+                    r##"    <g id="{gid}">
       <rect x="{mx:.1}" y="{my:.1}" width="{mw:.1}" height="18" fill="#B8BCC0"/>
-      <!-- Parallel manifold header legs (Basket A top, Basket B bottom) -->
       <polyline points="{lvx:.1},{cy:.1} {lvx:.1},{top_y:.1} {rvx:.1},{top_y:.1} {rvx:.1},{cy:.1}" fill="none" stroke="#2A3036" stroke-width="5"/>
       <polyline points="{lvx:.1},{cy:.1} {lvx:.1},{bot_y:.1} {rvx:.1},{bot_y:.1} {rvx:.1},{cy:.1}" fill="none" stroke="#2A3036" stroke-width="5"/>
-      <!-- Basket A (top) with internal perforated strainer mesh -->
       <rect x="{bx:.1}" y="{by_a:.1}" width="{bw:.1}" height="{bh:.1}" rx="6" fill="url(#metal-v)" stroke="#252B31" stroke-width="2.6"/>
       <line x1="{bx1:.1}" y1="{top_y:.1}" x2="{bx2:.1}" y2="{top_y:.1}" stroke="#3A424A" stroke-width="2" stroke-dasharray="5,4"/>
       <text x="{cx:.1}" y="{ta:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#1F252B">A</text>
-      <!-- Basket B (bottom) with internal perforated strainer mesh -->
       <rect x="{bx:.1}" y="{by_b:.1}" width="{bw:.1}" height="{bh:.1}" rx="6" fill="url(#metal-v)" stroke="#252B31" stroke-width="2.6"/>
       <line x1="{bx1:.1}" y1="{bot_y:.1}" x2="{bx2:.1}" y2="{bot_y:.1}" stroke="#3A424A" stroke-width="2" stroke-dasharray="5,4"/>
       <text x="{cx:.1}" y="{tb:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#1F252B">B</text>
-      <!-- Left 3-way transfer valve -->
       <polygon points="{l1:.1},{c1:.1} {lvx:.1},{cy:.1} {l1:.1},{c2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.2"/>
       <polygon points="{l2:.1},{cy1:.1} {lvx:.1},{cy:.1} {l3:.1},{cy1:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.2"/>
       <polygon points="{l2:.1},{cy2:.1} {lvx:.1},{cy:.1} {l3:.1},{cy2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.2"/>
       <circle cx="{lvx:.1}" cy="{cy:.1}" r="5.5" fill="#434E59" stroke="#252B31" stroke-width="1.8"/>
-      <!-- Right 3-way transfer valve -->
       <polygon points="{r1:.1},{c1:.1} {rvx:.1},{cy:.1} {r1:.1},{c2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.2"/>
       <polygon points="{r2:.1},{cy1:.1} {rvx:.1},{cy:.1} {r3:.1},{cy1:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.2"/>
       <polygon points="{r2:.1},{cy2:.1} {rvx:.1},{cy:.1} {r3:.1},{cy2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.2"/>
@@ -491,7 +644,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
       <text x="{cx:.1}" y="{ty1:.1}" text-anchor="middle" font-family="{font}" font-size="18" font-weight="700" fill="#1F252B">{tag}</text>
       <text x="{cx:.1}" y="{ty2:.1}" text-anchor="middle" font-family="{font}" font-size="13.5" font-weight="600" fill="#3A424A">{sub}</text>
     </g>"##,
-                    id = esc(&sanitize_id(&eq.node.tag)),
+                    gid = esc(&eq_gid),
                     mx = lv_x,
                     my = cy - 9.0,
                     mw = rv_x - lv_x,
@@ -528,17 +681,17 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 )
                 .ok();
             }
-            _ => {
+            EquipmentKind::VerticalVessel => {
                 // Vertical vessel (e.g. ZZZ-1211B RUNDOWN TANK + optional REF doc line)
                 writeln!(
                     svg,
-                    r##"    <g id="eq-{id}">
+                    r##"    <g id="{gid}">
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{rx:.1}" fill="url(#metal-h)" stroke="#252B31" stroke-width="3"/>
       <line x1="{x:.1}" y1="{y1:.1}" x2="{xe:.1}" y2="{y1:.1}" stroke="#596169" stroke-width="1.8"/>
       <line x1="{x:.1}" y1="{y2:.1}" x2="{xe:.1}" y2="{y2:.1}" stroke="#596169" stroke-width="1.8"/>
       <text x="{cx:.1}" y="{ty1:.1}" text-anchor="middle" font-family="{font}" font-size="20" font-weight="700" fill="#1F252B">{tag}</text>
       <text x="{cx:.1}" y="{ty2:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="600" fill="#3A424A">{sub}</text>"##,
-                    id = esc(&sanitize_id(&eq.node.tag)),
+                    gid = esc(&eq_gid),
                     x = r.x,
                     xe = r.max_x(),
                     y = r.y,
@@ -568,24 +721,65 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 }
                 writeln!(svg, "    </g>").ok();
             }
+            EquipmentKind::Generic => {
+                // Dedicated 2.5D metallic ISA-101 process unit block with flanged top nozzles
+                writeln!(
+                    svg,
+                    r##"    <g id="{gid}">
+      <rect x="{n1x:.1}" y="{ny:.1}" width="22" height="18" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.2"/>
+      <rect x="{n2x:.1}" y="{ny:.1}" width="22" height="18" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.2"/>
+      <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="6" fill="url(#metal-v)" stroke="#252B31" stroke-width="3"/>
+      <rect x="{ix:.1}" y="{iy:.1}" width="{iw:.1}" height="{ih:.1}" rx="3" fill="none" stroke="#596169" stroke-width="1.8"/>"##,
+                    gid = esc(&eq_gid),
+                    n1x = eq.suction_x - 11.0,
+                    n2x = eq.discharge_x - 11.0,
+                    ny = r.min_y() - 16.0,
+                    x = r.x,
+                    y = r.y,
+                    w = r.w,
+                    h = r.h,
+                    ix = r.x + 12.0,
+                    iy = r.y + 12.0,
+                    iw = (r.w - 24.0).max(20.0),
+                    ih = (r.h - 24.0).max(20.0),
+                )
+                .ok();
+                render_equipment_label(
+                    &mut svg,
+                    r,
+                    None,
+                    eq.text_rect,
+                    &eq.node.tag,
+                    &eq.node.subtitle,
+                    eq.node.is_primary,
+                );
+                writeln!(svg, "    </g>").ok();
+            }
         }
     }
 
     // Navigation, Aux Package & Motor MCC/PSD Faceplates
     for pkg in &plan.nav_packages {
         let r = pkg.rect;
+        let nav_gid = unique_svg_id(format!("nav-{}", sanitize_id(&pkg.node.tag)), &mut used_ids);
         let hdr_fill = if pkg.node.is_psd {
             "#6A5A5A"
         } else {
             "#555F69"
         };
+        let title_max_w = if pkg.node.is_psd {
+            r.w - 72.0
+        } else {
+            r.w - 24.0
+        };
+        let title_fs = fit_font_size(&pkg.node.title, 16.0, 12.0, title_max_w, true);
         writeln!(
             svg,
-            r##"    <g id="nav-{id}">
+            r##"    <g id="{gid}">
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="4" fill="url(#panel-btn)" stroke="#555F69" stroke-width="2.2"/>
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="32" rx="4" fill="{hdr}"/>
-      <text x="{tx:.1}" y="{ty:.1}" font-family="{font}" font-size="16" font-weight="700" fill="#F2F4F6">{title}</text>"##,
-            id = esc(&sanitize_id(&pkg.node.tag)),
+      <text x="{tx:.1}" y="{ty:.1}" font-family="{font}" font-size="{tfs:.1}" font-weight="700" fill="#F2F4F6">{title}</text>"##,
+            gid = esc(&nav_gid),
             x = r.x,
             y = r.y,
             w = r.w,
@@ -593,6 +787,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             hdr = hdr_fill,
             tx = r.x + 12.0,
             ty = r.y + 22.0,
+            tfs = title_fs,
             font = FONT_STACK,
             title = esc(&pkg.node.title),
         )
@@ -612,46 +807,74 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             .ok();
         }
 
+        let sub_fs = fit_font_size(&pkg.node.subtitle, 14.0, 11.0, r.w - 24.0, true);
         writeln!(
             svg,
-            r##"      <text x="{tx:.1}" y="{sy:.1}" font-family="{font}" font-size="14" font-weight="700" fill="#2F3740">{sub}</text>"##,
+            r##"      <text x="{tx:.1}" y="{sy:.1}" font-family="{font}" font-size="{sfs:.1}" font-weight="700" fill="#2F3740">{sub}</text>"##,
             tx = r.x + 12.0,
             sy = r.y + 54.0,
+            sfs = sub_fs,
             font = FONT_STACK,
             sub = esc(&pkg.node.subtitle),
         )
         .ok();
 
-        for (li, line) in pkg.node.extra_lines.iter().take(2).enumerate() {
+        // Reserve horizontal space clear of the bottom-right NAV ▸ button on lower extra lines
+        let nav_reserve = if pkg.node.show_nav_button {
+            116.0
+        } else {
+            20.0
+        };
+        let mut content_y = r.y + 76.0;
+        let extra_limit = if pkg.node.status_chips.is_empty() {
+            2
+        } else {
+            1
+        };
+        for line in pkg.node.extra_lines.iter().take(extra_limit) {
+            let max_lw = (r.w - nav_reserve - 14.0).max(120.0);
+            let lfs = fit_font_size(line, 13.0, 10.5, max_lw, false);
+            let ltxt = truncate_to_width(line, lfs, max_lw, false);
             writeln!(
                 svg,
-                r##"      <text x="{tx:.1}" y="{ly:.1}" font-family="{font}" font-size="13" font-weight="600" fill="#434B54">{txt}</text>"##,
+                r##"      <text x="{tx:.1}" y="{ly:.1}" font-family="{font}" font-size="{lfs:.1}" font-weight="600" fill="#434B54">{txt}</text>"##,
                 tx = r.x + 12.0,
-                ly = r.y + 76.0 + (li as f64) * 20.0,
+                ly = content_y,
+                lfs = lfs,
                 font = FONT_STACK,
-                txt = esc(line),
+                txt = esc(&ltxt),
             )
             .ok();
+            content_y += 20.0;
         }
 
-        // Empty status chips (PI Vision live overlays)
-        let chip_w = if pkg.node.status_chips.len() == 1 {
-            (r.w - 24.0).min(180.0)
+        // Empty status chips (PI Vision live overlays) stacked cleanly below any extra_lines
+        let chip_y = if pkg.node.extra_lines.is_empty() {
+            r.y + 72.0
         } else {
-            112.0
+            (content_y - 4.0).min(r.max_y() - 40.0)
+        };
+        let chip_avail_w = if pkg.node.show_nav_button {
+            (r.w - 128.0).max(96.0)
+        } else {
+            r.w - 24.0
+        };
+        let chip_w = if pkg.node.status_chips.len() == 1 {
+            chip_avail_w.min(180.0)
+        } else {
+            ((chip_avail_w - 10.0) * 0.5).min(112.0)
         };
         for (idx, chip_lbl) in pkg.node.status_chips.iter().take(2).enumerate() {
             let cx = r.x + 12.0 + (idx as f64) * (chip_w + 10.0);
-            let cy = r.y + 72.0;
             writeln!(
                 svg,
                 r##"      <rect x="{cx:.1}" y="{cy:.1}" width="{cw:.1}" height="32" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5"/>
       <text x="{tcx:.1}" y="{tcy:.1}" text-anchor="middle" font-family="{font}" font-size="13" font-weight="600" fill="#6E767E">{lbl}</text>"##,
                 cx = cx,
-                cy = cy,
+                cy = chip_y,
                 cw = chip_w,
                 tcx = cx + chip_w * 0.5,
-                tcy = cy + 21.0,
+                tcy = chip_y + 21.0,
                 font = FONT_STACK,
                 lbl = esc(chip_lbl),
             )
@@ -661,7 +884,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 &format!("{}:{}", pkg.node.tag, chip_lbl),
                 OverlayKind::PackageStatusChip,
                 cx,
-                cy,
+                chip_y,
                 chip_w,
                 32.0,
                 "",
@@ -706,12 +929,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     for v in &plan.valves {
         let cx = v.cx;
         let cy = v.cy;
-        writeln!(
-            svg,
-            r##"    <g id="valve-{tag}">"##,
-            tag = esc(&sanitize_id(&v.node.tag))
-        )
-        .ok();
+        let v_gid = unique_svg_id(format!("valve-{}", sanitize_id(&v.node.tag)), &mut used_ids);
+        writeln!(svg, r##"    <g id="{gid}">"##, gid = esc(&v_gid)).ok();
 
         match &v.node.kind {
             ValveKind::ManualIsolation => {
@@ -753,8 +972,12 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 solenoid_tag,
             } => {
                 let meta_lbl = match solenoid_tag {
-                    Some(sol) if !sol.is_empty() => format!("{size} {fail_mode} | {sol}"),
-                    _ => format!("{size} {fail_mode}"),
+                    Some(sol) if !sol.is_empty() && !size.is_empty() => {
+                        format!("{size} {fail_mode} | {sol}")
+                    }
+                    Some(sol) if !sol.is_empty() => format!("{fail_mode} | {sol}"),
+                    _ if !size.is_empty() => format!("{size} {fail_mode}"),
+                    _ => fail_mode.clone(),
                 };
                 writeln!(
                     svg,
@@ -810,6 +1033,11 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 }
             }
             ValveKind::ControlModulating { fail_mode, size } => {
+                let meta_lbl = if size.is_empty() {
+                    fail_mode.clone()
+                } else {
+                    format!("{size} {fail_mode}")
+                };
                 writeln!(
                     svg,
                     r##"      <polygon points="{x1:.1},{y1:.1} {cx:.1},{cy:.1} {x1:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
@@ -817,7 +1045,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
       <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{dy:.1}" stroke="#252B31" stroke-width="3"/>
       <path d="M {dx1:.1},{dy:.1} A 24,24 0 0 1 {dx2:.1},{dy:.1} Z" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
       <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{fm}</text>
-      <text x="{cx:.1}" y="{my:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="600" fill="#434B54">{sz} {fm}</text>"##,
+      <text x="{cx:.1}" y="{my:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="600" fill="#434B54">{meta}</text>"##,
                     x1 = cx - 24.0,
                     x2 = cx + 24.0,
                     y1 = cy - 16.0,
@@ -831,7 +1059,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     my = cy - 68.0,
                     font = FONT_STACK,
                     fm = esc(fail_mode),
-                    sz = esc(size),
+                    meta = esc(&meta_lbl),
                 )
                 .ok();
 
@@ -928,7 +1156,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             }
         }
 
-        // Spec break dashed bar centered at sb.x + elevated spec text (e.g. "380 barg (G2) | 16 barg (A2)")
+        // Spec break dashed bar centered at sb.x + elevated spec text
         if let Some(sb) = &v.spec_break_label {
             let bar_top = (sb.y + 14.0).min(cy - 18.0);
             writeln!(
@@ -951,15 +1179,16 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
 
     // Flow Elements (e.g. FE-1211-11 on main discharge line before recycle tee)
     for fe in &plan.flow_elements {
+        let fe_gid = unique_svg_id(format!("fe-{}", sanitize_id(&fe.node.tag)), &mut used_ids);
         writeln!(
             svg,
-            r##"    <g id="fe-{id}">
+            r##"    <g id="{gid}">
       <line x1="{x1:.1}" y1="{y1:.1}" x2="{x1:.1}" y2="{y2:.1}" stroke="#252B31" stroke-width="3"/>
       <line x1="{x2:.1}" y1="{y1:.1}" x2="{x2:.1}" y2="{y2:.1}" stroke="#252B31" stroke-width="3"/>
       <circle cx="{cx:.1}" cy="{cy:.1}" r="14" fill="#D6DADF" stroke="#252B31" stroke-width="2.5"/>
       <text x="{cx:.1}" y="{ty:.1}" text-anchor="middle" font-family="{font}" font-size="18" font-weight="700" fill="#1F252B">{tag}</text>
     </g>"##,
-            id = esc(&sanitize_id(&fe.node.tag)),
+            gid = esc(&fe_gid),
             x1 = fe.cx - 8.0,
             x2 = fe.cx + 8.0,
             y1 = fe.cy - 22.0,
@@ -977,26 +1206,31 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     // 7. layer-instruments (Experion data_box with ALWAYS EMPTY #F2F4F6 PV box + circular Local Gauges like PG/TG/LG)
     writeln!(svg, r##"  <g id="layer-instruments">"##).ok();
     for inst in &plan.instruments {
+        let inst_gid = unique_svg_id(
+            format!("inst-{}", sanitize_id(&inst.node.tag)),
+            &mut used_ids,
+        );
         if inst.node.is_local_gauge {
             // ISA Local Field Gauge (e.g. PG-1211-09, TG-1211-02, LG-1211-01)
+            // Stage 3 sets rect.y = gy - 42.0 so tag at gy - 26.0 is strictly inside rect!
             let gx = inst.rect.cx();
-            let gy = inst.rect.min_y() + 22.0;
+            let gy = inst.rect.min_y() + 42.0;
             let tap_y = inst.tap_points.first().map(|p| p.1).unwrap_or(gy + 62.0);
-            let gauge_code = inst
-                .node
-                .tag
-                .split('-')
-                .find(|seg| seg.chars().all(|c| c.is_ascii_alphabetic()) && !seg.is_empty())
-                .unwrap_or("PG");
+            let (_, isa_letters, _) = crate::ir::extract_isa_parts(&inst.node.tag);
+            let gauge_code = if isa_letters.is_empty() {
+                "PG"
+            } else {
+                isa_letters.as_str()
+            };
             writeln!(
                 svg,
-                r##"    <g id="inst-{id}">
+                r##"    <g id="{gid}">
       <line x1="{gx:.1}" y1="{gyb:.1}" x2="{gx:.1}" y2="{ty:.1}" stroke="#252B31" stroke-width="2.6"/>
       <circle cx="{gx:.1}" cy="{gy:.1}" r="20" fill="#E8EAEC" stroke="#252B31" stroke-width="2.6"/>
       <text x="{gx:.1}" y="{gty:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#1F252B">{gcode}</text>
       <text x="{gx:.1}" y="{ly:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{tag}</text>
     </g>"##,
-                id = esc(&sanitize_id(&inst.node.tag)),
+                gid = esc(&inst_gid),
                 gx = gx,
                 gy = gy,
                 gyb = gy + 20.0,
@@ -1025,13 +1259,35 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let alarms_str = inst.node.alarms.join("/");
         let tx_str = inst.node.transmitter_tag.as_deref().unwrap_or("");
 
+        // Auto-fit tag font size so long area-prefixed PSD tags never collide with the PSD badge!
+        let tag_avail_w = if inst.node.is_psd {
+            r.w - 64.0
+        } else {
+            r.w - 18.0
+        };
+        let tag_fs = fit_font_size(&inst.node.tag, 17.0, 11.0, tag_avail_w, true);
+
+        // Auto-fit unit string to stay cleanly to the right of the #F2F4F6 PV box
+        let unit_avail_w = (r.max_x() - (val_x + val_w) - 14.0).max(46.0);
+        let unit_fs = fit_font_size(&inst.node.unit, 16.5, 10.5, unit_avail_w, false);
+
+        // Auto-fit bottom bar (alarms left + transmitter code right) so they never overlap
+        let tx_w = if tx_str.is_empty() {
+            0.0
+        } else {
+            estimate_text_width(tx_str, 13.5, true) + 10.0
+        };
+        let alarms_avail_w = (r.w - 20.0 - tx_w).max(60.0);
+        let alarms_fs = fit_font_size(&alarms_str, 13.5, 10.0, alarms_avail_w, false);
+        let alarms_txt = truncate_to_width(&alarms_str, alarms_fs, alarms_avail_w, false);
+
         writeln!(
             svg,
-            r##"    <g id="inst-{id}">
+            r##"    <g id="{gid}">
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="3" fill="#E8EAEC" stroke="#6E767E" stroke-width="2"/>
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{th:.1}" rx="3" fill="{bar}"/>
-      <text x="{tx:.1}" y="{ty:.1}" font-family="{font}" font-size="17" font-weight="700" fill="#F2F4F6">{tag}</text>"##,
-            id = esc(&sanitize_id(&inst.node.tag)),
+      <text x="{tx:.1}" y="{ty:.1}" font-family="{font}" font-size="{tfs:.1}" font-weight="700" fill="#F2F4F6">{tag}</text>"##,
+            gid = esc(&inst_gid),
             tag = esc(&inst.node.tag),
             x = r.x,
             y = r.y,
@@ -1041,6 +1297,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             bar = tag_bar_fill,
             tx = r.x + 9.0,
             ty = r.y + 21.0,
+            tfs = tag_fs,
             font = FONT_STACK,
         )
         .ok();
@@ -1063,9 +1320,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         writeln!(
             svg,
             r##"      <rect x="{vx:.1}" y="{vy:.1}" width="{vw:.1}" height="{vh:.1}" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5"/>
-      <text x="{ux:.1}" y="{uy:.1}" text-anchor="end" font-family="{font}" font-size="16.5" font-weight="600" fill="#3A424A">{unit}</text>
+      <text x="{ux:.1}" y="{uy:.1}" text-anchor="end" font-family="{font}" font-size="{ufs:.1}" font-weight="600" fill="#3A424A">{unit}</text>
       <line x1="{lx1:.1}" y1="{ly:.1}" x2="{lx2:.1}" y2="{ly:.1}" stroke="#C6CCD1" stroke-width="1"/>
-      <text x="{ax:.1}" y="{ay:.1}" font-family="{font}" font-size="13.5" font-weight="600" fill="#434B54">{alarms}</text>
+      <text x="{ax:.1}" y="{ay:.1}" font-family="{font}" font-size="{afs:.1}" font-weight="600" fill="#434B54">{alarms}</text>
       <text x="{rx:.1}" y="{ay:.1}" text-anchor="end" font-family="{font}" font-size="13.5" font-weight="700" fill="#434B54">{tx}</text>
     </g>"##,
             vx = val_x,
@@ -1074,6 +1331,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             vh = val_h,
             ux = r.max_x() - 10.0,
             uy = val_y + 28.0,
+            ufs = unit_fs,
+            afs = alarms_fs,
             font = FONT_STACK,
             unit = esc(&inst.node.unit),
             lx1 = r.x + 8.0,
@@ -1082,7 +1341,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             ax = r.x + 10.0,
             rx = r.max_x() - 10.0,
             ay = r.max_y() - 10.0,
-            alarms = esc(&alarms_str),
+            alarms = esc(&alarms_txt),
             tx = esc(tx_str),
         )
         .ok();
@@ -1102,7 +1361,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     }
     writeln!(svg, "  </g>").ok();
 
-    // 8. layer-connectors (Chamfered Experion nav-btn off-page connectors with bottom-right sheet badge)
+    // 8. layer-connectors (Chamfered Experion nav-btn off-page connectors with dynamic bottom-right sheet badge)
     writeln!(svg, r##"  <g id="layer-connectors">"##).ok();
     for conn in &plan.connectors {
         let r = conn.rect;
@@ -1128,67 +1387,125 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             PipeClass::AuxReliefLube => "#4E5760",
             PipeClass::Drain => "#616A73",
         };
+        let raw_conn_id = format!(
+            "conn-{}-{}",
+            sanitize_id(&conn.node.sheet_ref),
+            sanitize_id(&conn.node.line_number)
+        );
+        let conn_gid = unique_svg_id(raw_conn_id, &mut used_ids);
+        let has_sheet = !conn.node.sheet_ref.trim().is_empty() && b.w > 1.0;
+        let has_line = !conn.node.line_number.trim().is_empty();
+        let title_y = if has_line { r.y + 30.0 } else { r.cy() + 6.0 };
         writeln!(
             svg,
-            r##"    <g id="conn-{sheet_id}-{ln}">
+            r##"    <g id="{gid}">
       <polygon points="{poly}" fill="url(#nav-btn)" stroke="#555F69" stroke-width="2.2"/>
       <rect x="{x:.1}" y="{y:.1}" width="8" height="{h:.1}" fill="{accent}"/>
-      <text x="{tx:.1}" y="{ty1:.1}" font-family="{font}" font-size="16" font-weight="700" fill="#1F252B">{title}</text>
-      <text x="{tx:.1}" y="{ty2:.1}" font-family="{font}" font-size="15" font-weight="600" fill="#3A424A">{line}</text>
-      <rect x="{bx:.1}" y="{by:.1}" width="{bw:.1}" height="{bh:.1}" rx="3" fill="#434E59"/>
-      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#F2F4F6">SH {sheet}</text>
-    </g>"##,
-            sheet_id = esc(&sanitize_id(&conn.node.sheet_ref)),
-            sheet = esc(&conn.node.sheet_ref),
-            ln = esc(&sanitize_id(&conn.node.line_number)),
+      <text x="{tx:.1}" y="{ty1:.1}" font-family="{font}" font-size="16" font-weight="700" fill="#1F252B">{title}</text>"##,
+            gid = esc(&conn_gid),
             poly = poly,
             x = r.x,
             y = r.y,
             h = r.h,
             accent = accent,
             tx = r.x + 20.0,
-            ty1 = r.y + 30.0,
-            ty2 = r.y + 58.0,
+            ty1 = title_y,
             font = FONT_STACK,
             title = esc(&conn.display_title),
-            line = esc(&conn.node.line_number),
-            bx = b.x,
-            by = b.y,
-            bw = b.w,
-            bh = b.h,
-            btx = b.cx(),
-            bty = b.y + 18.0,
         )
         .ok();
+        if has_line {
+            let line_max_w = if has_sheet {
+                (b.min_x() - (r.x + 20.0) - 8.0).max(120.0)
+            } else {
+                r.w - 46.0
+            };
+            let line_fs = fit_font_size(&conn.node.line_number, 15.0, 11.5, line_max_w, false);
+            writeln!(
+                svg,
+                r##"      <text x="{tx:.1}" y="{ty2:.1}" font-family="{font}" font-size="{lfs:.1}" font-weight="600" fill="#3A424A">{line}</text>"##,
+                tx = r.x + 20.0,
+                ty2 = r.y + 58.0,
+                lfs = line_fs,
+                font = FONT_STACK,
+                line = esc(&conn.node.line_number),
+            )
+            .ok();
+        }
+        if has_sheet {
+            let sh_txt = format!("SH {}", conn.node.sheet_ref.trim());
+            let sh_fs = fit_font_size(&sh_txt, 14.0, 10.5, b.w - 8.0, true);
+            writeln!(
+                svg,
+                r##"      <rect x="{bx:.1}" y="{by:.1}" width="{bw:.1}" height="{bh:.1}" rx="3" fill="#434E59"/>
+      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="{sfs:.1}" font-weight="700" fill="#F2F4F6">{sh}</text>"##,
+                bx = b.x,
+                by = b.y,
+                bw = b.w,
+                bh = b.h,
+                btx = b.cx(),
+                bty = b.y + 18.0,
+                sfs = sh_fs,
+                font = FONT_STACK,
+                sh = esc(&sh_txt),
+            )
+            .ok();
+        }
+        writeln!(svg, "    </g>").ok();
     }
     writeln!(svg, "  </g>").ok();
 
     // 9. layer-header (DCS Header Bar y: 0..104, gradient #434E59 -> #2F3740, bottom line #22282E 3px)
     let m = &plan.model.metadata;
+    let subtitle_parts: Vec<&str> = [m.project_name.trim(), m.equipment_rating.trim()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let header_subtitle = subtitle_parts.join(" · ");
+    let right_sub = if m.revision.trim().is_empty() {
+        "ISA-101 / EXPERION PKS 4K · AVEVA PI VISION STATIC BG".to_string()
+    } else {
+        format!(
+            "REV {} · ISA-101 / EXPERION PKS 4K · PI VISION STATIC BG",
+            m.revision.trim()
+        )
+    };
+    let mod_fs = fit_font_size(&m.module_code, 15.0, 11.0, 192.0, true);
+    let ptag_fs = fit_font_size(&m.primary_tag, 18.0, 12.0, 192.0, true);
+    let title_fs = fit_font_size(&m.title, 38.0, 22.0, 2200.0, true);
+    let ptag_y = if m.module_code.trim().is_empty() {
+        58.0
+    } else {
+        72.0
+    };
+
     writeln!(
         svg,
         r##"  <g id="layer-header">
     <rect x="0" y="0" width="{w}" height="{hh:.0}" fill="url(#hdr-grad)"/>
     <line x1="0" y1="{hh:.0}" x2="{w}" y2="{hh:.0}" stroke="#22282E" stroke-width="3"/>
     <rect x="40" y="20" width="210" height="64" rx="4" fill="#252B31" stroke="#6E767E" stroke-width="1.5"/>
-    <text x="145" y="47" text-anchor="middle" font-family="{font}" font-size="15" font-weight="700" fill="#B8BCC0">{module}</text>
-    <text x="145" y="72" text-anchor="middle" font-family="{font}" font-size="18" font-weight="700" fill="#F2F4F6">{ptag}</text>
-    <text x="1920" y="54" text-anchor="middle" font-family="{font}" font-size="38" font-weight="700" fill="#F2F4F6" letter-spacing="1.2">{title}</text>
-    <text x="1920" y="84" text-anchor="middle" font-family="{font}" font-size="16" font-weight="600" fill="#C6CCD1">{proj} · {rating}</text>
+    <text x="145" y="47" text-anchor="middle" font-family="{font}" font-size="{mfs:.1}" font-weight="700" fill="#B8BCC0">{module}</text>
+    <text x="145" y="{py:.1}" text-anchor="middle" font-family="{font}" font-size="{pfs:.1}" font-weight="700" fill="#F2F4F6">{ptag}</text>
+    <text x="1920" y="54" text-anchor="middle" font-family="{font}" font-size="{tfs:.1}" font-weight="700" fill="#F2F4F6" letter-spacing="1.2">{title}</text>
+    <text x="1920" y="84" text-anchor="middle" font-family="{font}" font-size="16" font-weight="600" fill="#C6CCD1">{hsub}</text>
     <text x="3800" y="46" text-anchor="end" font-family="{font}" font-size="18" font-weight="700" fill="#F2F4F6">{doc}</text>
-    <text x="3800" y="76" text-anchor="end" font-family="{font}" font-size="15" font-weight="600" fill="#C6CCD1">REV {rev} · ISA-101 / EXPERION PKS 4K · PI VISION STATIC BG</text>
+    <text x="3800" y="76" text-anchor="end" font-family="{font}" font-size="15" font-weight="600" fill="#C6CCD1">{rsub}</text>
   </g>
 </svg>"##,
         w = CANVAS_W as u32,
         hh = HEADER_H,
         font = FONT_STACK,
+        mfs = mod_fs,
+        pfs = ptag_fs,
+        py = ptag_y,
+        tfs = title_fs,
         module = esc(&m.module_code),
         ptag = esc(&m.primary_tag),
         title = esc(&m.title),
-        proj = esc(&m.project_name),
-        rating = esc(&m.equipment_rating),
+        hsub = esc(&header_subtitle),
         doc = esc(&m.doc_number),
-        rev = esc(&m.revision),
+        rsub = esc(&right_sub),
     )
     .ok();
 
@@ -1211,6 +1528,84 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         svg,
         overlay_manifest,
     })
+}
+
+fn render_motor_if_present(
+    svg: &mut String,
+    r: crate::stage3_layout::Rect,
+    motor_rect: Option<crate::stage3_layout::Rect>,
+) {
+    if let Some(mr) = motor_rect {
+        let shaft_y = mr.cy() - 9.0;
+        let shaft_w = (mr.min_x() - r.max_x()).max(16.0);
+        writeln!(
+            svg,
+            r##"      <rect x="{sx:.1}" y="{sy:.1}" width="{sw:.1}" height="18" fill="url(#metal-v)" stroke="#252B31" stroke-width="2.2"/>
+      <rect x="{cx:.1}" y="{cy:.1}" width="14" height="32" fill="#4E5760" stroke="#252B31" stroke-width="2"/>
+      <rect x="{mx:.1}" y="{my:.1}" width="{mw:.1}" height="{mh:.1}" rx="10" fill="url(#motor-v)" stroke="#252B31" stroke-width="3.2"/>
+      <rect x="{tx:.1}" y="{ty:.1}" width="44" height="22" rx="3" fill="#6C737A" stroke="#252B31" stroke-width="2.2"/>
+      <line x1="{fx1:.1}" y1="{f1:.1}" x2="{fx2:.1}" y2="{f1:.1}" stroke="#3A424A" stroke-width="2"/>
+      <line x1="{fx1:.1}" y1="{f2:.1}" x2="{fx2:.1}" y2="{f2:.1}" stroke="#3A424A" stroke-width="2"/>
+      <line x1="{fx1:.1}" y1="{f3:.1}" x2="{fx2:.1}" y2="{f3:.1}" stroke="#3A424A" stroke-width="2"/>
+      <line x1="{fx1:.1}" y1="{f4:.1}" x2="{fx2:.1}" y2="{f4:.1}" stroke="#3A424A" stroke-width="2"/>
+      <circle cx="{mcx:.1}" cy="{mcy:.1}" r="26" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
+      <text x="{mcx:.1}" y="{mty:.1}" text-anchor="middle" font-family="{font}" font-size="28" font-weight="700" fill="#252B31">M</text>"##,
+            sx = r.max_x(),
+            sy = shaft_y,
+            sw = shaft_w,
+            cx = r.max_x() + shaft_w * 0.5 - 7.0,
+            cy = mr.cy() - 16.0,
+            mx = mr.x,
+            my = mr.y,
+            mw = mr.w,
+            mh = mr.h,
+            tx = mr.cx() - 22.0,
+            ty = mr.min_y() - 20.0,
+            fx1 = mr.x + 14.0,
+            fx2 = mr.max_x() - 14.0,
+            f1 = mr.y + 18.0,
+            f2 = mr.y + 34.0,
+            f3 = mr.max_y() - 34.0,
+            f4 = mr.max_y() - 18.0,
+            mcx = mr.cx(),
+            mcy = mr.cy(),
+            mty = mr.cy() + 10.0,
+            font = FONT_STACK,
+        )
+        .ok();
+    }
+}
+
+fn render_equipment_label(
+    svg: &mut String,
+    r: crate::stage3_layout::Rect,
+    motor_rect: Option<crate::stage3_layout::Rect>,
+    text_rect: crate::stage3_layout::Rect,
+    tag: &str,
+    subtitle: &str,
+    is_primary: bool,
+) {
+    let label_cx = motor_rect
+        .map(|m| (r.min_x() + m.max_x()) * 0.5)
+        .unwrap_or_else(|| r.cx());
+    let tag_fs = if is_primary { 28.0 } else { 20.0 };
+    let sub_fs = if is_primary { 15.0 } else { 14.0 };
+    let ty1 = text_rect.min_y() + if is_primary { 26.0 } else { 20.0 };
+    let ty2 = text_rect.min_y() + if is_primary { 50.0 } else { 39.0 };
+    writeln!(
+        svg,
+        r##"      <text x="{lcx:.1}" y="{ty1:.1}" text-anchor="middle" font-family="{font}" font-size="{tfs:.1}" font-weight="700" fill="#1F252B">{tag}</text>
+      <text x="{lcx:.1}" y="{ty2:.1}" text-anchor="middle" font-family="{font}" font-size="{sfs:.1}" font-weight="600" fill="#3A424A">{sub}</text>"##,
+        lcx = label_cx,
+        ty1 = ty1,
+        ty2 = ty2,
+        tfs = tag_fs,
+        sfs = sub_fs,
+        font = FONT_STACK,
+        tag = esc(tag),
+        sub = esc(subtitle),
+    )
+    .ok();
 }
 
 fn format_points(points: &[(f64, f64)]) -> String {

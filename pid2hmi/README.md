@@ -6,14 +6,14 @@ Conversor de P&IDs (DXF, DWG, PDF vetorial/escaneado, imagens e planilhas Excel 
 
 O PID2HMI extrai tags e elementos de P&IDs em **DXF/DWG**, **PDF** (vetorial, anotações SHX ou OCR offline) e **imagens**, cruza com bases de tags Excel (`.xlsx`), registro HMI (`.csv`) e regras UARU/ASM Silver (`ISA-101`), e gera artefatos rastreáveis para múltiplos destinos:
 
-- **Honeywell Experion PKS 4K + AVEVA PI Vision Bundle (`.zip`)** via `pid_pipeline` (SVG 4K 9 camadas, PNG 3840×2160 e PNG 3072×1806 lossless via `resvg`/`tiny-skia`, + `*_overlay_map.json`)
+- **Honeywell Experion PKS 4K + AVEVA PI Vision Bundle (`.zip`)** via `pid_pipeline` (SVG 4K ≤ 2 MB 9 camadas, PNG lossless e JPG RGB8 em `3840×2160` e `3072×1806` via `resvg`/`tiny-skia`, + `*_overlay_map.json`) — **saídas exclusivas do `apps/pid-desktop`**
 - **Tela HMI Normalizada (UARU ASM Silver / ISA-101)** via `pid-tags`
-- **AVEVA PI Vision** (fundo estático ≤ 2 MB + tags CSV/JSON e pacote Custom Symbol AngularJS/HTML)
-- **FUXA** (≥ 1.3.6, widgets SVG dinâmicos)
-- **Rapid SCADA** (`fundo.svg` + `esquema.xml` e formato legado `.mim`)
-- **AVEVA InTouch / SVG genérico**
-- **JointJS** (JSON) e **DEXPI 2.0.1** (XML clean-room via `quick-xml`)
-- **Relatório de Conferência e Rastreabilidade** (CSV + resumo TXT)
+- **AVEVA PI Vision** (fundo estático ≤ 2 MB + tags CSV/JSON e pacote Custom Symbol AngularJS/HTML — `pid-cli`/`pid-iced`)
+- **FUXA** (≥ 1.3.6, widgets SVG dinâmicos — `pid-cli`/`pid-iced`)
+- **Rapid SCADA** (`fundo.svg` + `esquema.xml` e formato legado `.mim` — `pid-cli`/`pid-iced`)
+- **AVEVA InTouch / SVG genérico** (`pid-cli`/`pid-iced`)
+- **JointJS** (JSON) e **DEXPI 2.0.1** (XML clean-room via `quick-xml` — `pid-cli`/`pid-iced`)
+- **Relatório de Conferência e Rastreabilidade** (CSV + resumo TXT — `pid-cli`/`pid-iced`)
 
 ## Workspace Cargo (20 crates + 2 apps desktop)
 
@@ -31,7 +31,7 @@ O PID2HMI extrai tags e elementos de P&IDs em **DXF/DWG**, **PDF** (vetorial, an
 | `pid-graph` | Grafo de conectividade de linhas e nós (`petgraph`, `geo`) |
 | `pid-model` | Modelo intermediário de engenharia plataforma-agnóstico (`PidModel`) |
 | `pid-tags` | Base de tags Excel (`.xlsx`), regras UARU/ASM Silver (`uaru_rules.json`) e gerador de telas normalizadas |
-| `pid_pipeline` | Pipeline 6 estágios P&ID → Experion PKS 4K SVG + PNG lossless + ZIP PI Vision |
+| `pid_pipeline` | Pipeline 6 estágios P&ID → Experion PKS 4K SVG (≤ 2 MB) + PNG/JPG RGB8 (`3840×2160` & `3072×1806`) + ZIP PI Vision |
 | `hmi-core` | Trait `Exporter`, `ExportOptions` e mapeamento de destinos |
 | `hmi-export-svg` | Exportação SVG genérico e SVG agrupado para AVEVA InTouch |
 | `hmi-export-fuxa` | Widgets SVG dinâmicos para FUXA (≥ 1.3.6) |

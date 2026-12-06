@@ -122,7 +122,6 @@ pub struct PdfDiagnostics {
     pub scanned_pages: Vec<usize>,
 }
 
-#[allow(dead_code)]
 impl PdfDiagnostics {
     /// Retorna `true` se o PDF possui páginas escaneadas ou com texto CAD SHX traçado em curvas.
     pub fn has_ocr_warning(&self) -> bool {
@@ -1021,7 +1020,6 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
 }
 
 /// Remove anotações ou palavras externas duplicadas na mesma posição.
-#[allow(dead_code)]
 pub fn append_unique_annotation_words(span_words: &mut Vec<Word>, annot_words: Vec<Word>) -> usize {
     let mut added = 0usize;
     for aw in annot_words {
@@ -1094,7 +1092,6 @@ pub fn extract_project_from_pages_with_diagnostics(
 }
 
 /// Variante com etiqueta customizada de origem de coordenadas (ex.: `pdfjs`, `windows-ocr`).
-#[allow(dead_code)]
 pub fn extract_project_from_pages_labeled(
     name: &str,
     pages: Vec<ExtractedPage>,
@@ -1549,7 +1546,6 @@ pub fn extract_project_from_pages_labeled(
 /// Mescla instrumentos recém-extraídos (ex.: via camada `pdf.js` ou OCR nativo em tiles) no
 /// `Project` ativo sem duplicar tags ou ocorrências espaciais já existentes.
 /// Retorna a quantidade de tags novos adicionados.
-#[allow(dead_code)]
 pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> usize {
     let mut index_by_tag: HashMap<String, usize> = target
         .instruments
@@ -1584,7 +1580,7 @@ pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> 
 }
 
 /// Processa páginas já extraídas (texto + estatísticas vetoriais) e monta o `Project`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn extract_project_from_pages(
     name: &str,
     pages: Vec<ExtractedPage>,
@@ -1695,7 +1691,7 @@ pub fn import_bytes_with_diagnostics(
 }
 
 /// Importa um PDF diretamente a partir de bytes em memória usando `pdf_oxide` (Rust puro).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn import_bytes(name: &str, bytes: Vec<u8>) -> Result<Project, String> {
     import_bytes_with_diagnostics(name, bytes).map(|(p, _)| p)
 }
@@ -1728,25 +1724,9 @@ pub fn import_with_diagnostics(path: &Path) -> Result<(Project, PdfDiagnostics),
 }
 
 /// Importa um arquivo PDF do disco de forma nativa (sem Poppler).
+#[cfg(test)]
 pub fn import(path: &Path) -> Result<Project, String> {
     import_with_diagnostics(path).map(|(p, _)| p)
-}
-
-/// Abre o diálogo nativo e executa a extração PDF em thread de background via `tokio::task::spawn_blocking`.
-#[allow(dead_code)]
-pub async fn choose() -> Result<Option<Project>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .add_filter("PDF", &["pdf"])
-        .pick_file()
-        .await
-    else {
-        return Ok(None);
-    };
-    let path = file.path().to_path_buf();
-    tokio::task::spawn_blocking(move || import(&path))
-        .await
-        .map_err(|e| format!("PDF worker failed / Worker PDF interrompido: {e}"))?
-        .map(Some)
 }
 
 #[cfg(test)]

@@ -1,13 +1,18 @@
-//! Stage 6 — Pure-Rust Lossless Rasterization (`resvg` + `tiny-skia`) & ZIP Packaging (`stage6_export.rs`).
+//! Stage 6 — Pure-Rust Rasterization (`resvg` + `tiny-skia`) to Lossless PNG & High-Quality JPG
+//! and AVEVA PI Vision ZIP Packaging (`stage6_export.rs`).
 //!
 //! Produces:
-//! 1. `3840 × 2160` Lossless RGB8 PNG (4K Experion PKS)
-//! 2. `3072 × 1806` Lossless RGB8 PNG (exact `0.8` uniform scale = `3072 × 1728` anchored at `y=0`
-//!    over continuous `#C0C0C0` canvas with `78 px` bottom margin — AVEVA PI Vision MODEC standard)
-//! 3. `<stem>_overlay_map.json`
-//! 4. `<stem>_Experion_PIVision_Bundle.zip` (`Deflated` level 9)
+//! 1. `3840 × 2160` 9-layer Vector SVG (4K Experion PKS)
+//! 2. `3840 × 2160` Lossless RGB8 PNG & High-Quality RGB8 JPG (`Q = 96`)
+//! 3. `3072 × 1806` Lossless RGB8 PNG & High-Quality RGB8 JPG (exact `0.8` uniform scale =
+//!    `3072 × 1728` anchored at `y=0` over continuous `#C0C0C0` canvas with `78 px` bottom margin
+//!    — AVEVA PI Vision standard)
+//! 4. `<stem>_overlay_map.json`
+//! 5. `<stem>_Experion_PIVision_Bundle.zip` (`Deflated` level 9 for SVG/JSON, `Stored` for PNG/JPG)
 
 use crate::stage5_svg::OverlayManifest;
+use image::codecs::jpeg::JpegEncoder;
+use image::ExtendedColorType;
 use resvg::tiny_skia::{Color, Pixmap, Transform};
 use resvg::usvg::{self, fontdb};
 use std::io::{Cursor, Write};
@@ -21,6 +26,8 @@ pub const PNG_4K_HEIGHT: u32 = 2160;
 
 pub const PNG_PIVISION_WIDTH: u32 = 3072;
 pub const PNG_PIVISION_HEIGHT: u32 = 1806;
+
+pub const DEFAULT_JPG_QUALITY: u8 = 96;
 
 pub const ASM_SILVER_R: u8 = 0xC0;
 pub const ASM_SILVER_G: u8 = 0xC0;
@@ -39,6 +46,8 @@ pub enum ExportError {
     PixmapAlloc(u32, u32),
     #[error("PNG encoding error: {0}")]
     PngEncode(String),
+    #[error("JPEG encoding error: {0}")]
+    JpegEncode(String),
     #[error("JSON serialization error: {0}")]
     JsonEncode(String),
     #[error("ZIP packaging error: {0}")]
@@ -54,6 +63,10 @@ pub struct ExportBundle {
     pub png_4k_bytes: Vec<u8>,
     pub png_pivision_filename: String,
     pub png_pivision_bytes: Vec<u8>,
+    pub jpg_4k_filename: String,
+    pub jpg_4k_bytes: Vec<u8>,
+    pub jpg_pivision_filename: String,
+    pub jpg_pivision_bytes: Vec<u8>,
     pub overlay_filename: String,
     pub overlay_json_bytes: Vec<u8>,
     pub zip_filename: String,
@@ -85,49 +98,29 @@ pub fn parse_svg_tree(svg: &str) -> Result<usvg::Tree, ExportError> {
     usvg::Tree::from_str(svg, &opts).map_err(|e| ExportError::SvgParse(e.to_string()))
 }
 
-/// Rasterizes the 4K SVG directly to `3840 × 2160` lossless RGB8 PNG bytes over `#C0C0C0`.
-pub fn rasterize_4k_png(tree: &usvg::Tree) -> Result<Vec<u8>, ExportError> {
-    let mut pixmap = Pixmap::new(PNG_4K_WIDTH, PNG_4K_HEIGHT)
-        .ok_or(ExportError::PixmapAlloc(PNG_4K_WIDTH, PNG_4K_HEIGHT))?;
+/// Renders a `usvg::Tree` into an RGB8 pixel buffer composited over solid `#C0C0C0` ASM silver.
+fn render_tree_to_rgb8(
+    tree: &usvg::Tree,
+    width: u32,
+    height: u32,
+    scale: f32,
+) -> Result<Vec<u8>, ExportError> {
+    let mut pixmap = Pixmap::new(width, height).ok_or(ExportError::PixmapAlloc(width, height))?;
     pixmap.fill(Color::from_rgba8(
         ASM_SILVER_R,
         ASM_SILVER_G,
         ASM_SILVER_B,
         0xFF,
     ));
-    resvg::render(tree, Transform::identity(), &mut pixmap.as_mut());
-    encode_pixmap_to_rgb8_png(&pixmap)
-}
+    let transform = if (scale - 1.0).abs() < f32::EPSILON {
+        Transform::identity()
+    } else {
+        Transform::from_scale(scale, scale)
+    };
+    resvg::render(tree, transform, &mut pixmap.as_mut());
 
-/// Rasterizes the 4K SVG to `3072 × 1806` lossless RGB8 PNG bytes preserving exact `16:9` aspect
-/// (`0.8` uniform scale → `3072 × 1728` anchored at `(0, 0)` with `78 px` bottom `#C0C0C0` margin).
-pub fn rasterize_pivision_3072_png(tree: &usvg::Tree) -> Result<Vec<u8>, ExportError> {
-    let mut pixmap = Pixmap::new(PNG_PIVISION_WIDTH, PNG_PIVISION_HEIGHT).ok_or(
-        ExportError::PixmapAlloc(PNG_PIVISION_WIDTH, PNG_PIVISION_HEIGHT),
-    )?;
-    pixmap.fill(Color::from_rgba8(
-        ASM_SILVER_R,
-        ASM_SILVER_G,
-        ASM_SILVER_B,
-        0xFF,
-    ));
-    let scale = (PNG_PIVISION_WIDTH as f32) / (PNG_4K_WIDTH as f32); // exact 0.8
-    resvg::render(
-        tree,
-        Transform::from_scale(scale, scale),
-        &mut pixmap.as_mut(),
-    );
-    encode_pixmap_to_rgb8_png(&pixmap)
-}
-
-/// Converts a premultiplied RGBA `Pixmap` into exact RGB8 (composited over `#C0C0C0`)
-/// and encodes it as a lossless PNG with `Compression::Best` and adaptive filtering.
-fn encode_pixmap_to_rgb8_png(pixmap: &Pixmap) -> Result<Vec<u8>, ExportError> {
-    let w = pixmap.width();
-    let h = pixmap.height();
     let src = pixmap.data();
-    let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
-
+    let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
     for px in src.as_chunks::<4>().0 {
         let a = px[3] as u32;
         if a == 255 {
@@ -149,7 +142,11 @@ fn encode_pixmap_to_rgb8_png(pixmap: &Pixmap) -> Result<Vec<u8>, ExportError> {
             rgb.push(b.min(255) as u8);
         }
     }
+    Ok(rgb)
+}
 
+/// Encodes an RGB8 pixel buffer as a lossless PNG with `Compression::Best` and adaptive filtering.
+fn encode_rgb8_to_png(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, ExportError> {
     let mut out = Vec::with_capacity(rgb.len() / 8);
     {
         let mut encoder = png::Encoder::new(&mut out, w, h);
@@ -161,10 +158,53 @@ fn encode_pixmap_to_rgb8_png(pixmap: &Pixmap) -> Result<Vec<u8>, ExportError> {
             .write_header()
             .map_err(|e| ExportError::PngEncode(e.to_string()))?;
         writer
-            .write_image_data(&rgb)
+            .write_image_data(rgb)
             .map_err(|e| ExportError::PngEncode(e.to_string()))?;
     }
     Ok(out)
+}
+
+/// Encodes an RGB8 pixel buffer as a high-quality baseline JPEG for AVEVA PI Vision backgrounds.
+fn encode_rgb8_to_jpg(rgb: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>, ExportError> {
+    let mut out = Vec::with_capacity(rgb.len() / 12);
+    let mut encoder = JpegEncoder::new_with_quality(&mut out, quality);
+    encoder
+        .encode(rgb, w, h, ExtendedColorType::Rgb8)
+        .map_err(|e| ExportError::JpegEncode(e.to_string()))?;
+    Ok(out)
+}
+
+/// Rasterizes the 4K SVG directly to `3840 × 2160` lossless RGB8 PNG bytes over `#C0C0C0`.
+pub fn rasterize_4k_png(tree: &usvg::Tree) -> Result<Vec<u8>, ExportError> {
+    let rgb = render_tree_to_rgb8(tree, PNG_4K_WIDTH, PNG_4K_HEIGHT, 1.0)?;
+    encode_rgb8_to_png(&rgb, PNG_4K_WIDTH, PNG_4K_HEIGHT)
+}
+
+/// Rasterizes the 4K SVG directly to `3840 × 2160` high-quality RGB8 JPG bytes over `#C0C0C0`.
+pub fn rasterize_4k_jpg(tree: &usvg::Tree) -> Result<Vec<u8>, ExportError> {
+    let rgb = render_tree_to_rgb8(tree, PNG_4K_WIDTH, PNG_4K_HEIGHT, 1.0)?;
+    encode_rgb8_to_jpg(&rgb, PNG_4K_WIDTH, PNG_4K_HEIGHT, DEFAULT_JPG_QUALITY)
+}
+
+/// Rasterizes the 4K SVG to `3072 × 1806` lossless RGB8 PNG bytes preserving exact `16:9` aspect
+/// (`0.8` uniform scale → `3072 × 1728` anchored at `(0, 0)` with `78 px` bottom `#C0C0C0` margin).
+pub fn rasterize_pivision_3072_png(tree: &usvg::Tree) -> Result<Vec<u8>, ExportError> {
+    let scale = (PNG_PIVISION_WIDTH as f32) / (PNG_4K_WIDTH as f32); // exact 0.8
+    let rgb = render_tree_to_rgb8(tree, PNG_PIVISION_WIDTH, PNG_PIVISION_HEIGHT, scale)?;
+    encode_rgb8_to_png(&rgb, PNG_PIVISION_WIDTH, PNG_PIVISION_HEIGHT)
+}
+
+/// Rasterizes the 4K SVG to `3072 × 1806` high-quality RGB8 JPG bytes preserving exact `16:9` aspect
+/// (`0.8` uniform scale → `3072 × 1728` anchored at `(0, 0)` with `78 px` bottom `#C0C0C0` margin).
+pub fn rasterize_pivision_3072_jpg(tree: &usvg::Tree) -> Result<Vec<u8>, ExportError> {
+    let scale = (PNG_PIVISION_WIDTH as f32) / (PNG_4K_WIDTH as f32); // exact 0.8
+    let rgb = render_tree_to_rgb8(tree, PNG_PIVISION_WIDTH, PNG_PIVISION_HEIGHT, scale)?;
+    encode_rgb8_to_jpg(
+        &rgb,
+        PNG_PIVISION_WIDTH,
+        PNG_PIVISION_HEIGHT,
+        DEFAULT_JPG_QUALITY,
+    )
 }
 
 /// Sanitizes a document/equipment stem for cross-platform Windows 11 & Linux filenames.
@@ -191,8 +231,9 @@ pub fn sanitize_stem(raw: &str) -> String {
     }
 }
 
-/// Executes full Stage 6: rasterizes both lossless PNGs, serializes the overlay JSON,
-/// and packages all 4 artifacts into a level-9 Deflated `.zip` archive in memory.
+/// Executes full Stage 6: renders 4K and 3072×1806 surfaces once each, encodes lossless PNGs and
+/// high-quality JPGs, serializes the overlay JSON, and packages all 6 AVEVA PI Vision artifacts
+/// into a `.zip` archive in memory (`Deflated(9)` for SVG/JSON, `Stored` for PNG/JPG).
 pub fn export_all_artifacts(
     stem_raw: &str,
     svg: &str,
@@ -200,8 +241,24 @@ pub fn export_all_artifacts(
 ) -> Result<ExportBundle, ExportError> {
     let stem = sanitize_stem(stem_raw);
     let tree = parse_svg_tree(svg)?;
-    let png_4k_bytes = rasterize_4k_png(&tree)?;
-    let png_pivision_bytes = rasterize_pivision_3072_png(&tree)?;
+
+    let rgb_4k = render_tree_to_rgb8(&tree, PNG_4K_WIDTH, PNG_4K_HEIGHT, 1.0)?;
+    let png_4k_bytes = encode_rgb8_to_png(&rgb_4k, PNG_4K_WIDTH, PNG_4K_HEIGHT)?;
+    let jpg_4k_bytes =
+        encode_rgb8_to_jpg(&rgb_4k, PNG_4K_WIDTH, PNG_4K_HEIGHT, DEFAULT_JPG_QUALITY)?;
+    drop(rgb_4k);
+
+    let pv_scale = (PNG_PIVISION_WIDTH as f32) / (PNG_4K_WIDTH as f32);
+    let rgb_pv = render_tree_to_rgb8(&tree, PNG_PIVISION_WIDTH, PNG_PIVISION_HEIGHT, pv_scale)?;
+    let png_pivision_bytes = encode_rgb8_to_png(&rgb_pv, PNG_PIVISION_WIDTH, PNG_PIVISION_HEIGHT)?;
+    let jpg_pivision_bytes = encode_rgb8_to_jpg(
+        &rgb_pv,
+        PNG_PIVISION_WIDTH,
+        PNG_PIVISION_HEIGHT,
+        DEFAULT_JPG_QUALITY,
+    )?;
+    drop(rgb_pv);
+
     let overlay_json_bytes =
         serde_json::to_vec_pretty(manifest).map_err(|e| ExportError::JsonEncode(e.to_string()))?;
     let svg_bytes = svg.as_bytes().to_vec();
@@ -209,23 +266,34 @@ pub fn export_all_artifacts(
     let svg_filename = format!("{stem}_Experion_4K.svg");
     let png_4k_filename = format!("{stem}_Experion_4K.png");
     let png_pivision_filename = format!("{stem}_Experion_3072x1806.png");
+    let jpg_4k_filename = format!("{stem}_Experion_4K.jpg");
+    let jpg_pivision_filename = format!("{stem}_Experion_3072x1806.jpg");
     let overlay_filename = format!("{stem}_overlay_map.json");
     let zip_filename = format!("{stem}_Experion_PIVision_Bundle.zip");
 
     let mut zip_buf = Cursor::new(Vec::with_capacity(
-        svg_bytes.len() + png_4k_bytes.len() + png_pivision_bytes.len() + overlay_json_bytes.len(),
+        svg_bytes.len()
+            + png_4k_bytes.len()
+            + png_pivision_bytes.len()
+            + jpg_4k_bytes.len()
+            + jpg_pivision_bytes.len()
+            + overlay_json_bytes.len(),
     ));
     {
         let mut zip = ZipWriter::new(&mut zip_buf);
-        let opts = SimpleFileOptions::default()
+        let text_opts = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
             .compression_level(Some(9));
+        let raster_opts =
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
-        for (name, bytes) in [
-            (&svg_filename, &svg_bytes),
-            (&png_4k_filename, &png_4k_bytes),
-            (&png_pivision_filename, &png_pivision_bytes),
-            (&overlay_filename, &overlay_json_bytes),
+        for (name, bytes, opts) in [
+            (&svg_filename, &svg_bytes, text_opts),
+            (&png_4k_filename, &png_4k_bytes, raster_opts),
+            (&png_pivision_filename, &png_pivision_bytes, raster_opts),
+            (&jpg_4k_filename, &jpg_4k_bytes, raster_opts),
+            (&jpg_pivision_filename, &jpg_pivision_bytes, raster_opts),
+            (&overlay_filename, &overlay_json_bytes, text_opts),
         ] {
             zip.start_file(name, opts)
                 .map_err(|e| ExportError::ZipPack(e.to_string()))?;
@@ -244,6 +312,10 @@ pub fn export_all_artifacts(
         png_4k_bytes,
         png_pivision_filename,
         png_pivision_bytes,
+        jpg_4k_filename,
+        jpg_4k_bytes,
+        jpg_pivision_filename,
+        jpg_pivision_bytes,
         overlay_filename,
         overlay_json_bytes,
         zip_filename,

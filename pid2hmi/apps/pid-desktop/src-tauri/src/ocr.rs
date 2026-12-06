@@ -493,26 +493,6 @@ pub fn ocr_pdf_tiles(
     Ok((project, total_ocr_words, engine_name))
 }
 
-/// Abre diálogo nativo de imagem escaneada e executa o pipeline OCR fora da thread da UI.
-#[allow(dead_code)]
-pub async fn choose_scanned_image() -> Result<Option<Project>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .add_filter(
-            "Scanned P&ID Image (PNG / JPG / TIFF / BMP / WebP)",
-            &["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"],
-        )
-        .pick_file()
-        .await
-    else {
-        return Ok(None);
-    };
-    let path = file.path().to_path_buf();
-    tokio::task::spawn_blocking(move || import_scanned_image(&path))
-        .await
-        .map_err(|e| format!("OCR worker failed / Worker OCR interrompido: {e}"))?
-        .map(Some)
-}
-
 /// Executa OCR em uma imagem P&ID local:
 /// 1. Se `oar-ocr` (PP-OCRv5) estiver compilado e com modelos disponíveis, usa-o primeiro.
 /// 2. Caso contrário, executa OCR nativo em tiles sobrepostos (`Windows.Media.Ocr` no Windows 10/11

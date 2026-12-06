@@ -23,18 +23,18 @@ Converter P&IDs em **DXF/DWG** (simbologia ISA-5.1), **PDF vetorial/híbrido** (
 
 | | Destino | Formato gerado | Crate |
 |---|---|---|---|
-| 🏭 | Honeywell Experion PKS 4K + AVEVA PI Vision Bundle | `.zip` (SVG 4K 9 camadas + PNG 3840×2160 + PNG 3072×1806 + `overlay_map.json`) | `pid_pipeline` |
-| 🖥️ | Tela HMI Normalizada (UARU ASM Silver / ISA-101) | SVG `1908×1032` (`#C0C0C0`) | `pid-tags` |
-| 📊 | AVEVA PI Vision — fundo estático | `background.svg` (≤ 2 MB) + `tags.csv` + `tags.json` | `hmi-export-pivision` |
-| 📊 | AVEVA PI Vision — Custom Symbol | Pacote `sym-<nome>.js` + templates HTML | `hmi-export-pivision` |
-| 🖥️ | FUXA (≥ 1.3.6) | Widgets SVG dinâmicos | `hmi-export-fuxa` |
-| 🖥️ | Rapid SCADA | `fundo.svg` + `esquema.xml` e `.mim` legado | `hmi-export-rapidscada` |
-| 🖼️ | AVEVA InTouch / SVG genérico | SVG agrupado | `hmi-export-svg` |
-| 🧩 | JointJS | JSON | `hmi-export-jointjs` |
-| 🔁 | DEXPI 2.0.1 | XML clean-room (`quick-xml`) | `pid-dexpi` |
-| 📋 | Relatório de conferência | Tag, símbolo, origem, decisão (`CSV` + `TXT`) | `pid-report` |
+| 🏭 | Honeywell Experion PKS 4K + AVEVA PI Vision Bundle (`pid-desktop` & `pid-cli`) | `.zip` (SVG 4K ≤ 2 MB + PNG & JPG `3840×2160` e `3072×1806` + `overlay_map.json`) | `pid_pipeline` |
+| 🖥️ | Tela HMI Normalizada (UARU ASM Silver / ISA-101 — `pid-tags`) | SVG `1908×1032` (`#C0C0C0`) | `pid-tags` |
+| 📊 | AVEVA PI Vision — fundo estático (`pid-cli` / `pid-iced`) | `background.svg` (≤ 2 MB) + `tags.csv` + `tags.json` | `hmi-export-pivision` |
+| 📊 | AVEVA PI Vision — Custom Symbol (`pid-cli` / `pid-iced`) | Pacote `sym-<nome>.js` + templates HTML | `hmi-export-pivision` |
+| 🖥️ | FUXA (≥ 1.3.6 — `pid-cli` / `pid-iced`) | Widgets SVG dinâmicos | `hmi-export-fuxa` |
+| 🖥️ | Rapid SCADA (`pid-cli` / `pid-iced`) | `fundo.svg` + `esquema.xml` e `.mim` legado | `hmi-export-rapidscada` |
+| 🖼️ | AVEVA InTouch / SVG genérico (`pid-cli` / `pid-iced`) | SVG agrupado | `hmi-export-svg` |
+| 🧩 | JointJS (`pid-cli` / `pid-iced`) | JSON | `hmi-export-jointjs` |
+| 🔁 | DEXPI 2.0.1 (`pid-cli` / `pid-iced`) | XML clean-room (`quick-xml`) | `pid-dexpi` |
+| 📋 | Relatório de conferência (`pid-cli` / `pid-iced`) | Tag, símbolo, origem, decisão (`CSV` + `TXT`) | `pid-report` |
 
-Todos os destinos acima estão disponíveis no app desktop principal (`apps/pid-desktop`); a CLI (`pid-cli`) cobre os exportadores principais (`convert`) e o pacote completo Experion 4K (`experion`). Gerar o arquivo não significa que ele foi importado, validado ou comissionado na plataforma de destino.
+No app desktop principal (`apps/pid-desktop`), todas as saídas são focadas exclusivamente em fundos de tela Honeywell Experion PKS / ISA-101 compatíveis com **AVEVA PI Vision** (**SVG 4K ≤ 2 MB, PNG `3072×1806` / `3840×2160`, JPG `3072×1806` / `3840×2160` e `.zip` completo**). A CLI (`pid-cli`) e o app legado (`pid-iced`) continuam mantendo os demais exportadores do workspace. Gerar o arquivo não significa que ele foi importado, validado ou comissionado na plataforma de destino.
 
 Fora do escopo da v1: lógica de controle, alarmes ativos em runtime, SIF e conexão direta com a planta.
 
@@ -62,9 +62,9 @@ Interface moderna em 4 passos (**Importar → Revisar → Prévia → Exportar**
 
 - **Importação unificada (drag-and-drop ou seletor)**: DXF/DWG (`acadrust`), PDF vetorial/SHX (`pdf_oxide` + ponte vetorial `pdfjs-dist`), imagens escaneadas (PNG, JPG, TIFF, BMP, WebP), planilhas Excel de tags (`.xlsx`), registro HMI (`.csv`) e catálogo de unidades (`.json`).
 - **OCR offline multiplataforma**: `Windows.Media.Ocr` nativo no Windows 10/11 (zero downloads/DLLs, com passo horizontal + 90° vertical em tiles sobrepostos), `oar-ocr` (PP-OCRv5, opcional `--features ocr`) e fallback `tesseract` CLI no Linux/macOS.
-- **Prévia visual real + Experion 4K ao vivo**: sobreposição alinhada de tags sobre o CAD/PDF/imagem original, diagnóstico de PDFs híbridos/traçados em curvas e visualização do SVG 4K gerado pelo `pid_pipeline`.
+- **Prévia visual real + Experion 4K ao vivo**: sobreposição alinhada de tags sobre o CAD/PDF/imagem original, diagnóstico de PDFs híbridos/traçados em curvas, prévia 4K Honeywell Experion PKS com guias de overlay do AVEVA PI Vision (`3072×1806`) e auditor de colisões ao vivo.
 - **Base de Tags Excel & Auditoria UARU/ISA-101**: importação inteligente com mapeamento de colunas, edição CRUD, enriquecimento automático do projeto, desfazer (Undo) de alterações e verificação de conformidade QA (`uaru_rules.json`).
-- **Exportação completa (12 destinos)** fora da thread da UI via `tokio::task::spawn_blocking`, incluindo o pacote `.zip` Experion PKS 4K + AVEVA PI Vision (`resvg`/`tiny-skia`).
+- **Exportação exclusiva AVEVA PI Vision (6 saídas)** fora da thread da UI via `tokio::task::spawn_blocking`: Pacote Completo `.zip`, SVG 4K (`3840×2160`, ≤ 2 MB, 9 camadas), PNG RGB8 (`3072×1806` e `3840×2160`) e JPG RGB8 (`3072×1806` e `3840×2160`) via `resvg`/`tiny-skia`.
 - Interface bilíngue **pt-BR / en-US** e temas claro/escuro.
 
 ### App alternativo nativo — `pid2hmi/apps/pid-iced/` (Iced 0.14, `v0.1.3`)
