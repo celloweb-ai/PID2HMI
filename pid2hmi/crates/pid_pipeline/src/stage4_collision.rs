@@ -152,7 +152,7 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                 .iter()
                 .any(|r| r.max_x() < v.cx && (r.cy() - v.cy).abs() < 420.0);
             if has_left && v.label_anchor != "start" {
-                v.label_x = v.cx + 28.0;
+                v.label_x = v.cx + 32.0;
                 v.label_anchor = "start".to_string();
                 let tag_r = text_rect(v.label_x, v.label_y, &v.node.tag, 20.0, true, "start");
                 let sp_line = match note {
@@ -310,47 +310,134 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
             }
         }
 
-        // 4a-valves. Separate colliding valve tags (e.g., adjacent valves with long unit-prefixed tags)
+        // 4a-valves. Separate colliding valve tags (orientation-aware: vertical valves switch anchor cleanly!)
+        let pipe_seg_rects: Vec<Rect> = plan
+            .pipes
+            .iter()
+            .flat_map(|p| {
+                p.points.windows(2).map(|w| {
+                    let (x1, y1) = (w[0].0, w[0].1);
+                    let (x2, y2) = (w[1].0, w[1].1);
+                    Rect::new(
+                        x1.min(x2) - 3.0,
+                        y1.min(y2) - 3.0,
+                        (x1 - x2).abs().max(2.0) + 6.0,
+                        (y1 - y2).abs().max(2.0) + 6.0,
+                    )
+                })
+            })
+            .collect();
         for v in &mut plan.valves {
+            if matches!(v.node.kind, ValveKind::PressureSafetyAngle { .. }) {
+                continue;
+            }
             let tag_id = format!("valve-tag:{}", v.node.tag);
-            let collides = occupied.iter().any(|(id, r)| {
-                id != &tag_id && !same_owned_entity(id, &tag_id) && v.label_rect.intersects(r)
-            });
+            let hits_own_body = v.label_rect.intersection_area(&v.body_rect) > 4.0;
+            let hits_own_chip = v
+                .chip_rect
+                .map(|c| v.label_rect.intersection_area(&c) > 4.0)
+                .unwrap_or(false);
+            let hits_pipe = v.is_vertical
+                && pipe_seg_rects
+                    .iter()
+                    .any(|pr| v.label_rect.intersection_area(pr) > 4.0);
+            let collides = hits_own_body
+                || hits_own_chip
+                || hits_pipe
+                || occupied.iter().any(|(id, r)| {
+                    id != &tag_id && !same_owned_entity(id, &tag_id) && v.label_rect.intersects(r)
+                });
             if collides {
-                let is_vertical = v.body_rect.h > v.body_rect.w;
-                let cands: Vec<(f64, f64)> = if is_vertical {
-                    vec![
-                        (v.cx - 38.0, v.cy - 24.0),
-                        (v.cx + 38.0, v.cy + 24.0),
-                        (v.cx - 38.0, v.cy + 24.0),
-                        (v.cx + 38.0, v.cy - 24.0),
-                    ]
-                } else {
-                    vec![
-                        (v.cx, v.cy + 62.0),
-                        (v.cx, v.cy - 44.0),
-                        (v.cx + 24.0, v.cy + 40.0),
-                        (v.cx - 24.0, v.cy + 40.0),
-                        (v.cx, v.cy + 84.0),
-                    ]
-                };
-                if let Some((nx, ny, nr)) = pick_zero_overlap_candidate(
-                    &v.node.tag,
-                    18.0,
-                    true,
-                    &v.label_anchor,
-                    &cands,
-                    &occupied,
-                    &tag_id,
-                ) {
-                    v.label_x = nx;
-                    v.label_y = ny;
-                    v.label_rect = nr;
-                    if let Some(entry) = occupied.iter_mut().find(|(id, _)| id == &tag_id) {
-                        entry.1 = nr;
+                if v.is_vertical {
+                    // Vertical valve: left side MUST use "end" anchor, right side MUST use "start" anchor!
+                    let oriented_cands: [(f64, f64, &str); 6] = [
+                        (v.cx - 28.0, v.cy + 6.0, "end"),
+                        (v.cx + 28.0, v.cy + 6.0, "start"),
+                        (v.cx - 30.0, v.cy - 14.0, "end"),
+                        (v.cx + 30.0, v.cy - 14.0, "start"),
+                        (v.cx - 30.0, v.cy + 24.0, "end"),
+                        (v.cx + 30.0, v.cy + 24.0, "start"),
+                    ];
+                    let own_body = v.body_rect.expanded(3.0);
+                    let mut chosen = None;
+                    for (cx_c, cy_c, anch) in oriented_cands {
+                        let r = text_rect(cx_c, cy_c, &v.node.tag, 20.0, true, anch);
+                        if r.intersects(&own_body) {
+                            continue;
+                        }
+                        if pipe_seg_rects
+                            .iter()
+                            .any(|pr| r.intersection_area(pr) > 4.0)
+                        {
+                            continue;
+                        }
+                        let occ_hit = occupied.iter().any(|(id, or)| {
+                            id != &tag_id && !same_owned_entity(id, &tag_id) && r.intersects(or)
+                        });
+                        if !occ_hit {
+                            chosen = Some((cx_c, cy_c, anch, r));
+                            break;
+                        }
                     }
-                    changed_in_pass = true;
-                    resolved_count += 1;
+                    if let Some((nx, ny, anch, nr)) = chosen {
+                        v.label_x = nx;
+                        v.label_y = ny;
+                        v.label_anchor = anch.to_string();
+                        v.label_rect = nr;
+                        if let Some(entry) = occupied.iter_mut().find(|(id, _)| id == &tag_id) {
+                            entry.1 = nr;
+                        }
+                        changed_in_pass = true;
+                        resolved_count += 1;
+                    }
+                } else {
+                    let cands = if v.chip_rect.is_some() {
+                        vec![
+                            (v.cx, v.cy + 40.0),
+                            (v.cx + 28.0, v.cy + 40.0),
+                            (v.cx - 28.0, v.cy + 40.0),
+                            (v.cx, v.cy + 94.0),
+                        ]
+                    } else {
+                        vec![
+                            (v.cx, v.cy + 40.0),
+                            (v.cx, v.cy + 62.0),
+                            (v.cx, v.cy - 44.0),
+                            (v.cx + 24.0, v.cy + 40.0),
+                            (v.cx - 24.0, v.cy + 40.0),
+                            (v.cx, v.cy + 84.0),
+                        ]
+                    };
+                    let mut chosen = None;
+                    for &(cx_c, cy_c) in &cands {
+                        let r = text_rect(cx_c, cy_c, &v.node.tag, 18.0, true, &v.label_anchor);
+                        if r.intersection_area(&v.body_rect) > 4.0 {
+                            continue;
+                        }
+                        if v.chip_rect
+                            .map(|c| r.intersection_area(&c) > 4.0)
+                            .unwrap_or(false)
+                        {
+                            continue;
+                        }
+                        let occ_hit = occupied.iter().any(|(id, or)| {
+                            id != &tag_id && !same_owned_entity(id, &tag_id) && r.intersects(or)
+                        });
+                        if !occ_hit {
+                            chosen = Some((cx_c, cy_c, r));
+                            break;
+                        }
+                    }
+                    if let Some((nx, ny, nr)) = chosen {
+                        v.label_x = nx;
+                        v.label_y = ny;
+                        v.label_rect = nr;
+                        if let Some(entry) = occupied.iter_mut().find(|(id, _)| id == &tag_id) {
+                            entry.1 = nr;
+                        }
+                        changed_in_pass = true;
+                        resolved_count += 1;
+                    }
                 }
             }
         }

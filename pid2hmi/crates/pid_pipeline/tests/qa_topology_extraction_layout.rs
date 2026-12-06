@@ -1430,3 +1430,465 @@ fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression
     );
     assert_eq!(offline.equipment[0].kind, EquipmentKind::HorizontalVessel);
 }
+
+#[test]
+fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
+    use pid_pipeline::ir::{
+        AttachmentRef, ConnectorDirection, DisplayMetadata, EquipmentKind, EquipmentNode,
+        FlowElementNode, InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass,
+        PipeEdge, SignalEdge, ValveKind, ValveNode, ZoneHint,
+    };
+
+    // Synthetic dual-train regression fixture covering:
+    // 1) Separate TopLeft vs TopMid secondary equipment counters (HX-2 stays inside zone-top-mid)
+    // 2) Nav package with 4 status_chips renders all 4 chips + 4 overlay_map entries (no .take(2) truncation)
+    // 3) RecycleLine instruments placed in zone-top-right above Y_RECYCLE with clean top-down signals
+    // 4) ShutdownActuated short fail_mode rendered once inside box (no duplication)
+    // 5) Dedicated SolenoidThreeWay, RuptureDisc, and Venturi tube symbols
+    // 6) Main suction vs discharge pipe labels never bleed into each other
+    let model = HmiModel {
+        metadata: DisplayMetadata {
+            doc_number: "QA-DUAL-01".into(),
+            revision: "0".into(),
+            title: "DUAL-TRAIN PUMPING & HEAT EXCHANGE".into(),
+            primary_tag: "P-201A".into(),
+            module_code: "U200".into(),
+            project_name: "QA SUITE".into(),
+            equipment_rating: "DUAL".into(),
+        },
+        topology_confidence: TopologyConfidence::Confirmed,
+        topology_notes: vec![],
+        equipment: vec![
+            EquipmentNode {
+                tag: "P-201A".into(),
+                label: "FEED PUMP A".into(),
+                subtitle: "CENTRIFUGAL PUMP".into(),
+                ref_doc: None,
+                kind: EquipmentKind::CentrifugalPump,
+                is_primary: true,
+                motor_tag: Some("M-201A".into()),
+                motor_power: None,
+                nozzles: vec!["N1".into(), "N2".into()],
+                zone_hint: ZoneHint::MainProcess,
+            },
+            EquipmentNode {
+                tag: "TK-201".into(),
+                label: "FEED TANK".into(),
+                subtitle: "FEED TANK".into(),
+                ref_doc: None,
+                kind: EquipmentKind::VerticalVessel,
+                is_primary: false,
+                motor_tag: None,
+                motor_power: None,
+                nozzles: vec![],
+                zone_hint: ZoneHint::TopLeft,
+            },
+            EquipmentNode {
+                tag: "P-201B".into(),
+                label: "FEED PUMP B".into(),
+                subtitle: "STANDBY PUMP".into(),
+                ref_doc: None,
+                kind: EquipmentKind::CentrifugalPump,
+                is_primary: false,
+                motor_tag: None,
+                motor_power: None,
+                nozzles: vec![],
+                zone_hint: ZoneHint::TopLeft,
+            },
+            EquipmentNode {
+                tag: "E-201A".into(),
+                label: "EXCHANGER A".into(),
+                subtitle: "TRAIN 1 HX".into(),
+                ref_doc: None,
+                kind: EquipmentKind::HeatExchanger,
+                is_primary: false,
+                motor_tag: None,
+                motor_power: None,
+                nozzles: vec![],
+                zone_hint: ZoneHint::TopMid,
+            },
+            EquipmentNode {
+                tag: "E-201B".into(),
+                label: "EXCHANGER B".into(),
+                subtitle: "TRAIN 2 HX".into(),
+                ref_doc: None,
+                kind: EquipmentKind::HeatExchanger,
+                is_primary: false,
+                motor_tag: None,
+                motor_power: None,
+                nozzles: vec![],
+                zone_hint: ZoneHint::TopMid,
+            },
+        ],
+        nav_packages: vec![NavPackageNode {
+            tag: "MCC-201".into(),
+            title: "PUMPS & SOLENOIDS".into(),
+            subtitle: "4-CHIP STATUS PANEL".into(),
+            extra_lines: vec!["DUAL TRAIN STATUS".into()],
+            target_sheet: None,
+            show_nav_button: false,
+            zone_hint: ZoneHint::BottomLeft,
+            is_motor_panel: true,
+            is_psd: false,
+            status_chips: vec![
+                "P201A RUN".into(),
+                "P201B RUN".into(),
+                "SOV-A 3W".into(),
+                "SOV-B 3W".into(),
+            ],
+        }],
+        valves: vec![
+            ValveNode {
+                tag: "MOV-201".into(),
+                kind: ValveKind::ShutdownActuated {
+                    fail_mode: "FO".into(),
+                    size: String::new(),
+                    solenoid_tag: None,
+                },
+                line_ref: "SUCTION".into(),
+                lane_hint: LaneHint::Main,
+                order: 1,
+                normal_state: None,
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "MOV-203".into(),
+                kind: ValveKind::ShutdownActuated {
+                    fail_mode: "FAI".into(),
+                    size: String::new(),
+                    solenoid_tag: None,
+                },
+                line_ref: "DISCHARGE".into(),
+                lane_hint: LaneHint::Main,
+                order: 2,
+                normal_state: None,
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "TV-201A".into(),
+                kind: ValveKind::ControlModulating {
+                    fail_mode: "I/P".into(),
+                    size: String::new(),
+                },
+                line_ref: "DISCHARGE".into(),
+                lane_hint: LaneHint::Main,
+                order: 3,
+                normal_state: None,
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "SOV-201A".into(),
+                kind: ValveKind::SolenoidThreeWay {
+                    fail_mode: "3-WAY".into(),
+                    size: String::new(),
+                },
+                line_ref: "DISCHARGE".into(),
+                lane_hint: LaneHint::Main,
+                order: 4,
+                normal_state: None,
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "TV-201B".into(),
+                kind: ValveKind::ControlModulating {
+                    fail_mode: "I/P".into(),
+                    size: String::new(),
+                },
+                line_ref: "RECYCLE".into(),
+                lane_hint: LaneHint::Recycle,
+                order: 1,
+                normal_state: None,
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "SOV-201B".into(),
+                kind: ValveKind::SolenoidThreeWay {
+                    fail_mode: "3-WAY".into(),
+                    size: String::new(),
+                },
+                line_ref: "RECYCLE".into(),
+                lane_hint: LaneHint::Recycle,
+                order: 2,
+                normal_state: None,
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "PSV-201".into(),
+                kind: ValveKind::PressureSafetyAngle {
+                    setpoint: "10 barg".into(),
+                    note: None,
+                },
+                line_ref: "RELIEF".into(),
+                lane_hint: LaneHint::Flare,
+                order: 1,
+                normal_state: None,
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "PSE-201".into(),
+                kind: ValveKind::RuptureDisc {
+                    burst_pressure: "12 barg".into(),
+                },
+                line_ref: "RELIEF".into(),
+                lane_hint: LaneHint::Flare,
+                order: 2,
+                normal_state: None,
+                spec_break: None,
+            },
+        ],
+        instruments: vec![
+            InstrumentNode {
+                tag: "FC-201A".into(),
+                transmitter_tag: Some("FT-201A".into()),
+                unit: String::new(),
+                alarms: vec![],
+                is_psd: false,
+                is_local_gauge: false,
+                detail_note: None,
+                linked_to: Some("FE-201A".into()),
+                attached_to: AttachmentRef::MainDischarge,
+                controls_valve: None,
+            },
+            InstrumentNode {
+                tag: "TIC-201A".into(),
+                transmitter_tag: Some("TE-201A".into()),
+                unit: String::new(),
+                alarms: vec![],
+                is_psd: false,
+                is_local_gauge: false,
+                detail_note: None,
+                linked_to: None,
+                attached_to: AttachmentRef::MainDischarge,
+                controls_valve: Some("TV-201A".into()),
+            },
+            InstrumentNode {
+                tag: "FC-201B".into(),
+                transmitter_tag: Some("FT-201B".into()),
+                unit: String::new(),
+                alarms: vec![],
+                is_psd: false,
+                is_local_gauge: false,
+                detail_note: None,
+                linked_to: Some("FE-201B".into()),
+                attached_to: AttachmentRef::RecycleLine,
+                controls_valve: None,
+            },
+            InstrumentNode {
+                tag: "TIC-201B".into(),
+                transmitter_tag: Some("TE-201B".into()),
+                unit: String::new(),
+                alarms: vec![],
+                is_psd: false,
+                is_local_gauge: false,
+                detail_note: None,
+                linked_to: None,
+                attached_to: AttachmentRef::RecycleLine,
+                controls_valve: Some("TV-201B".into()),
+            },
+        ],
+        flow_elements: vec![
+            FlowElementNode {
+                tag: "FE-201A".into(),
+                element_type: "ORIFICE".into(),
+                line_ref: "DISCHARGE".into(),
+                lane_hint: LaneHint::Main,
+                order: 1,
+            },
+            FlowElementNode {
+                tag: "FE-201B".into(),
+                element_type: "VENTURI".into(),
+                line_ref: "RECYCLE".into(),
+                lane_hint: LaneHint::Recycle,
+                order: 1,
+            },
+        ],
+        connectors: vec![
+            OffPageConnector {
+                direction: ConnectorDirection::Inbound,
+                title: "FROM TANK".into(),
+                line_number: "SUCTION-T1".into(),
+                sheet_ref: "S1".into(),
+                pipe_class: PipeClass::MainProcess,
+                lane_hint: LaneHint::Main,
+            },
+            OffPageConnector {
+                direction: ConnectorDirection::Inbound,
+                title: "INST AIR".into(),
+                line_number: "IA-SUPPLY".into(),
+                sheet_ref: "IA".into(),
+                pipe_class: PipeClass::AuxReliefLube,
+                lane_hint: LaneHint::Recycle,
+            },
+            OffPageConnector {
+                direction: ConnectorDirection::Outbound,
+                title: "OUTLET T1".into(),
+                line_number: "DISCH-T1".into(),
+                sheet_ref: "S2".into(),
+                pipe_class: PipeClass::MainProcess,
+                lane_hint: LaneHint::Main,
+            },
+            OffPageConnector {
+                direction: ConnectorDirection::Outbound,
+                title: "OUTLET T2".into(),
+                line_number: "DISCH-T2".into(),
+                sheet_ref: "S3".into(),
+                pipe_class: PipeClass::MainProcess,
+                lane_hint: LaneHint::Recycle,
+            },
+            OffPageConnector {
+                direction: ConnectorDirection::Outbound,
+                title: "RELIEF HDR".into(),
+                line_number: "REL-201".into(),
+                sheet_ref: "RL".into(),
+                pipe_class: PipeClass::AuxReliefLube,
+                lane_hint: LaneHint::Flare,
+            },
+        ],
+        pipes: vec![
+            PipeEdge {
+                id: "P-SUC-201".into(),
+                line_number: "SUCTION-T1".into(),
+                service_code: "PR".into(),
+                class: PipeClass::MainProcess,
+                from: "TK-201".into(),
+                to: "P-201A".into(),
+                lane_hint: LaneHint::Main,
+                spec_break: None,
+            },
+            PipeEdge {
+                id: "P-DIS-201".into(),
+                line_number: "DISCHARGE-T1".into(),
+                service_code: "PR".into(),
+                class: PipeClass::MainProcess,
+                from: "P-201A".into(),
+                to: "OUTLET T1".into(),
+                lane_hint: LaneHint::Main,
+                spec_break: None,
+            },
+        ],
+        control_signals: vec![
+            SignalEdge {
+                from_tag: "TIC-201A".into(),
+                to_tag: "TV-201A".into(),
+                label: "I/P".into(),
+                is_psd: false,
+            },
+            SignalEdge {
+                from_tag: "TIC-201B".into(),
+                to_tag: "TV-201B".into(),
+                label: "I/P".into(),
+                is_psd: false,
+            },
+        ],
+        design_specs: vec![("TRAINS".into(), "2x PARALLEL".into())],
+        process_graph: None,
+    };
+
+    let mut plan = compute_layout(&model);
+    let audit = resolve_collisions(&mut plan);
+    assert!(
+        audit.residual_overlaps.is_empty(),
+        "Dual-train fixture with 5 equipment, 4-chip panel, and recycle instruments must have 0 overlaps: {:?}",
+        audit.residual_overlaps
+    );
+
+    // 1) E-201B must stay strictly inside zone-top-mid (not overflow into zone-main-process)
+    let z_top_mid = plan
+        .zones
+        .iter()
+        .find(|z| z.id == "zone-top-mid")
+        .expect("zone-top-mid")
+        .rect;
+    let e201b = plan
+        .equipment
+        .iter()
+        .find(|e| e.node.tag == "E-201B")
+        .expect("E-201B");
+    assert!(
+        e201b.body_rect.max_y() <= z_top_mid.max_y(),
+        "Secondary TopMid equipment must not overflow below zone-top-mid"
+    );
+
+    // 2) RecycleLine instruments must sit in zone-top-right above Y_RECYCLE
+    let fc2 = plan
+        .instruments
+        .iter()
+        .find(|i| i.node.tag == "FC-201B")
+        .expect("FC-201B");
+    assert!(
+        fc2.rect.max_y() < pid_pipeline::stage3_layout::Y_RECYCLE,
+        "RecycleLine instrument FC-201B must sit above Y_RECYCLE, got y={}",
+        fc2.rect.y
+    );
+
+    // 3) Discharge pipe must carry DISCHARGE-T1 (never fall back to SUCTION-T1)
+    let disch_pipe = plan
+        .pipes
+        .iter()
+        .find(|p| p.id == "pipe-main-discharge")
+        .expect("pipe-main-discharge");
+    assert_eq!(disch_pipe.line_number, "DISCHARGE-T1");
+
+    // 4) Render SVG & verify all 4 status chips, deduplicated ShutdownActuated FO, Venturi, and RuptureDisc
+    let rendered = render_experion_4k_svg(&plan).expect("render dual-train SVG");
+    validate_svg_xml(&rendered.svg).expect("valid XML");
+    let pkg_chips: Vec<_> = rendered
+        .overlay_manifest
+        .overlays
+        .iter()
+        .filter(|o| o.tag.starts_with("MCC-201:"))
+        .collect();
+    assert_eq!(
+        pkg_chips.len(),
+        4,
+        "All 4 nav_package status_chips must be rendered and registered in overlay_map"
+    );
+    assert_eq!(
+        rendered.svg.matches(">FO</text>").count(),
+        1,
+        "ShutdownActuated short fail_mode 'FO' must render once inside actuator box, never duplicated"
+    );
+    assert!(
+        rendered.svg.contains(r#"data-element-type="venturi""#),
+        "Venturi flow element must render dedicated Venturi SVG group"
+    );
+    assert!(
+        rendered.svg.contains("BURST 12 barg"),
+        "RuptureDisc must render dedicated burst pressure caption"
+    );
+    // Offline classifier detects RuptureDisc and Venturi automatically
+    let offline = model_from_simple_instruments(
+        "DUAL",
+        None,
+        &[
+            SimpleInstrumentInput {
+                tag: "PSE-201".into(),
+                function: "SAFETY".into(),
+                unit: "12 barg".into(),
+                description: "Rupture Disc".into(),
+                alarms: vec![],
+                layer: "VALVES".into(),
+                x_norm: Some(0.2),
+                y_norm: Some(0.2),
+            },
+            SimpleInstrumentInput {
+                tag: "FE-201B".into(),
+                function: "FLOW".into(),
+                unit: String::new(),
+                description: "Venturi Tube".into(),
+                alarms: vec![],
+                layer: "FLOW".into(),
+                x_norm: Some(0.5),
+                y_norm: Some(0.6),
+            },
+        ],
+    );
+    assert!(offline
+        .valves
+        .iter()
+        .any(|v| matches!(v.kind, ValveKind::RuptureDisc { .. })));
+    assert!(offline
+        .flow_elements
+        .iter()
+        .any(|f| f.element_type == "VENTURI"));
+}
