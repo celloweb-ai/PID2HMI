@@ -92,10 +92,10 @@ export function ReviewStep({
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
           <FileUp className="h-6 w-6" />
         </div>
-        <h2 className="mt-4 text-base font-semibold text-slate-900 dark:text-slate-100">
+        <h2 style={{ color: "var(--hmi-text)" }} className="mt-4 text-base font-bold">
           {tr(lang, "Nenhum P&ID carregado", "No P&ID loaded")}
         </h2>
-        <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
+        <p style={{ color: "var(--hmi-muted)" }} className="mt-1 max-w-md text-xs">
           {tr(
             lang,
             "Arraste ou selecione um arquivo PDF, DXF, DWG ou Excel (.xlsx) na aba Importar.",
@@ -105,7 +105,7 @@ export function ReviewStep({
         <button
           type="button"
           onClick={() => onNavigate("import")}
-          className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+          className="hmi-btn hmi-btn-teal mt-5 h-9 px-4 text-xs"
         >
           {tr(lang, "Abrir arquivo", "Open file")}
           <ArrowRight className="h-3.5 w-3.5" />
@@ -138,20 +138,29 @@ export function ReviewStep({
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 dark:border-slate-800/80 dark:bg-[#0f1623]">
-        <div className="flex flex-wrap items-center gap-3">
+      <div
+        style={{
+          backgroundColor: "var(--hmi-panel)",
+          borderBottom: "1px solid var(--hmi-border)",
+        }}
+        className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5"
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Search
+              style={{ color: "var(--hmi-muted)" }}
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+            />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={tr(lang, "Buscar tag, função, unidade…", "Search tag, function, unit…")}
-              className="w-60 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-800 outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-100"
+              className="hmi-input h-8 w-60 pl-8 pr-3 text-xs"
             />
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center gap-1">
             {(
               [
                 ["all", tr(lang, "Todos", "All"), snapshot.quality.total],
@@ -165,28 +174,26 @@ export function ReviewStep({
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                  filter === id
-                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
-                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                className={`hmi-btn h-7 px-2.5 text-[11px] ${
+                  filter === id ? "hmi-btn-indigo" : ""
                 }`}
               >
                 <span>{label}</span>
-                <span className="font-mono-tech text-[10px] opacity-70">{count}</span>
+                <span className="font-mono-tech text-[10px] opacity-80">{count}</span>
               </button>
             ))}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={!ready}
             onClick={() => void onRunAutoAssign()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:opacity-40 dark:text-sky-300"
+            className="hmi-btn hmi-btn-teal h-8 px-3 text-xs"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {tr(lang, "Reexecutar ISA-5.1", "Re-run ISA-5.1")}
+            <span>{tr(lang, "Reexecutar ISA-5.1", "Re-run ISA-5.1")}</span>
           </button>
 
           {pendingFilteredIndices.length > 0 && (
@@ -194,32 +201,25 @@ export function ReviewStep({
               type="button"
               disabled={!ready}
               onClick={() => void onBulkDecision(pendingFilteredIndices, "accepted")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 disabled:opacity-40 dark:text-emerald-300"
+              className="hmi-btn hmi-btn-emerald h-8 px-3 text-xs"
             >
               <CheckCheck className="h-3.5 w-3.5" />
-              {tr(
-                lang,
-                `Marcar prontos (${pendingFilteredIndices.length})`,
-                `Mark ready (${pendingFilteredIndices.length})`
-              )}
+              <span>
+                {tr(
+                  lang,
+                  `Marcar prontos (${pendingFilteredIndices.length})`,
+                  `Mark ready (${pendingFilteredIndices.length})`
+                )}
+              </span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => onNavigate("preview")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="hmi-btn h-8 px-3 text-xs"
           >
             {tr(lang, "Ver desenho", "View drawing")}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate("export")}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
-          >
-            {tr(lang, "Exportar", "Export")}
-            <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -229,8 +229,17 @@ export function ReviewStep({
         {/* Left: Data Table */}
         <div className="flex-1 overflow-y-auto">
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 backdrop-blur dark:border-slate-800 dark:bg-[#0f1623]/95">
-              <tr className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <thead
+              style={{
+                backgroundColor: "var(--hmi-subtle)",
+                borderBottom: "1px solid var(--hmi-border)",
+              }}
+              className="sticky top-0 z-10"
+            >
+              <tr
+                style={{ color: "var(--hmi-muted)" }}
+                className="text-[11px] font-bold uppercase tracking-wider"
+              >
                 <th className="px-4 py-2.5">Tag</th>
                 <th className="px-3 py-2.5">{tr(lang, "Função HMI", "HMI Function")}</th>
                 <th className="px-3 py-2.5">{tr(lang, "Unidade", "Unit")}</th>
@@ -238,42 +247,57 @@ export function ReviewStep({
                 <th className="px-4 py-2.5 text-right">{tr(lang, "Status", "Status")}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+            <tbody>
               {filtered.map(({ inst, index }) => {
                 const isSelected = index === activeIdx;
                 return (
                   <tr
                     key={`${inst.tag}-${index}`}
                     onClick={() => onSelectIndex(index)}
-                    className={`cursor-pointer transition-colors ${
-                      isSelected
-                        ? "bg-sky-500/12 dark:bg-sky-500/15"
-                        : "hover:bg-slate-100/70 dark:hover:bg-slate-800/40"
-                    }`}
+                    style={{
+                      backgroundColor: isSelected ? "var(--hmi-hover)" : undefined,
+                      borderBottom: "1px solid var(--hmi-border)",
+                    }}
+                    className="cursor-pointer transition-colors hover:bg-[var(--hmi-subtle)]"
                   >
-                    <td className="font-mono-tech px-4 py-2.5 font-semibold text-slate-900 dark:text-slate-100">
-                      {inst.tag}
+                    <td className="font-mono-tech px-4 py-2.5 font-semibold">{inst.tag}</td>
+                    <td
+                      style={{ color: inst.function ? "var(--hmi-teal)" : "var(--hmi-muted)" }}
+                      className="font-mono-tech px-3 py-2.5 font-medium"
+                    >
+                      {inst.function || "—"}
                     </td>
-                    <td className="font-mono-tech px-3 py-2.5 text-slate-700 dark:text-slate-200">
-                      {inst.function || <span className="text-slate-400">—</span>}
-                    </td>
-                    <td className="font-mono-tech px-3 py-2.5 text-slate-700 dark:text-slate-300">
-                      {inst.unit || <span className="text-slate-400">—</span>}
+                    <td className="font-mono-tech px-3 py-2.5">
+                      {inst.unit || <span style={{ color: "var(--hmi-muted)" }}>—</span>}
                     </td>
                     <td className="px-3 py-2.5">
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      <span
+                        style={{
+                          backgroundColor: "var(--hmi-subtle)",
+                          color: "var(--hmi-muted)",
+                        }}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                      >
                         {sourceLabel(lang, inst.assignment_source)}
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       <span
-                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          inst.decision === "accepted"
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                            : inst.decision === "rejected"
-                              ? "bg-red-500/15 text-red-700 dark:text-red-300"
-                              : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                        }`}
+                        style={{
+                          backgroundColor:
+                            inst.decision === "accepted"
+                              ? "var(--hmi-success-bg)"
+                              : inst.decision === "rejected"
+                                ? "var(--hmi-danger-soft)"
+                                : "var(--hmi-warning-soft)",
+                          color:
+                            inst.decision === "accepted"
+                              ? "var(--hmi-emerald)"
+                              : inst.decision === "rejected"
+                                ? "var(--hmi-danger)"
+                                : "var(--hmi-warning)",
+                        }}
+                        className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
                       >
                         {decisionLabel(lang, inst.decision)}
                       </span>
@@ -285,40 +309,57 @@ export function ReviewStep({
           </table>
 
           {filtered.length === 0 && (
-            <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            <div style={{ color: "var(--hmi-muted)" }} className="p-10 text-center text-xs">
               {tr(lang, "Nenhum tag corresponde ao filtro atual.", "No tags match the current filter.")}
             </div>
           )}
         </div>
 
         {/* Right: Sticky Inspector */}
-        <aside className="flex w-92 shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800/80 dark:bg-[#111927]">
+        <aside
+          style={{
+            backgroundColor: "var(--hmi-panel)",
+            borderLeft: "1px solid var(--hmi-border)",
+          }}
+          className="flex w-92 shrink-0 flex-col"
+        >
           {activeInst ? (
-            <div className="flex h-full flex-col overflow-y-auto p-5 space-y-5">
+            <div className="flex h-full flex-col space-y-5 overflow-y-auto p-5">
               {/* Tag Header */}
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-tech text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
+                  <span className="font-mono-tech text-lg font-bold tracking-tight">
                     {activeInst.tag}
                   </span>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      activeInst.decision === "accepted"
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                        : activeInst.decision === "rejected"
-                          ? "bg-red-500/15 text-red-700 dark:text-red-300"
-                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                    }`}
+                    style={{
+                      backgroundColor:
+                        activeInst.decision === "accepted"
+                          ? "var(--hmi-success-bg)"
+                          : activeInst.decision === "rejected"
+                            ? "var(--hmi-danger-soft)"
+                            : "var(--hmi-warning-soft)",
+                      color:
+                        activeInst.decision === "accepted"
+                          ? "var(--hmi-emerald)"
+                          : activeInst.decision === "rejected"
+                            ? "var(--hmi-danger)"
+                            : "var(--hmi-warning)",
+                    }}
+                    className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
                   >
                     {decisionLabel(lang, activeInst.decision)}
                   </span>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <div
+                  style={{ color: "var(--hmi-muted)" }}
+                  className="mt-1 flex flex-wrap items-center gap-2 text-[11px]"
+                >
                   <span>{activeInst.layer}</span>
                   <span>·</span>
                   <span>
                     {tr(lang, "Origem", "Source")}:{" "}
-                    <strong className="text-slate-700 dark:text-slate-200">
+                    <strong style={{ color: "var(--hmi-text)" }}>
                       {sourceLabel(lang, activeInst.assignment_source)}
                     </strong>
                   </span>
@@ -331,47 +372,42 @@ export function ReviewStep({
                   type="button"
                   disabled={!ready}
                   onClick={() => void saveEdit("accepted")}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 text-xs font-semibold transition ${
-                    activeInst.decision === "accepted"
-                      ? "bg-emerald-600 text-white shadow-xs"
-                      : "border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                  className={`hmi-btn h-8 text-xs ${
+                    activeInst.decision === "accepted" ? "hmi-btn-emerald" : ""
                   }`}
                 >
                   <Check className="h-3.5 w-3.5" />
-                  {tr(lang, "Aceitar", "Accept")}
+                  <span>{tr(lang, "Aceitar", "Accept")}</span>
                 </button>
                 <button
                   type="button"
                   disabled={!ready}
                   onClick={() => void saveEdit("pending")}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 text-xs font-semibold transition ${
-                    activeInst.decision === "pending"
-                      ? "bg-amber-500 text-slate-950 shadow-xs"
-                      : "border border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                  className={`hmi-btn h-8 text-xs ${
+                    activeInst.decision === "pending" ? "hmi-btn-indigo" : ""
                   }`}
                 >
                   <Clock className="h-3.5 w-3.5" />
-                  {tr(lang, "Pendente", "Pending")}
+                  <span>{tr(lang, "Pendente", "Pending")}</span>
                 </button>
                 <button
                   type="button"
                   disabled={!ready}
                   onClick={() => void saveEdit("rejected")}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 text-xs font-semibold transition ${
-                    activeInst.decision === "rejected"
-                      ? "bg-red-600 text-white shadow-xs"
-                      : "border border-red-500/35 bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:text-red-300"
-                  }`}
+                  className={`hmi-btn hmi-btn-danger h-8 text-xs`}
                 >
                   <X className="h-3.5 w-3.5" />
-                  {tr(lang, "Rejeitar", "Reject")}
+                  <span>{tr(lang, "Rejeitar", "Reject")}</span>
                 </button>
               </div>
 
               {/* Inline Engineering Fields */}
-              <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div
+                style={{ borderTop: "1px solid var(--hmi-border)" }}
+                className="space-y-3 pt-4"
+              >
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label style={{ color: "var(--hmi-muted)" }} className="block text-[11px] font-bold">
                     {tr(lang, "Função HMI (Function Tag)", "HMI Function Tag")}
                   </label>
                   <input
@@ -379,12 +415,12 @@ export function ReviewStep({
                     value={editFn}
                     onChange={(e) => setEditFn(e.target.value)}
                     placeholder="PI-1001-08"
-                    className="font-mono-tech mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    className="hmi-input font-mono-tech mt-1 w-full px-3 py-1.5 text-xs"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label style={{ color: "var(--hmi-muted)" }} className="block text-[11px] font-bold">
                     {tr(lang, "Unidade de Engenharia", "Engineering Unit")}
                   </label>
                   <input
@@ -393,7 +429,7 @@ export function ReviewStep({
                     value={editUnit}
                     onChange={(e) => setEditUnit(e.target.value)}
                     placeholder="barg, degC, m3/h, %"
-                    className="font-mono-tech mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    className="hmi-input font-mono-tech mt-1 w-full px-3 py-1.5 text-xs"
                   />
                   <datalist id="pid2hmi-unit-catalog">
                     {snapshot.catalog.units.map((u) => (
@@ -403,7 +439,7 @@ export function ReviewStep({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label style={{ color: "var(--hmi-muted)" }} className="block text-[11px] font-bold">
                     {tr(lang, "Descrição", "Description")}
                   </label>
                   <textarea
@@ -411,7 +447,7 @@ export function ReviewStep({
                     value={editDesc}
                     onChange={(e) => setEditDesc(e.target.value)}
                     placeholder={tr(lang, "Descrição do instrumento…", "Instrument description…")}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    className="hmi-input mt-1 w-full px-3 py-1.5 text-xs"
                   />
                 </div>
 
@@ -420,10 +456,10 @@ export function ReviewStep({
                     type="button"
                     disabled={!ready}
                     onClick={() => void saveEdit()}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+                    className="hmi-btn hmi-btn-teal h-8 w-full text-xs"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    {tr(lang, "Salvar alterações do tag", "Save tag changes")}
+                    <span>{tr(lang, "Salvar alterações do tag", "Save tag changes")}</span>
                   </button>
                 )}
               </div>
@@ -434,25 +470,30 @@ export function ReviewStep({
                   activeInst.alarms.l ||
                   activeInst.alarms.h ||
                   activeInst.alarms.hh) && (
-                  <div className="space-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <div
+                    style={{ borderTop: "1px solid var(--hmi-border)" }}
+                    className="space-y-2 pt-4"
+                  >
+                    <div
+                      style={{ color: "var(--hmi-muted)" }}
+                      className="text-[11px] font-bold uppercase tracking-wider"
+                    >
                       {tr(lang, "Limites de Alarme", "Alarm Limits")}
                     </div>
                     <div className="grid grid-cols-4 gap-1.5 text-center">
                       {(
                         [
-                          ["LL", activeInst.alarms.ll, "text-red-600 dark:text-red-400"],
-                          ["L", activeInst.alarms.l, "text-amber-600 dark:text-amber-400"],
-                          ["H", activeInst.alarms.h, "text-amber-600 dark:text-amber-400"],
-                          ["HH", activeInst.alarms.hh, "text-red-600 dark:text-red-400"],
+                          ["LL", activeInst.alarms.ll, "var(--hmi-danger)"],
+                          ["L", activeInst.alarms.l, "var(--hmi-warning)"],
+                          ["H", activeInst.alarms.h, "var(--hmi-warning)"],
+                          ["HH", activeInst.alarms.hh, "var(--hmi-danger)"],
                         ] as const
                       ).map(([lbl, val, color]) => (
-                        <div
-                          key={lbl}
-                          className="rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-2 dark:border-slate-800 dark:bg-slate-900/70"
-                        >
-                          <div className={`text-[10px] font-bold ${color}`}>{lbl}</div>
-                          <div className="font-mono-tech mt-0.5 text-xs font-medium text-slate-800 dark:text-slate-100">
+                        <div key={lbl} className="hmi-subtle px-1.5 py-2">
+                          <div style={{ color }} className="text-[10px] font-bold">
+                            {lbl}
+                          </div>
+                          <div className="font-mono-tech mt-0.5 text-xs font-medium">
                             {formatAlarmLimit(val) || "—"}
                           </div>
                         </div>
@@ -462,8 +503,11 @@ export function ReviewStep({
                 )}
 
               {/* Spatial / PDF Traceability */}
-              <div className="space-y-1.5 border-t border-slate-200 pt-4 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <div className="font-semibold uppercase tracking-wider">
+              <div
+                style={{ borderTop: "1px solid var(--hmi-border)", color: "var(--hmi-muted)" }}
+                className="space-y-1.5 pt-4 text-[11px]"
+              >
+                <div className="font-bold uppercase tracking-wider">
                   {tr(lang, "Rastreabilidade", "Traceability")}
                 </div>
                 <div className="font-mono-tech">
@@ -472,17 +516,17 @@ export function ReviewStep({
                   {activeInst.handle ? ` · handle ${activeInst.handle}` : ""}
                 </div>
                 {activeInst.pdf_sources?.map((src, i) => (
-                  <div
-                    key={i}
-                    className="rounded-md bg-slate-50 p-2 font-mono-tech text-[10px] dark:bg-slate-900/70"
-                  >
+                  <div key={i} className="hmi-subtle p-2 font-mono-tech text-[10px]">
                     PDF p.{src.page} · {src.method} · {src.raw_text.replace(/\n/g, " / ")}
                   </div>
                 ))}
               </div>
             </div>
           ) : (
-            <div className="flex h-full items-center justify-center p-6 text-center text-xs text-slate-400">
+            <div
+              style={{ color: "var(--hmi-muted)" }}
+              className="flex h-full items-center justify-center p-6 text-center text-xs"
+            >
               {tr(
                 lang,
                 "Selecione um tag na lista para inspecionar e editar.",

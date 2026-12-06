@@ -79,7 +79,13 @@ export function ToolsView({
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Sub-Tabs Header */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-white px-5 py-2.5 dark:border-slate-800/80 dark:bg-[#0f1623]">
+      <div
+        style={{
+          backgroundColor: "var(--hmi-panel)",
+          borderBottom: "1px solid var(--hmi-border)",
+        }}
+        className="flex flex-wrap items-center gap-1.5 px-5 py-2.5"
+      >
         {tabs.map((t) => {
           const Icon = t.icon;
           const isActive = tab === t.id;
@@ -88,16 +94,18 @@ export function ToolsView({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                isActive
-                  ? "bg-sky-500/12 text-sky-700 dark:bg-sky-500/18 dark:text-sky-300"
-                  : "text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60"
-              }`}
+              className={`hmi-btn h-8 px-3 text-xs ${isActive ? "hmi-btn-teal" : ""}`}
             >
               <Icon className="h-3.5 w-3.5" />
               <span>{t.label}</span>
               {t.count !== undefined && (
-                <span className="font-mono-tech rounded-full bg-slate-200/80 px-1.5 py-0.2 text-[10px] dark:bg-slate-800">
+                <span
+                  className={`font-mono-tech rounded-full px-1.5 py-0.2 text-[10px] ${
+                    isActive
+                      ? "bg-white/20 text-white"
+                      : "bg-[var(--hmi-subtle)] text-[var(--hmi-muted)]"
+                  }`}
+                >
                   {t.count}
                 </span>
               )}
@@ -112,27 +120,37 @@ export function ToolsView({
           <div className="mx-auto max-w-4xl space-y-5">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
-                [tr(lang, "Total", "Total"), snapshot.quality.total, "text-slate-900 dark:text-slate-100"],
-                [tr(lang, "Aceitos", "Accepted"), snapshot.quality.accepted, "text-emerald-600 dark:text-emerald-400"],
-                [tr(lang, "Pendentes", "Pending"), snapshot.quality.pending, "text-amber-600 dark:text-amber-400"],
-                [tr(lang, "Órfãos (sem função)", "Orphans"), snapshot.quality.orphans.length, "text-sky-600 dark:text-sky-400"],
+                [tr(lang, "Total", "Total"), snapshot.quality.total, "var(--hmi-text)"],
+                [tr(lang, "Aceitos", "Accepted"), snapshot.quality.accepted, "var(--hmi-emerald)"],
+                [tr(lang, "Pendentes", "Pending"), snapshot.quality.pending, "var(--hmi-warning)"],
+                [tr(lang, "Órfãos (sem função)", "Orphans"), snapshot.quality.orphans.length, "var(--hmi-teal)"],
               ].map(([label, value, tone]) => (
-                <div
-                  key={String(label)}
-                  className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#141c2b]"
-                >
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{label}</div>
-                  <div className={`font-mono-tech mt-1 text-2xl font-bold ${tone}`}>{value}</div>
+                <div key={String(label)} className="hmi-panel p-4">
+                  <div
+                    style={{ color: "var(--hmi-muted)" }}
+                    className="text-[10.5px] font-bold uppercase tracking-wider"
+                  >
+                    {label}
+                  </div>
+                  <div
+                    style={{ color: String(tone) }}
+                    className="font-mono-tech mt-1 text-2xl font-bold"
+                  >
+                    {value}
+                  </div>
                 </div>
               ))}
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#141c2b]">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <div className="hmi-panel p-5">
+              <h2 className="text-sm font-bold">
                 {tr(lang, "Conflitos e Pendências de Unidade", "Unit Conflicts & Warnings")}
               </h2>
               {snapshot.quality.unit_conflicts.length === 0 ? (
-                <div className="mt-3 flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400">
+                <div
+                  style={{ color: "var(--hmi-emerald)" }}
+                  className="mt-3 flex items-center gap-2 text-xs font-medium"
+                >
                   <CheckCircle2 className="h-4 w-4" />
                   {tr(lang, "Nenhum conflito de unidade detectado.", "No unit conflicts detected.")}
                 </div>
@@ -141,12 +159,18 @@ export function ToolsView({
                   {snapshot.quality.unit_conflicts.map((c, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2 text-xs"
+                      style={{
+                        backgroundColor: "var(--hmi-warning-soft)",
+                        borderColor: "var(--hmi-warning)",
+                      }}
+                      className="flex items-center justify-between rounded-lg border px-3 py-2 text-xs"
                     >
                       <div>
-                        <span className="font-mono-tech font-semibold">{c.tag}</span>
-                        <span className="mx-2 text-slate-400">·</span>
-                        <span className="text-slate-600 dark:text-slate-300">
+                        <span className="font-mono-tech font-bold">{c.tag}</span>
+                        <span style={{ color: "var(--hmi-muted)" }} className="mx-2">
+                          ·
+                        </span>
+                        <span>
                           {c.kind.kind === "missing_unit_on_accepted"
                             ? tr(lang, "Tag aceito sem unidade", "Accepted tag missing unit")
                             : c.kind.kind === "registry_ambiguity"
@@ -159,7 +183,8 @@ export function ToolsView({
                       <button
                         type="button"
                         onClick={() => onInspectTag(c.index)}
-                        className="font-semibold text-sky-600 hover:underline dark:text-sky-400"
+                        style={{ color: "var(--hmi-teal)" }}
+                        className="font-bold hover:underline"
                       >
                         {tr(lang, "Revisar", "Inspect")}
                       </button>
@@ -175,10 +200,10 @@ export function ToolsView({
           <div className="mx-auto max-w-4xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold">
+                <h2 className="text-sm font-bold">
                   {tr(lang, "Registro HMI (CSV)", "HMI Registry (CSV)")}
                 </h2>
-                <p className="font-mono-tech text-[11px] text-slate-500">
+                <p style={{ color: "var(--hmi-muted)" }} className="font-mono-tech text-[11px]">
                   tag_no_norm,function_tag_norm,unit_canonical,description,status
                 </p>
               </div>
@@ -187,17 +212,17 @@ export function ToolsView({
                   type="button"
                   disabled={busy}
                   onClick={() => void onLoadRegistry()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                  className="hmi-btn hmi-btn-teal h-8 px-3 text-xs"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  {tr(lang, "Carregar CSV", "Load CSV")}
+                  <span>{tr(lang, "Carregar CSV", "Load CSV")}</span>
                 </button>
                 {snapshot.registry.length > 0 && snapshot.project.instruments.length > 0 && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void onRunRegistryMapping()}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold dark:border-slate-700"
+                    className="hmi-btn h-8 px-3 text-xs"
                   >
                     {tr(lang, "Aplicar somente Registro", "Apply Registry only")}
                   </button>
@@ -205,14 +230,21 @@ export function ToolsView({
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#141c2b]">
+            <div className="hmi-panel overflow-hidden">
               {snapshot.registry.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
+                <div style={{ color: "var(--hmi-muted)" }} className="p-8 text-center text-xs">
                   {tr(lang, "Nenhum CSV de registro carregado.", "No registry CSV loaded.")}
                 </div>
               ) : (
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+                  <thead
+                    style={{
+                      backgroundColor: "var(--hmi-subtle)",
+                      borderBottom: "1px solid var(--hmi-border)",
+                      color: "var(--hmi-muted)",
+                    }}
+                    className="text-[11px] uppercase"
+                  >
                     <tr>
                       <th className="px-4 py-2">Tag</th>
                       <th className="px-3 py-2">Function Tag</th>
@@ -221,16 +253,21 @@ export function ToolsView({
                       <th className="px-4 py-2">{tr(lang, "Descrição", "Description")}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                  <tbody>
                     {snapshot.registry.slice(0, 200).map((m, i) => (
-                      <tr key={i}>
+                      <tr key={i} style={{ borderBottom: "1px solid var(--hmi-border)" }}>
                         <td className="font-mono-tech px-4 py-2 font-semibold">{m.tag_no_norm}</td>
-                        <td className="font-mono-tech px-3 py-2 text-sky-600 dark:text-sky-400">
+                        <td
+                          style={{ color: "var(--hmi-teal)" }}
+                          className="font-mono-tech px-3 py-2 font-medium"
+                        >
                           {m.function_tag_norm}
                         </td>
                         <td className="font-mono-tech px-3 py-2">{m.unit_canonical}</td>
                         <td className="px-3 py-2">{m.status}</td>
-                        <td className="px-4 py-2 text-slate-500">{m.description}</td>
+                        <td style={{ color: "var(--hmi-muted)" }} className="px-4 py-2">
+                          {m.description}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -244,10 +281,10 @@ export function ToolsView({
           <div className="mx-auto max-w-3xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-semibold">
+                <h2 className="text-sm font-bold">
                   {tr(lang, "Catálogo Canônico de Unidades", "Canonical Unit Catalog")}
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p style={{ color: "var(--hmi-muted)" }} className="text-xs">
                   {tr(
                     lang,
                     "Apenas normalização de grafia (aliases). Sem conversão numérica. bar ≠ barg.",
@@ -259,10 +296,10 @@ export function ToolsView({
                 type="button"
                 disabled={busy}
                 onClick={() => void onLoadUnits()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900"
+                className="hmi-btn h-8 px-3 text-xs"
               >
                 <Upload className="h-3.5 w-3.5" />
-                {tr(lang, "Substituir JSON", "Replace JSON")}
+                <span>{tr(lang, "Substituir JSON", "Replace JSON")}</span>
               </button>
             </div>
 
@@ -270,12 +307,12 @@ export function ToolsView({
               {snapshot.catalog.units.map((u) => (
                 <div
                   key={u.canonical}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs dark:border-slate-800 dark:bg-[#141c2b]"
+                  className="hmi-panel flex items-center justify-between px-4 py-3 text-xs"
                 >
-                  <span className="font-mono-tech font-bold text-sky-600 dark:text-sky-400">
+                  <span style={{ color: "var(--hmi-teal)" }} className="font-mono-tech font-bold">
                     {u.canonical}
                   </span>
-                  <span className="font-mono-tech text-slate-500">
+                  <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech">
                     {u.aliases.length > 0 ? `← ${u.aliases.join(", ")}` : "—"}
                   </span>
                 </div>
@@ -286,30 +323,28 @@ export function ToolsView({
 
         {tab === "symbols" && (
           <div className="mx-auto max-w-5xl space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                {tr(
-                  lang,
-                  "Biblioteca ISA-101 / Honeywell Experion PKS (CC BY 4.0 — paleta neutra para AVEVA PI Vision)",
-                  "ISA-101 / Honeywell Experion PKS Symbol Library (CC BY 4.0 — neutral palette for AVEVA PI Vision)"
-                )}
-              </div>
+            <div style={{ color: "var(--hmi-muted)" }} className="text-xs font-medium">
+              {tr(
+                lang,
+                "Biblioteca ISA-101 / Honeywell Experion PKS (CC BY 4.0 — paleta neutra para AVEVA PI Vision)",
+                "ISA-101 / Honeywell Experion PKS Symbol Library (CC BY 4.0 — neutral palette for AVEVA PI Vision)"
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
               {symbols.map((sym) => (
                 <div
                   key={sym.id}
-                  className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-4 text-center dark:border-slate-800 dark:bg-[#141c2b]"
+                  className="hmi-panel flex flex-col items-center p-4 text-center"
                 >
                   <div
                     className="flex h-24 w-24 items-center justify-center"
                     dangerouslySetInnerHTML={{ __html: sym.svg }}
                   />
-                  <div className="mt-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="mt-2 text-xs font-bold">
                     {lang === "pt" ? sym.name_pt : sym.name_en}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-slate-500">
+                  <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[10px]">
                     {sym.category} · {sym.license}
                   </div>
                 </div>
@@ -320,41 +355,36 @@ export function ToolsView({
 
         {tab === "activity" && (
           <div className="mx-auto max-w-4xl space-y-6">
-            <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#141c2b]">
-              <h2 className="flex items-center gap-2 text-sm font-semibold">
-                <Activity className="h-4 w-4 text-sky-500" />
+            <div className="hmi-panel p-5">
+              <h2 className="flex items-center gap-2 text-sm font-bold">
+                <Activity style={{ color: "var(--hmi-teal)" }} className="h-4 w-4" />
                 {tr(lang, "Registro de Atividade da Sessão", "Session Activity Log")}
               </h2>
-              <div className="mt-3 max-h-56 space-y-1.5 overflow-y-auto font-mono-tech text-[11px] text-slate-600 dark:text-slate-300">
+              <div className="mt-3 max-h-56 space-y-1.5 overflow-y-auto font-mono-tech text-[11px]">
                 {[...snapshot.events].reverse().map((ev, i) => (
-                  <div
-                    key={i}
-                    className="rounded bg-slate-50 px-2.5 py-1.5 dark:bg-slate-900/60"
-                  >
+                  <div key={i} className="hmi-subtle px-2.5 py-1.5">
                     {ev}
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#141c2b]">
-              <h2 className="flex items-center gap-2 text-sm font-semibold">
-                <BookOpen className="h-4 w-4 text-emerald-500" />
+            <div className="hmi-panel p-5">
+              <h2 className="flex items-center gap-2 text-sm font-bold">
+                <BookOpen style={{ color: "var(--hmi-emerald)" }} className="h-4 w-4" />
                 {tr(lang, "Sobre o PID2HMI & Créditos de Terceiros", "About PID2HMI & Third-Party Credits")}
               </h2>
               <div className="mt-3 space-y-2 text-xs">
                 {credits.map((c) => (
-                  <div
-                    key={c.name}
-                    className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-900/60"
-                  >
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      {c.name}
-                    </span>{" "}
-                    <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono-tech text-[10px] dark:bg-slate-800">
-                      {c.license}
+                  <div key={c.name} className="hmi-subtle px-3 py-2">
+                    <span className="font-bold">{c.name}</span>{" "}
+                    <span
+                      style={{ color: "var(--hmi-teal)" }}
+                      className="font-mono-tech text-[10.5px] font-semibold"
+                    >
+                      ({c.license})
                     </span>
-                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <p style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[11px]">
                       {c.description}
                     </p>
                   </div>

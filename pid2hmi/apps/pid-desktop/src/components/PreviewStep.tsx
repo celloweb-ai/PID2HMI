@@ -508,10 +508,10 @@ export function PreviewStep({
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
           <Eye className="h-6 w-6" />
         </div>
-        <h2 className="mt-4 text-base font-semibold text-slate-900 dark:text-slate-100">
+        <h2 style={{ color: "var(--hmi-text)" }} className="mt-4 text-base font-bold">
           {tr(lang, "Nenhum arquivo aberto na prévia", "No file loaded in preview")}
         </h2>
-        <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
+        <p style={{ color: "var(--hmi-muted)" }} className="mt-1 max-w-md text-xs">
           {tr(
             lang,
             "Arraste ou selecione um PDF, DXF, DWG ou imagem P&ID para visualizar o arquivo original com os tags sobrepostos, ou carregue a fixture golden PBE-1210B.",
@@ -522,7 +522,7 @@ export function PreviewStep({
           <button
             type="button"
             onClick={() => onNavigate("import")}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+            className="hmi-btn hmi-btn-teal h-9 px-4 text-xs"
           >
             {tr(lang, "Abrir arquivo", "Open file")}
             <ArrowRight className="h-3.5 w-3.5" />
@@ -532,9 +532,9 @@ export function PreviewStep({
             onClick={() => {
               void onLoadPbeDemo().then(() => setViewMode("experion4k"));
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="hmi-btn h-9 px-4 text-xs"
           >
-            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+            <Sparkles style={{ color: "var(--hmi-violet)" }} className="h-3.5 w-3.5" />
             {tr(lang, "Preview Experion 4K (PBE-1210B)", "Experion 4K Preview (PBE-1210B)")}
           </button>
         </div>
@@ -568,26 +568,35 @@ export function PreviewStep({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800/80 dark:bg-[#0f1623]">
+      {/* Toolbar (matching HMI-Migration-Tool step2_crop / step3_review header bar) */}
+      <div
+        style={{
+          backgroundColor: "var(--hmi-panel)",
+          borderBottom: "1px solid var(--hmi-border)",
+        }}
+        className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2"
+      >
         <div className="flex flex-wrap items-center gap-2">
-          {/* Zoom Controls */}
-          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-900">
+          {/* Zoom Controls (- 100% + Ajustar) */}
+          <div className="inline-flex items-center gap-1">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.25, Number((z / 1.25).toFixed(2))))}
-              className="rounded p-1.5 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+              className="hmi-btn h-7 w-7 p-0"
               title="Zoom -"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
-            <span className="font-mono-tech min-w-[3rem] text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <span
+              style={{ color: "var(--hmi-muted)" }}
+              className="font-mono-tech min-w-[3rem] text-center text-[11.5px] font-semibold"
+            >
               {Math.round(zoom * 100)}%
             </span>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(8, Number((z * 1.25).toFixed(2))))}
-              className="rounded p-1.5 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+              className="hmi-btn h-7 w-7 p-0"
               title="Zoom +"
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -598,15 +607,18 @@ export function PreviewStep({
                 setZoom(1);
                 setPan({ x: 0, y: 0 });
               }}
-              className="rounded p-1.5 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+              className="hmi-btn h-7 px-2.5 text-[11px]"
               title={tr(lang, "Ajustar à tela", "Reset view")}
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="h-3 w-3" />
+              <span>{tr(lang, "Ajustar", "Fit")}</span>
             </button>
           </div>
 
+          <span style={{ backgroundColor: "var(--hmi-border)" }} className="h-5 w-px" />
+
           {/* View Mode Switcher (Original + Tags / Original Only / Experion 4K PI Vision) */}
-          <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-[11px] dark:bg-slate-900">
+          <div className="inline-flex items-center gap-1 text-[11.5px]">
             {(
               [
                 ...(hasSource
@@ -622,10 +634,12 @@ export function PreviewStep({
                 key={mode}
                 type="button"
                 onClick={() => setViewMode(mode)}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                className={`hmi-btn h-7 px-2.5 text-[11.5px] ${
                   viewMode === mode
-                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
-                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                    ? mode === "experion4k"
+                      ? "hmi-btn-violet"
+                      : "hmi-btn-teal"
+                    : ""
                 }`}
               >
                 {label}
@@ -636,14 +650,14 @@ export function PreviewStep({
           {/* Experion 4K PI Vision Audit & Overlay Controls */}
           {isExperionMode && (
             <>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+              <label className="hmi-btn h-7 cursor-pointer px-2.5 text-[11px]">
                 <input
                   type="checkbox"
                   checked={experionAcceptedOnly}
                   onChange={(e) => setExperionAcceptedOnly(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-sky-500"
+                  className="h-3.5 w-3.5 rounded accent-[var(--hmi-teal-btn)]"
                 />
-                {tr(lang, "Somente aceitos", "Accepted only")}
+                <span>{tr(lang, "Somente aceitos", "Accepted only")}</span>
               </label>
 
               {experionPreview && (
@@ -651,10 +665,8 @@ export function PreviewStep({
                   <button
                     type="button"
                     onClick={() => setShowOverlayGuides((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
-                      showOverlayGuides
-                        ? "border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300"
-                        : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    className={`hmi-btn h-7 px-2.5 text-[11px] ${
+                      showOverlayGuides ? "hmi-btn-teal" : ""
                     }`}
                     title={tr(
                       lang,
@@ -663,7 +675,7 @@ export function PreviewStep({
                     )}
                   >
                     <Crosshair className="h-3.5 w-3.5" />
-                    {tr(lang, "Guias PI Vision", "PI Vision Guides")}
+                    <span>{tr(lang, "Guias PI Vision", "PI Vision Guides")}</span>
                   </button>
 
                   <button
@@ -671,10 +683,15 @@ export function PreviewStep({
                     onClick={() => {
                       if (hasOverlaps) setShowOverlapDetails((v) => !v);
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-mono-tech text-[11px] font-semibold ${
-                      hasOverlaps
-                        ? "cursor-pointer bg-amber-500/20 text-amber-800 hover:bg-amber-500/30 dark:text-amber-300"
-                        : "cursor-default bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    style={{
+                      backgroundColor: hasOverlaps
+                        ? "var(--hmi-warning-soft)"
+                        : "var(--hmi-success-bg)",
+                      color: hasOverlaps ? "var(--hmi-warning)" : "var(--hmi-emerald)",
+                      borderColor: hasOverlaps ? "var(--hmi-warning)" : "var(--hmi-emerald)",
+                    }}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 font-mono-tech text-[11px] font-bold ${
+                      hasOverlaps ? "cursor-pointer" : "cursor-default"
                     }`}
                   >
                     {experionPreview.overlay_manifest.canvas_width}×
@@ -689,7 +706,10 @@ export function PreviewStep({
 
           {/* Opacity Slider when Original is visible */}
           {showSourceLayer && (
-            <label className="hidden items-center gap-1.5 text-[11px] text-slate-500 xl:inline-flex dark:text-slate-400">
+            <label
+              style={{ color: "var(--hmi-muted)" }}
+              className="hidden items-center gap-1.5 text-[11px] xl:inline-flex"
+            >
               <span>{tr(lang, "Fundo", "Backdrop")}</span>
               <input
                 type="range"
@@ -697,7 +717,7 @@ export function PreviewStep({
                 max={100}
                 value={Math.round(backdropOpacity * 100)}
                 onChange={(e) => setBackdropOpacity(Number(e.target.value) / 100)}
-                className="w-20 accent-sky-500"
+                className="w-20 accent-[var(--hmi-teal-btn)]"
               />
             </label>
           )}
@@ -706,12 +726,12 @@ export function PreviewStep({
           {!isExperionMode &&
             sourcePreview.kind === "pdf_document" &&
             sourcePreview.page_count > 1 && (
-              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900">
+              <div className="inline-flex items-center gap-1 text-[11px]">
                 <button
                   type="button"
                   disabled={pdfPage <= 1}
                   onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
-                  className="rounded p-1 hover:bg-white disabled:opacity-35 dark:hover:bg-slate-800"
+                  className="hmi-btn h-7 w-7 p-0"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
@@ -722,7 +742,7 @@ export function PreviewStep({
                   type="button"
                   disabled={pdfPage >= sourcePreview.page_count}
                   onClick={() => setPdfPage((p) => Math.min(sourcePreview.page_count, p + 1))}
-                  className="rounded p-1 hover:bg-white disabled:opacity-35 dark:hover:bg-slate-800"
+                  className="hmi-btn h-7 w-7 p-0"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
@@ -736,7 +756,7 @@ export function PreviewStep({
               type="button"
               disabled={ocrBusy}
               onClick={() => void runTiledOcr(pdfDoc, [pdfPage], false)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:opacity-60 dark:text-sky-300"
+              className="hmi-btn hmi-btn-teal h-7 px-3 text-[11.5px]"
               title={tr(
                 lang,
                 "Executa OCR nativo em alta resolução (recortes sobrepostos) na página atual para ler texto CAD SHX traçado ou escaneado",
@@ -755,28 +775,32 @@ export function PreviewStep({
           )}
 
           {!isExperionMode && sourceBadge && (
-            <span className="hidden items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 font-mono-tech text-[11px] text-slate-600 lg:inline-flex dark:bg-slate-800/80 dark:text-slate-300">
-              <sourceBadge.icon className="h-3.5 w-3.5 text-sky-500" />
+            <span
+              style={{
+                backgroundColor: "var(--hmi-subtle)",
+                color: "var(--hmi-muted)",
+                borderColor: "var(--hmi-border)",
+              }}
+              className="hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono-tech text-[11px] lg:inline-flex"
+            >
+              <sourceBadge.icon style={{ color: "var(--hmi-teal)" }} className="h-3.5 w-3.5" />
               <span className="max-w-52 truncate">{sourceBadge.label}</span>
             </span>
           )}
-
-          <button
-            type="button"
-            onClick={() => onNavigate("export")}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
-          >
-            {tr(lang, "Exportar", "Export")}
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
         </div>
       </div>
 
       {/* Golden Demo Banner in Experion 4K Mode */}
       {isExperionMode && experionPreview?.is_golden_demo && !snapshot.has_experion_model && (
-        <div className="flex items-center justify-between gap-3 border-b border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-xs text-sky-900 dark:text-sky-200">
+        <div
+          style={{
+            backgroundColor: "var(--hmi-teal-soft)",
+            borderBottom: "1px solid var(--hmi-border)",
+          }}
+          className="flex items-center justify-between gap-3 px-4 py-1.5 text-xs"
+        >
           <div className="flex items-center gap-2">
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+            <Sparkles style={{ color: "var(--hmi-warning)" }} className="h-3.5 w-3.5 shrink-0" />
             <span>
               {tr(
                 lang,
@@ -788,7 +812,8 @@ export function PreviewStep({
           <button
             type="button"
             onClick={() => onNavigate("import")}
-            className="shrink-0 font-semibold text-sky-700 hover:underline dark:text-sky-300"
+            style={{ color: "var(--hmi-teal)" }}
+            className="shrink-0 font-bold hover:underline"
           >
             {tr(lang, "Importar P&ID", "Import P&ID")}
           </button>
@@ -797,9 +822,16 @@ export function PreviewStep({
 
       {/* Expandable Residual Overlap Auditor Drawer */}
       {isExperionMode && showOverlapDetails && hasOverlaps && (
-        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+        <div
+          style={{
+            backgroundColor: "var(--hmi-warning-soft)",
+            borderBottom: "1px solid var(--hmi-warning)",
+            color: "var(--hmi-warning)",
+          }}
+          className="px-4 py-2 text-xs"
+        >
           <div className="flex items-center justify-between">
-            <span className="font-semibold">
+            <span className="font-bold">
               {tr(
                 lang,
                 `Auditoria de colisões residuais (${residualOverlaps.length}):`,
@@ -809,7 +841,7 @@ export function PreviewStep({
             <button
               type="button"
               onClick={() => setShowOverlapDetails(false)}
-              className="rounded p-0.5 hover:bg-amber-500/20"
+              className="rounded p-0.5 hover:bg-black/10"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -818,7 +850,11 @@ export function PreviewStep({
             {residualOverlaps.map((ov, idx) => (
               <span
                 key={idx}
-                className="rounded border border-amber-500/30 bg-white/70 px-2 py-0.5 dark:bg-slate-900/70"
+                style={{
+                  backgroundColor: "var(--hmi-panel)",
+                  borderColor: "var(--hmi-warning)",
+                }}
+                className="rounded border px-2 py-0.5"
               >
                 {ov.a_id} ∩ {ov.b_id} ({Math.round(ov.area_px2)} px²)
               </span>
@@ -829,8 +865,14 @@ export function PreviewStep({
 
       {/* Layer Chips Strip (only when multiple layers exist in Original + Tags view) */}
       {preview.layers.length > 1 && showOverlayLayer && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/80 px-4 py-1.5 text-[11px] dark:border-slate-800/80 dark:bg-[#0d1420]">
-          <Layers className="h-3.5 w-3.5 text-slate-400" />
+        <div
+          style={{
+            backgroundColor: "var(--hmi-subtle)",
+            borderBottom: "1px solid var(--hmi-border)",
+          }}
+          className="flex flex-wrap items-center gap-1.5 px-4 py-1.5 text-[11px]"
+        >
+          <Layers style={{ color: "var(--hmi-muted)" }} className="h-3.5 w-3.5" />
           {preview.layers.map((layer) => {
             const hidden = Boolean(hiddenLayers[layer]);
             return (
@@ -838,11 +880,7 @@ export function PreviewStep({
                 key={layer}
                 type="button"
                 onClick={() => toggleLayer(layer)}
-                className={`rounded border px-2 py-0.5 font-medium transition ${
-                  hidden
-                    ? "border-slate-200 text-slate-400 line-through dark:border-slate-800"
-                    : "border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                }`}
+                className={`hmi-btn h-6 px-2 text-[11px] ${hidden ? "line-through opacity-55" : ""}`}
               >
                 {layer}
               </button>
@@ -853,9 +891,15 @@ export function PreviewStep({
 
       {/* Hybrid SHX / Outlined / Scanned PDF Diagnostic Banner */}
       {!isExperionMode && hasPdfDiagWarning && pdfDiag && !dismissDiagBanner && (
-        <div className="flex items-start justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+        <div
+          style={{
+            backgroundColor: "var(--hmi-warning-soft)",
+            borderBottom: "1px solid var(--hmi-warning)",
+          }}
+          className="flex items-start justify-between gap-3 px-4 py-2 text-xs"
+        >
           <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            <AlertTriangle style={{ color: "var(--hmi-warning)" }} className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
               <p className="font-semibold">
                 {pdfDiag.hybrid_outlined_pages.length > 0
@@ -876,7 +920,7 @@ export function PreviewStep({
                         "Scanned / image page detected in this PDF"
                       )}
               </p>
-              <p className="mt-0.5 text-[11px] opacity-90">
+              <p style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[11px]">
                 {tr(
                   lang,
                   "Parte dos instrumentos foi desenhada em fonte CAD SHX convertida em curvas (sem camada de texto pesquisável). Clique em «Ler via OCR» para extrair automaticamente os tags em alta resolução, ou importe o DXF/DWG original.",
@@ -891,22 +935,24 @@ export function PreviewStep({
                 type="button"
                 disabled={ocrBusy}
                 onClick={() => void runTiledOcr(pdfDoc, [pdfPage], false)}
-                className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-500 disabled:opacity-60"
+                className="hmi-btn hmi-btn-teal h-7 px-2.5 text-[11px]"
               >
                 {ocrBusy ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <ScanText className="h-3 w-3" />
                 )}
-                {ocrBusy
-                  ? tr(lang, "Processando OCR…", "Running OCR…")
-                  : tr(lang, "Ler via OCR", "Run OCR")}
+                <span>
+                  {ocrBusy
+                    ? tr(lang, "Processando OCR…", "Running OCR…")
+                    : tr(lang, "Ler via OCR", "Run OCR")}
+                </span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setDismissDiagBanner(true)}
-              className="rounded p-1 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+              className="rounded p-1 hover:bg-black/10"
               title={tr(lang, "Fechar aviso", "Dismiss notice")}
             >
               <X className="h-3.5 w-3.5" />
@@ -915,16 +961,17 @@ export function PreviewStep({
         </div>
       )}
 
-      {/* Interactive Document + Overlay Viewport */}
+      {/* Interactive Document + Overlay Viewport (exact HMI-Migration-Tool --hmi-canvas backdrop) */}
       <div
         ref={viewportRef}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
+        style={{ backgroundColor: "var(--hmi-canvas)" }}
         className={`relative flex flex-1 items-center justify-center overflow-hidden select-none ${
           dragging ? "cursor-grabbing" : "cursor-grab"
-        } ${dark ? "bg-[#0a0f18]" : "bg-[#dde3ea]"}`}
+        }`}
       >
         {/* Unified Zoom/Pan Stage preserving exact aspect ratio of the document */}
         <div
@@ -1281,7 +1328,10 @@ export function PreviewStep({
 
         {/* PDF Loading / Error Status */}
         {!isExperionMode && pdfRendering && (
-          <div className="pointer-events-none absolute top-4 right-4 rounded-lg bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-sky-300 shadow">
+          <div
+            style={{ backgroundColor: "var(--hmi-header-top)", color: "var(--hmi-teal)" }}
+            className="pointer-events-none absolute top-4 right-4 rounded-lg px-3 py-1.5 text-xs font-semibold shadow"
+          >
             {tr(lang, "Renderizando PDF…", "Rendering PDF…")}
           </div>
         )}
@@ -1293,17 +1343,26 @@ export function PreviewStep({
 
         {/* Legend Pill */}
         {showOverlayLayer && preview.items.length > 0 && (
-          <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-3 rounded-lg border border-slate-300/60 bg-white/90 px-3 py-1.5 text-[11px] text-slate-600 shadow-xs backdrop-blur dark:border-slate-700/80 dark:bg-slate-900/90 dark:text-slate-300">
+          <div className="hmi-panel pointer-events-none absolute left-4 top-4 flex items-center gap-3 px-3 py-1.5 text-[11px] shadow-xs">
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+              <span
+                style={{ backgroundColor: "var(--hmi-emerald)" }}
+                className="h-2.5 w-2.5 rounded-full"
+              />
               {tr(lang, "Pronto", "Ready")}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+              <span
+                style={{ backgroundColor: "var(--hmi-warning)" }}
+                className="h-2.5 w-2.5 rounded-full"
+              />
               {tr(lang, "Revisar", "Review")}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
+              <span
+                style={{ backgroundColor: "var(--hmi-danger)" }}
+                className="h-2.5 w-2.5 rounded-full"
+              />
               {tr(lang, "Rejeitado", "Rejected")}
             </span>
           </div>
@@ -1311,26 +1370,30 @@ export function PreviewStep({
 
         {/* Floating Selection Inspector (only in Original + Tags / Source view) */}
         {!isExperionMode && selected && selectedIndex !== null && (
-          <div className="absolute bottom-4 left-4 right-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 px-4 py-3 shadow-lg backdrop-blur dark:border-slate-700/80 dark:bg-[#111927]/95">
+          <div className="hmi-panel absolute bottom-4 left-4 right-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3 shadow-lg">
             <div className="flex flex-wrap items-center gap-3 text-xs">
-              <span className="font-mono-tech text-sm font-bold text-slate-900 dark:text-slate-50">
-                {selected.tag}
-              </span>
+              <span className="font-mono-tech text-sm font-bold">{selected.tag}</span>
               {selected.function && (
-                <span className="font-mono-tech rounded bg-sky-500/12 px-2 py-0.5 text-sky-700 dark:text-sky-300">
+                <span
+                  style={{ backgroundColor: "var(--hmi-teal-soft)", color: "var(--hmi-teal)" }}
+                  className="font-mono-tech rounded px-2 py-0.5 font-semibold"
+                >
                   → {selected.function}
                 </span>
               )}
               {selected.unit && (
-                <span className="font-mono-tech rounded bg-emerald-500/12 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+                <span
+                  style={{ backgroundColor: "var(--hmi-success-bg)", color: "var(--hmi-emerald)" }}
+                  className="font-mono-tech rounded px-2 py-0.5 font-semibold"
+                >
                   {selected.unit}
                 </span>
               )}
-              <span className="text-slate-500 dark:text-slate-400">
+              <span style={{ color: "var(--hmi-muted)" }}>
                 {decisionLabel(lang, selected.decision)}
               </span>
               {selected.description && (
-                <span className="text-slate-600 dark:text-slate-300">· {selected.description}</span>
+                <span style={{ color: "var(--hmi-muted)" }}>· {selected.description}</span>
               )}
             </div>
 
@@ -1346,10 +1409,10 @@ export function PreviewStep({
                     decision: "accepted",
                   })
                 }
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                className="hmi-btn hmi-btn-emerald h-7 px-2.5 text-xs"
               >
                 <Check className="h-3.5 w-3.5" />
-                {tr(lang, "Aceitar", "Accept")}
+                <span>{tr(lang, "Aceitar", "Accept")}</span>
               </button>
               <button
                 type="button"
@@ -1362,18 +1425,18 @@ export function PreviewStep({
                     decision: "rejected",
                   })
                 }
-                className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-500/20 dark:text-red-300"
+                className="hmi-btn hmi-btn-danger h-7 px-2.5 text-xs"
               >
                 <X className="h-3.5 w-3.5" />
-                {tr(lang, "Rejeitar", "Reject")}
+                <span>{tr(lang, "Rejeitar", "Reject")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate("review")}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="hmi-btn h-7 px-2.5 text-xs"
               >
                 <Edit3 className="h-3.5 w-3.5" />
-                {tr(lang, "Editar", "Edit")}
+                <span>{tr(lang, "Editar", "Edit")}</span>
               </button>
             </div>
           </div>
