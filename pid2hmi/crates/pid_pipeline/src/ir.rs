@@ -65,6 +65,7 @@ pub enum EquipmentKind {
     CentrifugalPump,
     DuplexFilter,
     VerticalVessel,
+    HorizontalVessel,
     HeatExchanger,
     Compressor,
     Generic,
@@ -452,6 +453,15 @@ fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind>
         || desc_up.contains("DRUM")
         || desc_up.contains("TANK")
     {
+        if !desc_up.contains("VERTICAL")
+            && (desc_up.contains("HORIZONTAL")
+                || desc_up.contains("STORAGE")
+                || desc_up.contains("SURGE")
+                || desc_up.contains("RECEIVER")
+                || desc_up.contains("TANK"))
+        {
+            return Some(EquipmentKind::HorizontalVessel);
+        }
         return Some(EquipmentKind::VerticalVessel);
     }
     if matches!(prefix, "R" | "RX" | "B" | "M" | "EQ") {
@@ -470,6 +480,7 @@ fn equipment_subtitle(kind: EquipmentKind, desc: &str) -> String {
         EquipmentKind::Compressor => "PROCESS COMPRESSOR".to_string(),
         EquipmentKind::HeatExchanger => "SHELL & TUBE EXCHANGER".to_string(),
         EquipmentKind::VerticalVessel => "PROCESS VESSEL".to_string(),
+        EquipmentKind::HorizontalVessel => "HORIZONTAL STORAGE VESSEL".to_string(),
         EquipmentKind::DuplexFilter => "DUPLEX STRAINER / FILTER".to_string(),
         EquipmentKind::Generic => "PROCESS EQUIPMENT".to_string(),
     }
@@ -836,7 +847,11 @@ pub fn model_from_simple_instruments(
                 EquipmentKind::CentrifugalPump | EquipmentKind::Compressor
             );
             let zone_hint = match eq_kind {
-                EquipmentKind::VerticalVessel if !detected_equipment.is_empty() => ZoneHint::TopMid,
+                EquipmentKind::VerticalVessel | EquipmentKind::HorizontalVessel
+                    if !detected_equipment.is_empty() =>
+                {
+                    ZoneHint::TopMid
+                }
                 _ => ZoneHint::MainProcess,
             };
             detected_equipment.push(EquipmentNode {

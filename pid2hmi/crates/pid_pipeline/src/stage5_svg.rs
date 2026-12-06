@@ -722,6 +722,60 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 }
                 writeln!(svg, "    </g>").ok();
             }
+            EquipmentKind::HorizontalVessel => {
+                // Dedicated 2.5D metallic horizontal storage/separator drum with elliptical heads,
+                // vertical head weld seams, flanged top nozzles, and twin saddle supports.
+                let head_rx = (r.h * 0.34).min(42.0);
+                let seam_l = r.x + head_rx;
+                let seam_r = r.max_x() - head_rx;
+                let leg_l = r.x + r.w * 0.24;
+                let leg_r = r.max_x() - r.w * 0.24;
+                writeln!(
+                    svg,
+                    r##"    <g id="{gid}">
+      <rect x="{n1x:.1}" y="{ny:.1}" width="22" height="18" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.2"/>
+      <rect x="{n2x:.1}" y="{ny:.1}" width="22" height="18" fill="url(#metal-h)" stroke="#252B31" stroke-width="2.2"/>
+      <polygon points="{ll1:.1},{ly1:.1} {ll2:.1},{ly1:.1} {ll3:.1},{ly2:.1} {ll0:.1},{ly2:.1}" fill="#6F7880" stroke="#252B31" stroke-width="2.2"/>
+      <polygon points="{rl1:.1},{ly1:.1} {rl2:.1},{ly1:.1} {rl3:.1},{ly2:.1} {rl0:.1},{ly2:.1}" fill="#6F7880" stroke="#252B31" stroke-width="2.2"/>
+      <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="{rx:.1}" ry="{ry:.1}" fill="url(#metal-v)" stroke="#252B31" stroke-width="3"/>
+      <line x1="{sl:.1}" y1="{y:.1}" x2="{sl:.1}" y2="{ye:.1}" stroke="#596169" stroke-width="1.8"/>
+      <line x1="{sr:.1}" y1="{y:.1}" x2="{sr:.1}" y2="{ye:.1}" stroke="#596169" stroke-width="1.8"/>"##,
+                    gid = esc(&eq_gid),
+                    n1x = eq.suction_x - 11.0,
+                    n2x = eq.discharge_x - 11.0,
+                    ny = r.min_y() - 16.0,
+                    ll0 = leg_l - 18.0,
+                    ll1 = leg_l - 12.0,
+                    ll2 = leg_l + 12.0,
+                    ll3 = leg_l + 18.0,
+                    rl0 = leg_r - 18.0,
+                    rl1 = leg_r - 12.0,
+                    rl2 = leg_r + 12.0,
+                    rl3 = leg_r + 18.0,
+                    ly1 = r.max_y() - 6.0,
+                    ly2 = r.max_y() + 10.0,
+                    x = r.x,
+                    y = r.y,
+                    ye = r.max_y(),
+                    w = r.w,
+                    h = r.h,
+                    rx = head_rx,
+                    ry = r.h * 0.48,
+                    sl = seam_l,
+                    sr = seam_r,
+                )
+                .ok();
+                render_equipment_label(
+                    &mut svg,
+                    r,
+                    None,
+                    eq.text_rect,
+                    &eq.node.tag,
+                    &eq.node.subtitle,
+                    eq.node.is_primary,
+                );
+                writeln!(svg, "    </g>").ok();
+            }
             EquipmentKind::Generic => {
                 // Dedicated 2.5D metallic ISA-101 process unit block with flanged top nozzles
                 writeln!(
@@ -1045,19 +1099,29 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 }
             }
             ValveKind::ControlModulating { fail_mode, size } => {
-                let meta_lbl = if size.is_empty() {
-                    fail_mode.clone()
+                let fm_trim = fail_mode.trim();
+                let sz_trim = size.trim();
+                let (dome_txt, meta_lbl) = if fm_trim.chars().count() <= 3 {
+                    let meta = match (sz_trim.is_empty(), fm_trim.is_empty()) {
+                        (true, _) => String::new(),
+                        (false, true) => sz_trim.to_string(),
+                        (false, false) => format!("{sz_trim} {fm_trim}"),
+                    };
+                    (fm_trim.to_string(), meta)
                 } else {
-                    format!("{size} {fail_mode}")
+                    let meta = if sz_trim.is_empty() {
+                        fm_trim.to_string()
+                    } else {
+                        format!("{sz_trim} {fm_trim}")
+                    };
+                    (String::new(), meta)
                 };
                 writeln!(
                     svg,
                     r##"      <polygon points="{x1:.1},{y1:.1} {cx:.1},{cy:.1} {x1:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
       <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
       <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{dy:.1}" stroke="#252B31" stroke-width="3"/>
-      <path d="M {dx1:.1},{dy:.1} A 24,24 0 0 1 {dx2:.1},{dy:.1} Z" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{fm}</text>
-      <text x="{cx:.1}" y="{my:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="600" fill="#434B54">{meta}</text>"##,
+      <path d="M {dx1:.1},{dy:.1} A 24,24 0 0 1 {dx2:.1},{dy:.1} Z" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
                     x1 = cx - 24.0,
                     x2 = cx + 24.0,
                     y1 = cy - 16.0,
@@ -1067,13 +1131,30 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     dx1 = cx - 24.0,
                     dx2 = cx + 24.0,
                     dy = cy - 36.0,
-                    ft = cy - 44.0,
-                    my = cy - 68.0,
-                    font = FONT_STACK,
-                    fm = esc(fail_mode),
-                    meta = esc(&meta_lbl),
                 )
                 .ok();
+                if !dome_txt.is_empty() {
+                    writeln!(
+                        svg,
+                        r##"      <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{fm}</text>"##,
+                        cx = cx,
+                        ft = cy - 44.0,
+                        font = FONT_STACK,
+                        fm = esc(&dome_txt),
+                    )
+                    .ok();
+                }
+                if !meta_lbl.is_empty() {
+                    writeln!(
+                        svg,
+                        r##"      <text x="{cx:.1}" y="{my:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="600" fill="#434B54">{meta}</text>"##,
+                        cx = cx,
+                        my = cy - 68.0,
+                        font = FONT_STACK,
+                        meta = esc(&meta_lbl),
+                    )
+                    .ok();
+                }
 
                 if let Some(chip) = v.chip_rect {
                     // Empty PI Vision Valve Position numeric box + external '%' unit right of box
