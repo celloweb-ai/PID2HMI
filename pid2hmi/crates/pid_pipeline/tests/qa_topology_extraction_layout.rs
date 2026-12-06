@@ -1247,3 +1247,186 @@ fn neu_01_to_neu_04_neutrality_self_test_and_full_distributed_scan() {
         "NEU-01..NEU-04 neutrality violations found: {violations:#?}"
     );
 }
+
+#[test]
+fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression() {
+    use pid_pipeline::ir::{
+        AttachmentRef, ConnectorDirection, DisplayMetadata, EquipmentKind, EquipmentNode,
+        InstrumentNode, LaneHint, OffPageConnector, PipeClass, SignalEdge, ValveKind, ValveNode,
+        ZoneHint,
+    };
+
+    // Exercise all 5 findings from live horizontal storage vessel P&ID conversion:
+    // 1) EquipmentKind::HorizontalVessel geometry & offline classification
+    // 2) TopMid/FlareLine instrument clearing PSV + SET caption
+    // 3) ControlModulating with long fail_mode ("PY-101A") renders label once, not twice
+    // 4) Local field gauge clearing all Y_MAIN valves
+    // 5) Secondary left-side Inbound connector routed with an orthogonal auxiliary pipe
+    let model = HmiModel {
+        metadata: DisplayMetadata {
+            doc_number: "PID-REG-HV100".into(),
+            revision: "0".into(),
+            title: "HORIZONTAL STORAGE VESSEL REGRESSION".into(),
+            primary_tag: "V-100".into(),
+            module_code: "UNIT 100".into(),
+            project_name: "QA".into(),
+            equipment_rating: "ASME VIII".into(),
+        },
+        equipment: vec![EquipmentNode {
+            tag: "V-100".into(),
+            label: "HOT WATER STORAGE".into(),
+            subtitle: "HORIZONTAL STORAGE VESSEL".into(),
+            ref_doc: None,
+            kind: EquipmentKind::HorizontalVessel,
+            is_primary: true,
+            motor_tag: None,
+            motor_power: None,
+            nozzles: vec!["N1".into(), "N2".into()],
+            zone_hint: ZoneHint::MainProcess,
+        }],
+        valves: vec![
+            ValveNode {
+                tag: "V-1".into(),
+                kind: ValveKind::ManualIsolation,
+                line_ref: "HOT WATER".into(),
+                lane_hint: LaneHint::Main,
+                order: 1,
+                normal_state: Some("N.C.".into()),
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "V-2".into(),
+                kind: ValveKind::ManualIsolation,
+                line_ref: "TO USERS".into(),
+                lane_hint: LaneHint::Main,
+                order: 2,
+                normal_state: Some("N.C.".into()),
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "PV-101A".into(),
+                kind: ValveKind::ControlModulating {
+                    fail_mode: "PY-101A".into(),
+                    size: String::new(),
+                },
+                line_ref: "NITROGEN".into(),
+                lane_hint: LaneHint::Recycle,
+                order: 1,
+                normal_state: None,
+                spec_break: None,
+            },
+            ValveNode {
+                tag: "PSV-101".into(),
+                kind: ValveKind::PressureSafetyAngle {
+                    setpoint: "10 barg".into(),
+                    note: Some("RELIEF".into()),
+                },
+                line_ref: "VENT".into(),
+                lane_hint: LaneHint::Flare,
+                order: 1,
+                normal_state: None,
+                spec_break: None,
+            },
+        ],
+        instruments: vec![
+            InstrumentNode {
+                tag: "PIC-101".into(),
+                transmitter_tag: Some("PT-101".into()),
+                unit: "barg".into(),
+                alarms: vec!["PAH".into()],
+                is_psd: false,
+                is_local_gauge: false,
+                detail_note: None,
+                linked_to: Some("V-100".into()),
+                attached_to: AttachmentRef::FlareLine,
+                controls_valve: Some("PV-101A".into()),
+            },
+            InstrumentNode {
+                tag: "LG-2".into(),
+                transmitter_tag: None,
+                unit: String::new(),
+                alarms: vec![],
+                is_psd: false,
+                is_local_gauge: true,
+                detail_note: None,
+                linked_to: Some("V-100".into()),
+                attached_to: AttachmentRef::MainDischarge,
+                controls_valve: None,
+            },
+        ],
+        connectors: vec![
+            OffPageConnector {
+                direction: ConnectorDirection::Inbound,
+                title: "HOT WATER".into(),
+                line_number: "HW-100".into(),
+                sheet_ref: "IN".into(),
+                pipe_class: PipeClass::MainProcess,
+                lane_hint: LaneHint::Main,
+            },
+            OffPageConnector {
+                direction: ConnectorDirection::Inbound,
+                title: "NITROGEN".into(),
+                line_number: "N2-100".into(),
+                sheet_ref: "N2".into(),
+                pipe_class: PipeClass::AuxReliefLube,
+                lane_hint: LaneHint::Recycle,
+            },
+            OffPageConnector {
+                direction: ConnectorDirection::Outbound,
+                title: "TO USERS".into(),
+                line_number: "HW-OUT".into(),
+                sheet_ref: "OUT".into(),
+                pipe_class: PipeClass::MainProcess,
+                lane_hint: LaneHint::Main,
+            },
+        ],
+        control_signals: vec![SignalEdge {
+            from_tag: "PIC-101".into(),
+            to_tag: "PV-101A".into(),
+            label: "PY-101A".into(),
+            is_psd: false,
+        }],
+        ..Default::default()
+    };
+
+    let mut plan = compute_layout(&model);
+    let audit = resolve_collisions(&mut plan);
+    assert!(
+        audit.residual_overlaps.is_empty(),
+        "HorizontalVessel + PSV + FlareLine PIC + LG-2 must have 0 residual overlaps: {:?}",
+        audit.residual_overlaps
+    );
+    assert!(
+        plan.pipes.iter().any(|p| p.id == "pipe-aux-in-0"),
+        "Secondary inbound connector (NITROGEN) must receive an orthogonal inlet pipe"
+    );
+    assert!(
+        plan.equipment[0].body_rect.w > plan.equipment[0].body_rect.h,
+        "HorizontalVessel must render wider than tall"
+    );
+
+    let rendered = render_experion_4k_svg(&plan).expect("render HorizontalVessel SVG");
+    validate_svg_xml(&rendered.svg).expect("valid XML");
+    assert_eq!(
+        rendered.svg.matches(">PY-101A</text>").count(),
+        1,
+        "ControlModulating valve with long fail_mode must render 'PY-101A' once, never duplicated"
+    );
+
+    // Also verify offline classifier detects HorizontalVessel for storage tanks
+    let offline = model_from_simple_instruments(
+        "STORAGE",
+        None,
+        &[SimpleInstrumentInput {
+            tag: "V-100".into(),
+            function: "VESSEL".into(),
+            unit: String::new(),
+            description: "Hot Water Storage Vessel".into(),
+            alarms: vec![],
+            layer: "EQUIPMENT".into(),
+            x_norm: Some(0.5),
+            y_norm: Some(0.5),
+        }],
+    );
+    assert_eq!(offline.equipment[0].kind, EquipmentKind::HorizontalVessel);
+}

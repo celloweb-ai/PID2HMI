@@ -491,10 +491,10 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                     && !model.equipment.iter().any(|e| e.is_primary)));
         if is_this_primary {
             primary_placed = true;
-            let body_rect = if eq.kind == EquipmentKind::VerticalVessel {
-                Rect::new(1380.0, Y_EQUIP - 90.0, 140.0, 180.0)
-            } else {
-                Rect::new(1340.0, Y_EQUIP - 55.0, 220.0, 110.0)
+            let body_rect = match eq.kind {
+                EquipmentKind::VerticalVessel => Rect::new(1380.0, Y_EQUIP - 90.0, 140.0, 180.0),
+                EquipmentKind::HorizontalVessel => Rect::new(1310.0, Y_EQUIP - 62.0, 280.0, 124.0),
+                _ => Rect::new(1340.0, Y_EQUIP - 55.0, 220.0, 110.0),
             };
             let motor_rect = eq
                 .motor_tag
@@ -512,8 +512,13 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 60.0,
             );
 
-            primary_suction_x = body_rect.min_x() + 40.0;
-            primary_discharge_x = body_rect.max_x() - 40.0;
+            let nozzle_inset = if eq.kind == EquipmentKind::HorizontalVessel {
+                56.0
+            } else {
+                40.0
+            };
+            primary_suction_x = body_rect.min_x() + nozzle_inset;
+            primary_discharge_x = body_rect.max_x() - nozzle_inset;
             primary_motor_max_x = right_edge;
             primary_equip_text = text_rect;
             primary_pump_body = body_rect;
@@ -550,6 +555,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 .any(|p| !p.is_motor_panel && p.zone_hint == ZoneHint::TopMid);
             let (bw, bh) = match eq.kind {
                 EquipmentKind::VerticalVessel => (110.0, 200.0),
+                EquipmentKind::HorizontalVessel => (210.0, 96.0),
                 EquipmentKind::HeatExchanger => (180.0, 86.0),
                 EquipmentKind::CentrifugalPump | EquipmentKind::Compressor => (150.0, 86.0),
                 EquipmentKind::DuplexFilter => (136.0, 100.0),
@@ -966,9 +972,14 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         });
     }
 
-    // 5b. Top-mid instruments (multi-row grid cleanly clearing aux equipment & packages)
+    // 5b. Top-mid instruments (multi-row grid cleanly clearing aux equipment, PSV captions & packages)
+    let psv_clear_x = psv_x_opt
+        .map(|px| px + 215.0)
+        .unwrap_or(z_top_mid.min_x() + 28.0);
     let tm_start_x = if aux_vessel_rect.is_some() {
-        z_top_mid.min_x() + 365.0
+        (z_top_mid.min_x() + 365.0).max(psv_clear_x)
+    } else if psv_x_opt.is_some() {
+        psv_clear_x
     } else {
         z_top_mid.min_x() + 28.0
     };
@@ -977,6 +988,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     } else {
         z_top_mid.max_x() - 24.0
     };
+    let tm_start_y = if psv_x_opt.is_some() { 318.0 } else { 270.0 };
     let tm_cols = (((tm_end_x - tm_start_x) + 20.0) / (DATA_BOX_W + 20.0))
         .floor()
         .max(1.0) as usize;
@@ -984,8 +996,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         let col = i % tm_cols;
         let row = i / tm_cols;
         let x = tm_start_x + (col as f64) * (DATA_BOX_W + 20.0);
-        let y =
-            (270.0 + (row as f64) * (DATA_BOX_H + 22.0)).min(z_top_mid.max_y() - DATA_BOX_H - 16.0);
+        let y = (tm_start_y + (row as f64) * (DATA_BOX_H + 22.0))
+            .min(z_top_mid.max_y() - DATA_BOX_H - 16.0);
         let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
         inst_rect_by_tag.insert(inst.tag.clone(), rect);
         instruments.push(PlacedInstrument {
@@ -1054,28 +1066,41 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     }
 
     // 5e. Local field gauges (`PG`/`TG`/`LG`) on discharge pipe inside zone-main-process
-    // Expanded rect includes the tag rendered at gy - 26; wide spacing avoids overlap with multiple
-    // gauges AND avoids straddling vertical impulse lines of transmitters above Y_MAIN.
+    // Expanded rect includes the tag rendered at gy - 26; avoids vertical impulse lines AND
+    // all Y_MAIN valve bodies/actuators/labels so local gauges never overlap valves.
     let existing_main_tap_xs: Vec<f64> = instruments
         .iter()
         .flat_map(|i| i.tap_points.iter())
         .filter(|&&(_, ty)| (ty - Y_MAIN).abs() < 16.0)
         .map(|&(tx, _)| tx)
         .collect();
+    let main_valve_xs: Vec<f64> = valves
+        .iter()
+        .filter(|v| (v.cy - Y_MAIN).abs() < 16.0)
+        .map(|v| v.cx)
+        .collect();
     let mut gauge_x = z_main.max_x() - 56.0;
     for inst in &g_local_gauges {
         let tag_w = (estimate_text_width(&inst.tag, 14.0, true) + 12.0).max(52.0);
         let half_clear = tag_w * 0.5 + 16.0;
+        let valve_clear = tag_w * 0.5 + 56.0;
         let min_gx = (primary_discharge_x + 70.0).max(z_main.min_x() + tag_w * 0.5 + 18.0);
         let max_gx = z_main.max_x() - tag_w * 0.5 - 18.0;
         let mut gx = gauge_x.clamp(min_gx, max_gx);
-        for _ in 0..8 {
-            if let Some(&tap_x) = existing_main_tap_xs
+        for _ in 0..10 {
+            let blocking = existing_main_tap_xs
                 .iter()
                 .find(|&&tx| (gx - tx).abs() < half_clear)
-            {
-                let try_left = tap_x - half_clear - 6.0;
-                let try_right = tap_x + half_clear + 6.0;
+                .map(|&tx| (tx, half_clear))
+                .or_else(|| {
+                    main_valve_xs
+                        .iter()
+                        .find(|&&vx| (gx - vx).abs() < valve_clear)
+                        .map(|&vx| (vx, valve_clear))
+                });
+            if let Some((bx, clr)) = blocking {
+                let try_left = bx - clr - 6.0;
+                let try_right = bx + clr + 6.0;
                 if try_left >= min_gx {
                     gx = try_left;
                 } else if try_right <= max_gx {
@@ -1103,10 +1128,9 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     // 5f. Discharge-right instruments inside zone-discharge-drains (multi-row if > 5)
     let has_recycle_riser = !rec_valves.is_empty()
         || !rec_fe.is_empty()
-        || model
-            .connectors
-            .iter()
-            .any(|c| c.lane_hint == LaneHint::Recycle);
+        || model.connectors.iter().any(|c| {
+            c.lane_hint == LaneHint::Recycle && c.direction == ConnectorDirection::Outbound
+        });
     let dr_start_x = if has_recycle_riser && disch_fe.is_empty() {
         (recycle_tee_x + 36.0).max(z_disch.min_x() + 28.0)
     } else {
@@ -1206,11 +1230,42 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         Some((1775.0, Y_MAIN)),
     ));
 
+    // Secondary Inbound connectors (e.g., blanketing gas / auxiliary feeds on left):
+    // route cleanly at 90° from the connector tip into the suction header so no inbound connector floats unconnected.
+    for (idx, conn) in connectors
+        .iter()
+        .filter(|c| {
+            c.node.direction == ConnectorDirection::Inbound
+                && (c.anchor_point.1 - Y_MAIN).abs() > 16.0
+        })
+        .enumerate()
+    {
+        let cy = conn.anchor_point.1;
+        let tie_x = (primary_suction_x - 85.0 - (idx as f64) * 52.0)
+            .clamp(X_IN_END + 110.0, primary_suction_x - 42.0);
+        let aux_pts = route_manhattan(&[(X_IN_END, cy), (tie_x, cy), (tie_x, Y_MAIN)]);
+        let arrow_x = (X_IN_END + tie_x) * 0.5;
+        let label_txt = if conn.node.line_number.trim().is_empty() {
+            conn.node.title.clone()
+        } else {
+            conn.node.line_number.clone()
+        };
+        pipes.push(make_routed_pipe_above(
+            &format!("pipe-aux-in-{idx}"),
+            &label_txt,
+            conn.node.pipe_class,
+            conn.node.lane_hint,
+            aux_pts,
+            vec![(arrow_x, cy, 0.0)],
+            Some((arrow_x, cy - 22.0)),
+        ));
+    }
+
     // Recycle branch pipe: tee on discharge -> up to Y_RECYCLE -> X_OUT_START
     if model
         .connectors
         .iter()
-        .any(|c| c.lane_hint == LaneHint::Recycle)
+        .any(|c| c.lane_hint == LaneHint::Recycle && c.direction == ConnectorDirection::Outbound)
         || !rec_valves.is_empty()
     {
         let rec_in_ln = find_pipe_ln("recycle", LaneHint::Recycle);
