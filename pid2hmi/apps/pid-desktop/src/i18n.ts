@@ -18,6 +18,8 @@ export function sourceLabel(lang: Lang, src?: string): string {
           return "ISA-5.1";
         case "manual":
           return "Manual";
+        case "pbe_1210b_fixture":
+          return tr(lang, "Demo PBE-1210B", "PBE-1210B Demo");
         default:
           return p;
       }
@@ -33,5 +35,20 @@ export function decisionLabel(lang: Lang, decision: string): string {
       return tr(lang, "Rejeitado", "Rejected");
     default:
       return tr(lang, "Pendente", "Pending");
+  }
+}
+
+export function tagStatusLabel(lang: Lang, status: string): string {
+  switch (status.toLowerCase()) {
+    case "active":
+      return tr(lang, "Ativo", "Active");
+    case "inactive":
+      return tr(lang, "Inativo", "Inactive");
+    case "struck":
+      return tr(lang, "Cancelado", "Struck");
+    case "future":
+      return tr(lang, "Futuro", "Future");
+    default:
+      return status;
   }
 }

@@ -13,9 +13,16 @@ impl Exporter for SvgExporter {
 
     fn export_with_options(&self, model: &PidModel, options: &ExportOptions) -> Result<String> {
         let instruments = self.filtered_instruments(model, options);
+        for inst in &instruments {
+            anyhow::ensure!(
+                inst.x.is_finite() && inst.y.is_finite(),
+                "SVG: non-finite coordinates for {}",
+                inst.full_code()
+            );
+        }
         let mut svg = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\">");
         for inst in &instruments {
-            let code = inst.tag.full_code();
+            let code = escape_xml(&inst.tag.full_code());
             svg.push_str(&format!(
                 "<circle cx=\"{}\" cy=\"{}\" r=\"20\" fill=\"#EDEFF0\" stroke=\"#5E6A74\" stroke-width=\"2\" /> <text x=\"{}\" y=\"{}\" font-size=\"12\" fill=\"#2B3640\" font-weight=\"bold\">{}</text>",
                 inst.x, inst.y, inst.x, inst.y, code
@@ -23,7 +30,10 @@ impl Exporter for SvgExporter {
             if options.include_metadata && !inst.symbol.is_empty() {
                 svg.push_str(&format!(
                     " <title>Tag: {} | Simbolo: {} | Confianca: {:.2} | Origem: {}</title>",
-                    code, inst.symbol, inst.confidence, inst.origin
+                    code,
+                    escape_xml(&inst.symbol),
+                    inst.confidence,
+                    escape_xml(&inst.origin)
                 ));
             }
         }
@@ -352,5 +362,27 @@ mod tests {
         assert!(svg.contains("id=\"sym_FT_101\""));
         assert!(svg.contains("id=\"sym_PT_202\""));
         assert!(svg.contains("<desc>Tag=FT-101;Symbol=S26"));
+    }
+
+    #[test]
+    fn svg_exporter_escapes_xml_and_rejects_non_finite() {
+        let mut a = inst("FT-101", 10.0, 20.0);
+        a.symbol = "Valve <A&B>".into();
+        a.origin = "dxf\"1\"".into();
+        let svg = SvgExporter
+            .export_with_options(
+                &modelo(vec![a]),
+                &ExportOptions {
+                    include_metadata: true,
+                    ..Default::default()
+                },
+            )
+            .expect("svg ok");
+        assert!(svg.starts_with("<svg xmlns="));
+        assert!(svg.contains("Valve &lt;A&amp;B&gt;"));
+        assert!(svg.contains("dxf&quot;1&quot;"));
+
+        let bad = inst("PT-102", f64::NAN, 10.0);
+        assert!(SvgExporter.export(&modelo(vec![bad])).is_err());
     }
 }

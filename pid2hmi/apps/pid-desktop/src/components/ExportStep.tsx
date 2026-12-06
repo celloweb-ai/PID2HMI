@@ -29,7 +29,7 @@ interface ExportStepProps {
     acceptedOnly: boolean,
     vlmConfig: VlmConfigInput | null,
     pdfiumDir: string | null
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onLoadPbeDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
@@ -58,20 +58,32 @@ export function ExportStep({
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<PipelineProgress>("pid2hmi://pipeline-progress", (event) => {
-      setProgress(event.payload);
+      if (!disposed) setProgress(event.payload);
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, []);
 
   const { quality } = snapshot;
   const activeTarget = targets.find((t) => t.id === selectedTarget) ?? targets[0];
-  const exportCount = acceptedOnly ? quality.accepted : quality.total;
+  const includesRejectedWhenNotAcceptedOnly =
+    selectedTarget === "project_json" || selectedTarget === "conference_report";
+  const exportCount = acceptedOnly
+    ? quality.accepted
+    : includesRejectedWhenNotAcceptedOnly
+      ? quality.total
+      : Math.max(0, quality.total - quality.rejected);
   const isExperionTarget =
     selectedTarget === "experion_4k_pivision_zip" || selectedTarget === "experion_4k_svg";
 
@@ -94,7 +106,10 @@ export function ExportStep({
             timeout_secs: 90,
           }
         : null;
-    await onExportExperionZip(acceptedOnly, vlmCfg, pdfiumDir.trim() || null);
+    const completed = await onExportExperionZip(acceptedOnly, vlmCfg, pdfiumDir.trim() || null);
+    if (!completed) {
+      setProgress(null);
+    }
   };
 
   return (

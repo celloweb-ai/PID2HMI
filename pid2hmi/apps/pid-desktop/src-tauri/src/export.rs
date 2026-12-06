@@ -342,11 +342,29 @@ pub fn project_to_hmi_model(
 pub fn project_to_pid_model(project: &Project) -> PidModel {
     let mut model = PidModel::new();
     for inst in &project.instruments {
-        let tag = parse_tag(&inst.tag).unwrap_or_else(|_| IsaTag {
-            measured_variable: inst.tag.chars().take(1).collect(),
-            modifier: String::new(),
-            suffix: inst.tag.clone(),
-            raw: inst.tag.clone(),
+        let tag = parse_tag(&inst.tag).unwrap_or_else(|_| {
+            // Preserva intactos formatos industriais estendidos (`10-PI-1211-05`,
+            // `LG/LIT-3326-17`, `PSV-1211-04A/B`) sem duplicar o primeiro caractere.
+            let trimmed = inst.tag.trim();
+            if let Some((prefix, rest)) = trimmed.split_once('-') {
+                let mut chars = prefix.chars();
+                if let Some(first) = chars.next() {
+                    if first.is_ascii_alphabetic() && !rest.is_empty() {
+                        return IsaTag {
+                            measured_variable: first.to_string(),
+                            modifier: chars.collect(),
+                            suffix: rest.to_string(),
+                            raw: trimmed.to_string(),
+                        };
+                    }
+                }
+            }
+            IsaTag {
+                measured_variable: String::new(),
+                modifier: String::new(),
+                suffix: trimmed.to_string(),
+                raw: trimmed.to_string(),
+            }
         });
         let decision = match inst.decision.as_str() {
             "accepted" => Some(Decision::Aceito),
@@ -803,5 +821,70 @@ mod tests {
             build_artifacts(&project, ExportTarget::ProjectJson, true, true).expect("project json");
         assert_eq!(proj.len(), 1);
         assert!(proj[0].contents.contains("FPSO Topsides"));
+    }
+
+    #[test]
+    fn extended_industrial_tags_round_trip_without_prefix_corruption() {
+        let project = Project {
+            name: "Extended Tags".into(),
+            instruments: vec![
+                crate::domain::Instrument {
+                    tag: "10-PI-1211-05".into(),
+                    function: "PI".into(),
+                    unit: "barg".into(),
+                    description: String::new(),
+                    alarms: None,
+                    assignment_source: String::new(),
+                    decision: "accepted".into(),
+                    layer: "INSTRUMENTS".into(),
+                    handle: "H1".into(),
+                    x: Some(10.0),
+                    y: Some(20.0),
+                    pdf_sources: Vec::new(),
+                },
+                crate::domain::Instrument {
+                    tag: "LG/LIT-3326-17".into(),
+                    function: "LI".into(),
+                    unit: "%".into(),
+                    description: String::new(),
+                    alarms: None,
+                    assignment_source: String::new(),
+                    decision: "accepted".into(),
+                    layer: "INSTRUMENTS".into(),
+                    handle: "H2".into(),
+                    x: Some(30.0),
+                    y: Some(40.0),
+                    pdf_sources: Vec::new(),
+                },
+                crate::domain::Instrument {
+                    tag: "PSV-1211-04A/B".into(),
+                    function: "PSV".into(),
+                    unit: String::new(),
+                    description: String::new(),
+                    alarms: None,
+                    assignment_source: String::new(),
+                    decision: "accepted".into(),
+                    layer: "VALVES".into(),
+                    handle: "H3".into(),
+                    x: Some(50.0),
+                    y: Some(60.0),
+                    pdf_sources: Vec::new(),
+                },
+            ],
+        };
+
+        let model = project_to_pid_model(&project);
+        let codes: Vec<String> = model.instruments.iter().map(|i| i.full_code()).collect();
+        assert_eq!(
+            codes,
+            vec!["10-PI-1211-05", "LG/LIT-3326-17", "PSV-1211-04A/B"]
+        );
+
+        let pi = build_artifacts(&project, ExportTarget::PiVisionStatic, true, true).expect("pi");
+        assert!(pi[0].contents.contains("10-PI-1211-05"));
+        assert!(!pi[0].contents.contains("1-10-PI-1211-05"));
+        assert!(pi[0].contents.contains("LG/LIT-3326-17"));
+        assert!(!pi[0].contents.contains("L-LG/LIT-3326-17"));
+        assert!(pi[0].contents.contains("id=\"bg_LG_LIT-3326-17\""));
     }
 }

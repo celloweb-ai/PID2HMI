@@ -183,9 +183,24 @@ impl PiVisionExporter {
             String::from("tag,layer,symbol,x_orig,y_orig,svg_x,svg_y,confidence,origin\n");
         let mut json_items = Vec::with_capacity(instruments.len());
 
-        for (inst, (cx, cy)) in instruments.iter().zip(coords.iter()) {
+        for (idx, (inst, (cx, cy))) in instruments.iter().zip(coords.iter()).enumerate() {
             let tag = inst.full_code();
             let tag_xml = escape_xml(&tag);
+            let bg_id: String = tag
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let bg_id = if bg_id.is_empty() {
+                format!("item_{idx}")
+            } else {
+                bg_id
+            };
             let prefix = tag.split('-').next().unwrap_or("");
             let fill = if matches!(prefix, "SDV" | "BDV" | "ESDV" | "ESV" | "UZ") {
                 "#CECECE"
@@ -193,12 +208,11 @@ impl PiVisionExporter {
                 "#DCDCDC"
             };
             svg.push_str(&format!(
-                "<g id=\"bg_{}\">\
+                "<g id=\"bg_{bg_id}\">\
                  <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"20\" fill=\"{fill}\" stroke=\"#5F5F5F\" stroke-width=\"2\" />\
                  <line x1=\"{:.1}\" y1=\"{cy:.1}\" x2=\"{:.1}\" y2=\"{cy:.1}\" stroke=\"#5F5F5F\" stroke-width=\"1\" stroke-dasharray=\"4 3\" />\
                  <text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"Arial, 'Liberation Sans', sans-serif\" font-size=\"10\" font-weight=\"bold\" fill=\"#808080\">{tag_xml}</text>\
                  </g>\n",
-                escape_xml(&tag.replace(' ', "_")),
                 cx - 18.0,
                 cx + 18.0,
                 cy - 26.0

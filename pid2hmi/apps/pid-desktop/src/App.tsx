@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, isTauriRuntime } from "./api";
 import { tr, type Lang } from "./i18n";
@@ -190,6 +190,13 @@ export function App() {
     };
   }, [handleSmartImport, notify]);
 
+  const renameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
+    };
+  }, []);
+
   const runAction = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -213,13 +220,25 @@ export function App() {
           onRenameProject={(name) => {
             setSnapshot((prev) => ({ ...prev, project: { ...prev.project, name } }));
             if (isTauriRuntime()) {
-              void api.setProjectName(name).then(setSnapshot);
+              if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
+              renameTimerRef.current = setTimeout(() => {
+                void api
+                  .setProjectName(name)
+                  .then((updated) => {
+                    setSnapshot((prev) => ({
+                      ...updated,
+                      project: { ...updated.project, name: prev.project.name },
+                    }));
+                  })
+                  .catch((e) => notify("error", String(e)));
+              }, 350);
             }
           }}
           onUndo={() =>
             void runAction(async () => {
               const prev = await api.undoLastImport();
               setSnapshot(prev);
+              setSelectedIndex(null);
               notify("info", tr(lang, "Última alteração desfeita.", "Last change undone."));
             })
           }
@@ -255,7 +274,8 @@ export function App() {
                 if (isTauriRuntime()) {
                   void api
                     .setAutoAssignSettings(autoAssign, isaHeuristic, autoAccept, expandMultiple)
-                    .then(setSnapshot);
+                    .then(setSnapshot)
+                    .catch((e) => notify("error", String(e)));
                 }
               }}
               onNavigate={setNav}
@@ -354,6 +374,7 @@ export function App() {
                 });
               }}
               onExportExperionZip={async (acceptedOnly, vlmConfig, pdfiumDir) => {
+                let completed = false;
                 await runAction(async () => {
                   const summary = await api.exportExperionPipelineZip(
                     acceptedOnly,
@@ -361,10 +382,12 @@ export function App() {
                     pdfiumDir
                   );
                   if (summary) {
+                    completed = true;
                     setSnapshot(await api.getState());
                     notify("success", `${tr(lang, "Pacote 4K gerado", "4K bundle exported")}: ${summary}`);
                   }
                 });
+                return completed;
               }}
               onLoadPbeDemo={async () => {
                 await runAction(async () => {
@@ -419,7 +442,11 @@ export function App() {
               onCancelXlsx={async () => {
                 setPendingXlsx(null);
                 if (isTauriRuntime()) {
-                  await api.cancelXlsxImport();
+                  try {
+                    await api.cancelXlsxImport();
+                  } catch (e) {
+                    notify("error", String(e));
+                  }
                 }
               }}
               onUpsertTag={async (input: UpsertTagInput) => {

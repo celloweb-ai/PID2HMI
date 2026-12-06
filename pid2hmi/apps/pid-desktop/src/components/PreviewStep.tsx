@@ -89,6 +89,7 @@ export function PreviewStep({
   const [dismissDiagBanner, setDismissDiagBanner] = useState(false);
   const [experionPreview, setExperionPreview] = useState<ExperionPreviewDto | null>(null);
   const [experionLoading, setExperionLoading] = useState(false);
+  const [experionError, setExperionError] = useState<string | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<string | null>(null);
 
@@ -111,13 +112,17 @@ export function PreviewStep({
     if (viewMode !== "experion4k" || !isTauriRuntime()) return;
     let cancelled = false;
     setExperionLoading(true);
+    setExperionError(null);
     void api
       .renderExperion4kPreview(false, false)
       .then((dto) => {
         if (!cancelled) setExperionPreview(dto);
       })
-      .catch(() => {
-        if (!cancelled) setExperionPreview(null);
+      .catch((err) => {
+        if (!cancelled) {
+          setExperionPreview(null);
+          setExperionError(String(err));
+        }
       })
       .finally(() => {
         if (!cancelled) setExperionLoading(false);
@@ -125,7 +130,7 @@ export function PreviewStep({
     return () => {
       cancelled = true;
     };
-  }, [viewMode, snapshot.source_revision, snapshot.project.instruments.length]);
+  }, [viewMode, snapshot.source_revision, snapshot.project]);
 
   // If user selected a tag on another PDF page, switch to that page automatically!
   useEffect(() => {
@@ -333,6 +338,25 @@ export function PreviewStep({
     [pdfDoc, pdfPage, lang, onSnapshotUpdated, snapshot]
   );
 
+  // Keep latest callbacks/metadata in a ref so calling onSnapshotUpdated after Stage 1 (PDF.js)
+  // does not re-trigger and cancel Stage 2 (automatic tiled OCR) for the same source revision.
+  const autoAugmentCtxRef = useRef({
+    snapshot,
+    hasPdfDiagWarning,
+    pdfDiag,
+    lang,
+    onSnapshotUpdated,
+    runTiledOcr,
+  });
+  autoAugmentCtxRef.current = {
+    snapshot,
+    hasPdfDiagWarning,
+    pdfDiag,
+    lang,
+    onSnapshotUpdated,
+    runTiledOcr,
+  };
+
   // Automatic 2-stage augmentation when a PDF opens:
   // 1) PDF.js text + annotation layer (catches Form XObjects, CID/ToUnicode, indirect /Annots)
   // 2) Automatic offline tiled OCR on Windows 10/11 when outlined SHX / scanned / sparse tags detected
@@ -349,7 +373,7 @@ export function PreviewStep({
     let cancelled = false;
 
     void (async () => {
-      let totalTagsAfterVector = snapshot.project.instruments.length;
+      let totalTagsAfterVector = autoAugmentCtxRef.current.snapshot.project.instruments.length;
       try {
         const pages = await extractPdfJsPages(pdfDoc);
         if (cancelled) return;
@@ -359,10 +383,11 @@ export function PreviewStep({
           if (cancelled) return;
           totalTagsAfterVector = res.total_tags;
           if (res.added_tags > 0) {
-            onSnapshotUpdated(res.snapshot, {
+            const { lang: curLang, onSnapshotUpdated: emitSnapshot } = autoAugmentCtxRef.current;
+            emitSnapshot(res.snapshot, {
               kind: "success",
               text: tr(
-                lang,
+                curLang,
                 `Camada vetorial PDF.js: +${res.added_tags} tag(s) recuperado(s) (${res.total_tags} no total).`,
                 `PDF.js vector layer: +${res.added_tags} tag(s) recovered (${res.total_tags} total).`
               ),
@@ -374,38 +399,33 @@ export function PreviewStep({
       }
 
       if (cancelled) return;
+      const {
+        snapshot: curSnapshot,
+        hasPdfDiagWarning: curHasWarn,
+        pdfDiag: curDiag,
+        runTiledOcr: runOcr,
+      } = autoAugmentCtxRef.current;
       const needsAutoOcr =
-        snapshot.ocr_enabled && (hasPdfDiagWarning || totalTagsAfterVector < 5);
+        curSnapshot.ocr_enabled && (curHasWarn || totalTagsAfterVector < 5);
       if (needsAutoOcr) {
         const diagPages = [
-          ...(pdfDiag?.hybrid_outlined_pages ?? []),
-          ...(pdfDiag?.outlined_pages ?? []),
-          ...(pdfDiag?.scanned_pages ?? []),
+          ...(curDiag?.hybrid_outlined_pages ?? []),
+          ...(curDiag?.outlined_pages ?? []),
+          ...(curDiag?.scanned_pages ?? []),
         ];
         const uniquePages = Array.from(new Set(diagPages)).slice(0, 3);
         const targetPages =
           uniquePages.length > 0
             ? uniquePages
             : Array.from({ length: Math.min(2, pdfDoc.numPages) }, (_, i) => i + 1);
-        await runTiledOcr(pdfDoc, targetPages, true);
+        await runOcr(pdfDoc, targetPages, true);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [
-    sourcePreview.kind,
-    pdfDoc,
-    snapshot.source_revision,
-    snapshot.project.instruments.length,
-    snapshot.ocr_enabled,
-    hasPdfDiagWarning,
-    pdfDiag,
-    lang,
-    onSnapshotUpdated,
-    runTiledOcr,
-  ]);
+  }, [sourcePreview.kind, pdfDoc, snapshot.source_revision]);
 
   const selected =
     selectedIndex !== null ? snapshot.project.instruments[selectedIndex] ?? null : null;
@@ -781,6 +801,11 @@ export function PreviewStep({
                   draggable={false}
                   className="block h-full w-full rounded object-contain"
                 />
+              ) : experionError ? (
+                <div className="max-w-lg rounded-lg bg-red-950/90 px-4 py-2 text-xs text-red-100">
+                  {tr(lang, "Erro ao gerar SVG 4K: ", "Failed to generate 4K SVG: ")}
+                  {experionError}
+                </div>
               ) : (
                 <div className="rounded-lg bg-slate-900/80 px-4 py-2 text-xs text-slate-200">
                   {tr(

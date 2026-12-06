@@ -32,6 +32,9 @@ enum Commands {
         output: String,
         #[arg(short, long, default_value = "pivision")]
         target: String,
+        /// Exporta apenas instrumentos marcados como aceitos no modelo
+        #[arg(long, default_value_t = false)]
+        only_accepted: bool,
     },
     Report {
         #[arg(short, long)]
@@ -68,16 +71,35 @@ fn main() -> Result<()> {
             input,
             output,
             target,
+            only_accepted,
         } => {
-            let (modelo, ignoradas) = carregar_modelo(&input)?;
+            let (modelo, ignoradas) = if input.to_ascii_lowercase().ends_with(".json") {
+                let raw = std::fs::read_to_string(&input)?;
+                (serde_json::from_str::<PidModel>(&raw)?, 0)
+            } else {
+                carregar_modelo(&input)?
+            };
+            let options = hmi_core::ExportOptions {
+                only_accepted,
+                skip_rejected: true,
+                include_metadata: true,
+            };
             let texto = match target.as_str() {
-                "jointjs" => JointJsExporter::default().export(&modelo)?,
-                "svg" => hmi_export_svg::SvgExporter.export(&modelo)?,
-                "intouch" => hmi_export_svg::InTouchSvgExporter.export(&modelo)?,
-                "fuxa" => hmi_export_fuxa::FuxaExporter.export(&modelo)?,
-                "rapidscada" => hmi_export_rapidscada::MimExporter.export(&modelo)?,
-                "pivision" => hmi_export_pivision::PiVisionExporter.export(&modelo)?,
-                "dexpi" => pid_dexpi::DexpiExporter::default().export(&modelo)?,
+                "jointjs" => JointJsExporter::default().export_with_options(&modelo, &options)?,
+                "svg" => hmi_export_svg::SvgExporter.export_with_options(&modelo, &options)?,
+                "intouch" => {
+                    hmi_export_svg::InTouchSvgExporter.export_with_options(&modelo, &options)?
+                }
+                "fuxa" => hmi_export_fuxa::FuxaExporter.export_with_options(&modelo, &options)?,
+                "rapidscada" => {
+                    hmi_export_rapidscada::MimExporter.export_with_options(&modelo, &options)?
+                }
+                "pivision" => {
+                    hmi_export_pivision::PiVisionExporter.export_with_options(&modelo, &options)?
+                }
+                "dexpi" => {
+                    pid_dexpi::DexpiExporter::default().export_with_options(&modelo, &options)?
+                }
                 _ => anyhow::bail!("target nao suportado: {}", target),
             };
             std::fs::write(&output, texto)?;

@@ -66,7 +66,15 @@ impl TagParts {
 
 impl IsaTag {
     /// Codigo normalizado, sempre com hifen (ex.: `FQI-5`, `LI-3326-17`).
+    /// Quando a tag foi preservada em modo bruto (`measured_variable` e `modifier` vazios,
+    /// ex.: tag com prefixo de unidade `10-PI-1211-05`), devolve `raw` intacto.
     pub fn full_code(&self) -> String {
+        if self.measured_variable.is_empty() && self.modifier.is_empty() {
+            if !self.raw.is_empty() {
+                return self.raw.clone();
+            }
+            return self.suffix.clone();
+        }
         format!(
             "{}{}-{}",
             self.measured_variable, self.modifier, self.suffix

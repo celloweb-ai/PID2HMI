@@ -270,6 +270,28 @@ export function ImportStep({
                 "Mark cleanly resolved tags as Ready automatically (review exceptions only)"
               )}
             </label>
+
+            <label className="flex cursor-pointer items-center gap-2.5 text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={snapshot.expand_registry_multiple}
+                disabled={!snapshot.auto_assign_on_import}
+                onChange={(e) =>
+                  onToggleSettings(
+                    snapshot.auto_assign_on_import,
+                    snapshot.allow_isa_heuristic,
+                    snapshot.auto_accept_resolved,
+                    e.target.checked
+                  )
+                }
+                className="h-4 w-4 rounded accent-sky-500 disabled:opacity-40"
+              />
+              {tr(
+                lang,
+                "Expandir múltiplos pares função/unidade do Registro HMI automaticamente",
+                "Expand multiple HMI Registry function/unit pairs automatically"
+              )}
+            </label>
           </div>
         )}
       </div>

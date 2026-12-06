@@ -173,20 +173,35 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
             }
             for (_, p_rect) in &pinned {
                 if plan.instruments[i].rect.intersects(p_rect) {
-                    let try_up = p_rect.min_y() - plan.instruments[i].rect.h - 16.0;
+                    let cur = plan.instruments[i].rect;
+                    let try_up = p_rect.min_y() - cur.h - 16.0;
+                    let try_right = p_rect.max_x() + 18.0;
+                    let try_down = p_rect.max_y() + 16.0;
+                    let try_left = p_rect.min_x() - cur.w - 18.0;
+                    let mut moved = false;
                     if try_up > 136.0 {
                         plan.instruments[i].rect.y = try_up;
-                    } else {
-                        let try_right = p_rect.max_x() + 18.0;
-                        if try_right + plan.instruments[i].rect.w <= zmax {
-                            plan.instruments[i].rect.x = try_right;
-                        }
+                        moved = true;
+                    } else if try_right + cur.w <= zmax {
+                        plan.instruments[i].rect.x = try_right;
+                        moved = true;
+                    } else if try_down + cur.h < 2040.0 {
+                        plan.instruments[i].rect.y = try_down;
+                        moved = true;
+                    } else if try_left >= zmin {
+                        plan.instruments[i].rect.x = try_left;
+                        moved = true;
                     }
-                    changed_in_pass = true;
-                    resolved_count += 1;
+                    if moved {
+                        changed_in_pass = true;
+                        resolved_count += 1;
+                    }
                 }
             }
         }
+
+        // Re-anchor dashed signal endpoints attached to moved instrument boxes or nav packages
+        reanchor_moved_signals(plan);
 
         // Rebuild full occupied list including pinned items, instruments, valve tags, AND dashed signal traces
         let mut occupied: Vec<(String, Rect)> = collect_pinned_rects(plan);
@@ -303,11 +318,68 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         }
     }
 
+    reanchor_moved_signals(plan);
     let residual_overlaps = audit_overlaps(plan);
     LayoutAudit {
         iterations,
         resolved_count,
         residual_overlaps,
+    }
+}
+
+/// Keeps dashed signal start/end anchors attached to instruments or nav panels shifted in Stage 4
+/// while preserving 90° Manhattan elbow routing.
+fn reanchor_moved_signals(plan: &mut LayoutPlan) {
+    let inst_rects: std::collections::HashMap<String, Rect> = plan
+        .instruments
+        .iter()
+        .map(|i| (i.node.tag.clone(), i.rect))
+        .collect();
+    let nav_rects: std::collections::HashMap<String, Rect> = plan
+        .nav_packages
+        .iter()
+        .map(|p| (p.node.tag.clone(), p.rect))
+        .collect();
+
+    for sig in &mut plan.signals {
+        if sig.points.len() < 2 {
+            continue;
+        }
+        if let Some(src) = inst_rects.get(&sig.from_tag) {
+            let last = *sig.points.last().unwrap_or(&sig.points[0]);
+            let anchor_y = if last.1 < src.min_y() {
+                src.min_y()
+            } else {
+                src.max_y()
+            };
+            let new_start = (src.cx(), anchor_y);
+            let old_start = sig.points[0];
+            if (new_start.0 - old_start.0).abs() > 0.5 || (new_start.1 - old_start.1).abs() > 0.5 {
+                sig.points[0] = new_start;
+                if sig.points.len() >= 3 && (sig.points[1].0 - old_start.0).abs() < 1.0 {
+                    sig.points[1].0 = new_start.0;
+                }
+            }
+        }
+        if let Some(dst) = nav_rects.get(&sig.to_tag) {
+            let last_idx = sig.points.len() - 1;
+            let old_end = sig.points[last_idx];
+            if !dst
+                .expanded(2.0)
+                .intersects(&Rect::new(old_end.0 - 1.0, old_end.1 - 1.0, 2.0, 2.0))
+            {
+                let first = sig.points[0];
+                let new_end = if first.0 <= dst.min_x() {
+                    (dst.min_x(), dst.cy())
+                } else {
+                    (dst.cx(), dst.min_y())
+                };
+                sig.points[last_idx] = new_end;
+                if last_idx >= 2 && (sig.points[last_idx - 1].1 - old_end.1).abs() < 1.0 {
+                    sig.points[last_idx - 1].1 = new_end.1;
+                }
+            }
+        }
     }
 }
 
@@ -374,18 +446,23 @@ pub fn audit_overlaps(plan: &LayoutPlan) -> Vec<OverlapWarning> {
     for inst in &plan.instruments {
         items.push((format!("inst:{}", inst.node.tag), inst.rect));
     }
+    let mut floating_labels: Vec<(String, Rect)> = Vec::new();
     for v in &plan.valves {
         items.push((format!("valve-tag:{}", v.node.tag), v.label_rect));
         if let Some((_, _, sr)) = &v.state_label_pos {
-            items.push((format!("valve-state:{}", v.node.tag), *sr));
+            let id = format!("valve-state:{}", v.node.tag);
+            items.push((id.clone(), *sr));
+            floating_labels.push((id, *sr));
         }
         if let Some(sb) = &v.spec_break_label {
             items.push((sb.id.clone(), sb.rect));
+            floating_labels.push((sb.id.clone(), sb.rect));
         }
     }
     for pipe in &plan.pipes {
         if let Some(lbl) = &pipe.label {
             items.push((lbl.id.clone(), lbl.rect));
+            floating_labels.push((lbl.id.clone(), lbl.rect));
         }
     }
 
@@ -407,12 +484,29 @@ pub fn audit_overlaps(plan: &LayoutPlan) -> Vec<OverlapWarning> {
             }
         }
     }
+
+    let signal_rects = collect_signal_segment_rects(plan);
+    for (lbl_id, lbl_rect) in &floating_labels {
+        for (sig_id, sig_rect) in &signal_rects {
+            if same_owned_entity(lbl_id, sig_id) {
+                continue;
+            }
+            let area = lbl_rect.intersection_area(sig_rect);
+            if area > 1.0 {
+                warnings.push(OverlapWarning {
+                    a_id: lbl_id.clone(),
+                    b_id: sig_id.clone(),
+                    area_px2: (area * 10.0).round() / 10.0,
+                });
+            }
+        }
+    }
     warnings
 }
 
 fn same_owned_entity(a: &str, b: &str) -> bool {
     fn tag_of(s: &str) -> Option<&str> {
-        s.split_once(':').map(|(_, t)| t)
+        s.split_once(':').map(|(_, t)| t).filter(|t| !t.is_empty())
     }
     match (tag_of(a), tag_of(b)) {
         (Some(ta), Some(tb)) => ta == tb,

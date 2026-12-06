@@ -174,10 +174,18 @@ pub fn parse_vector_text_hints(raw_text: &str) -> (String, VectorMetadataHints) 
     }
     let cleaned = cleaned_lines.join("\n");
 
-    let doc_re = Regex::new(r"\b\d{4}-[A-Z0-9]{2,5}-[A-Z0-9]{2,6}-\d{3,5}-\d{2,4}\b").ok();
-    let rev_re = Regex::new(r"(?i)\bREV(?:ISION)?\.?\s*[:\-]?\s*([A-Z0-9]{1,3})\b").ok();
-    let mod_re = Regex::new(r"(?i)\b(MODULE\s+[A-Z0-9]{1,4})\b").ok();
-    let tag_re = Regex::new(r"\b([A-Z]{2,4}-\d{3,5}(?:-[A-Z0-9]{1,4})?[A-Z]?)\b").ok();
+    static DOC_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
+    static REV_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
+    static MOD_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
+    static TAG_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
+
+    let doc_re = DOC_RE
+        .get_or_init(|| Regex::new(r"\b\d{4}-[A-Z0-9]{2,5}-[A-Z0-9]{2,6}-\d{3,5}-\d{2,4}\b").ok());
+    let rev_re = REV_RE
+        .get_or_init(|| Regex::new(r"(?i)\bREV(?:ISION)?\.?\s*[:\-]?\s*([A-Z0-9]{1,3})\b").ok());
+    let mod_re = MOD_RE.get_or_init(|| Regex::new(r"(?i)\b(MODULE\s+[A-Z0-9]{1,4})\b").ok());
+    let tag_re = TAG_RE
+        .get_or_init(|| Regex::new(r"\b([A-Z]{2,4}-\d{3,5}(?:-[A-Z0-9]{1,4})?[A-Z]?)\b").ok());
 
     let doc_number = doc_re
         .as_ref()
@@ -195,7 +203,7 @@ pub fn parse_vector_text_hints(raw_text: &str) -> (String, VectorMetadataHints) 
         .map(|m| m.as_str().to_ascii_uppercase());
 
     let mut detected_tags = Vec::new();
-    if let Some(re) = tag_re {
+    if let Some(re) = tag_re.as_ref() {
         for cap in re.captures_iter(&cleaned) {
             if let Some(m) = cap.get(1) {
                 let t = m.as_str().to_string();
@@ -225,6 +233,11 @@ pub fn slice_image_into_tiles(
     save_dir: Option<&Path>,
 ) -> Result<Vec<RenderedTile>, IngestError> {
     let (mw, mh) = master.dimensions();
+    if mw == 0 || mh == 0 {
+        return Err(IngestError::ReadFailed(
+            "Cannot slice zero-dimension master image into tiles".to_string(),
+        ));
+    }
     if let Some(dir) = save_dir {
         std::fs::create_dir_all(dir)?;
     }

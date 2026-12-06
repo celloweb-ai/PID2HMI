@@ -930,12 +930,13 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
 
         // Spec break dashed bar centered at sb.x + elevated spec text (e.g. "380 barg (G2) | 16 barg (A2)")
         if let Some(sb) = &v.spec_break_label {
+            let bar_top = (sb.y + 14.0).min(cy - 18.0);
             writeln!(
                 svg,
                 r##"      <line x1="{bx:.1}" y1="{y1:.1}" x2="{bx:.1}" y2="{y2:.1}" stroke="#434B54" stroke-width="2.4" stroke-dasharray="5,4"/>
       <text x="{sx:.1}" y="{sy:.1}" text-anchor="{sa}" font-family="{font}" font-size="14.5" font-weight="700" fill="#2F3740">{txt}</text>"##,
                 bx = sb.x,
-                y1 = cy - 72.0,
+                y1 = bar_top,
                 y2 = cy + 28.0,
                 sx = sb.x,
                 sy = sb.y,
@@ -973,20 +974,26 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     }
     writeln!(svg, "  </g>").ok();
 
-    // 7. layer-instruments (Experion data_box with ALWAYS EMPTY #F2F4F6 PV box + circular Local Gauges like PG-1211-09)
+    // 7. layer-instruments (Experion data_box with ALWAYS EMPTY #F2F4F6 PV box + circular Local Gauges like PG/TG/LG)
     writeln!(svg, r##"  <g id="layer-instruments">"##).ok();
     for inst in &plan.instruments {
         if inst.node.is_local_gauge {
-            // ISA Local Field Gauge (e.g. PG-1211-09)
+            // ISA Local Field Gauge (e.g. PG-1211-09, TG-1211-02, LG-1211-01)
             let gx = inst.rect.cx();
             let gy = inst.rect.min_y() + 22.0;
             let tap_y = inst.tap_points.first().map(|p| p.1).unwrap_or(gy + 62.0);
+            let gauge_code = inst
+                .node
+                .tag
+                .split('-')
+                .find(|seg| seg.chars().all(|c| c.is_ascii_alphabetic()) && !seg.is_empty())
+                .unwrap_or("PG");
             writeln!(
                 svg,
                 r##"    <g id="inst-{id}">
       <line x1="{gx:.1}" y1="{gyb:.1}" x2="{gx:.1}" y2="{ty:.1}" stroke="#252B31" stroke-width="2.6"/>
       <circle cx="{gx:.1}" cy="{gy:.1}" r="20" fill="#E8EAEC" stroke="#252B31" stroke-width="2.6"/>
-      <text x="{gx:.1}" y="{gty:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#1F252B">PG</text>
+      <text x="{gx:.1}" y="{gty:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#1F252B">{gcode}</text>
       <text x="{gx:.1}" y="{ly:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{tag}</text>
     </g>"##,
                 id = esc(&sanitize_id(&inst.node.tag)),
@@ -997,6 +1004,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 gty = gy + 5.0,
                 ly = gy - 26.0,
                 font = FONT_STACK,
+                gcode = esc(gauge_code),
                 tag = esc(&inst.node.tag),
             )
             .ok();
@@ -1122,7 +1130,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         };
         writeln!(
             svg,
-            r##"    <g id="conn-{sheet}-{ln}">
+            r##"    <g id="conn-{sheet_id}-{ln}">
       <polygon points="{poly}" fill="url(#nav-btn)" stroke="#555F69" stroke-width="2.2"/>
       <rect x="{x:.1}" y="{y:.1}" width="8" height="{h:.1}" fill="{accent}"/>
       <text x="{tx:.1}" y="{ty1:.1}" font-family="{font}" font-size="16" font-weight="700" fill="#1F252B">{title}</text>
@@ -1130,6 +1138,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
       <rect x="{bx:.1}" y="{by:.1}" width="{bw:.1}" height="{bh:.1}" rx="3" fill="#434E59"/>
       <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#F2F4F6">SH {sheet}</text>
     </g>"##,
+            sheet_id = esc(&sanitize_id(&conn.node.sheet_ref)),
             sheet = esc(&conn.node.sheet_ref),
             ln = esc(&sanitize_id(&conn.node.line_number)),
             poly = poly,

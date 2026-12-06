@@ -146,7 +146,9 @@ struct BackendState {
     pending_xlsx: Option<PendingXlsx>,
     last_import_report: Option<ImportReportDto>,
     experion_model: Option<pid_pipeline::HmiModel>,
+    previous_experion_model: Option<Option<pid_pipeline::HmiModel>>,
     last_source_path: Option<PathBuf>,
+    previous_source_path: Option<Option<PathBuf>>,
     events: Vec<String>,
 }
 
@@ -174,7 +176,9 @@ impl BackendState {
             pending_xlsx: None,
             last_import_report: None,
             experion_model: None,
+            previous_experion_model: None,
             last_source_path: None,
+            previous_source_path: None,
             events: vec![
                 "PID2HMI pronto (catálogo industrial ISA-5.1 + pipeline Experion 4K ativos)."
                     .to_string(),
@@ -204,6 +208,7 @@ impl BackendState {
         raw: Project,
         backdrop: SourceBackdrop,
         pdf_diagnostics: Option<pdf::PdfDiagnostics>,
+        source_path: Option<PathBuf>,
     ) -> Option<AutoAssignReport> {
         if !self.project.instruments.is_empty()
             || !matches!(self.source_backdrop.payload, SourcePreviewPayload::None)
@@ -211,10 +216,13 @@ impl BackendState {
             self.previous_project = Some(self.project.clone());
             self.previous_backdrop = Some(self.source_backdrop.clone());
             self.previous_pdf_diagnostics = Some(self.pdf_diagnostics.clone());
+            self.previous_experion_model = Some(self.experion_model.clone());
+            self.previous_source_path = Some(self.last_source_path.clone());
         }
         self.source_backdrop = backdrop;
         self.pdf_diagnostics = pdf_diagnostics;
         self.experion_model = None;
+        self.last_source_path = source_path;
         self.source_revision = self.source_revision.saturating_add(1);
         if self.auto_assign_on_import && !raw.instruments.is_empty() {
             let options = self.auto_assign_options();
@@ -471,10 +479,12 @@ async fn get_source_preview(
     Ok(state.0.read().await.source_backdrop.payload.clone())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn finish_pid_import(
     parsed: Project,
     backdrop: SourceBackdrop,
     pdf_diagnostics: Option<pdf::PdfDiagnostics>,
+    source_path: Option<PathBuf>,
     kind_label: &str,
     notice_pt: Option<String>,
     notice_en: Option<String>,
@@ -482,7 +492,7 @@ async fn finish_pid_import(
 ) -> Result<SmartImportResult, String> {
     let name = parsed.name.clone();
     let mut s = state.0.write().await;
-    let report = s.load_imported_project(parsed, backdrop, pdf_diagnostics);
+    let report = s.load_imported_project(parsed, backdrop, pdf_diagnostics, source_path);
     let snap = s.snapshot();
     let (summary_pt, summary_en) = if let (Some(pt), Some(en)) = (notice_pt, notice_en) {
         (pt, en)
@@ -661,10 +671,10 @@ async fn import_any_path_inner(
             } else {
                 (None, None)
             };
-            finish_pid_import(parsed, backdrop, None, "CAD", n_pt, n_en, state).await
+            finish_pid_import(parsed, backdrop, None, None, "CAD", n_pt, n_en, state).await
         }
         "pdf" => {
-            state.0.write().await.last_source_path = Some(path.clone());
+            let source_path = path.clone();
             let fname_clone = file_name.clone();
             let (parsed, backdrop, diagnostics, notice) = tokio::task::spawn_blocking(move || {
                 let backdrop = preview::build_pdf_source_preview(&path)?;
@@ -702,10 +712,20 @@ async fn import_any_path_inner(
                     None => (None, None),
                 },
             };
-            finish_pid_import(parsed, backdrop, diagnostics, "PDF", n_pt, n_en, state).await
+            finish_pid_import(
+                parsed,
+                backdrop,
+                diagnostics,
+                Some(source_path),
+                "PDF",
+                n_pt,
+                n_en,
+                state,
+            )
+            .await
         }
         "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
-            state.0.write().await.last_source_path = Some(path.clone());
+            let source_path = path.clone();
             let fname_clone = file_name.clone();
             let (parsed, backdrop, notice) = tokio::task::spawn_blocking(move || {
                 let backdrop = preview::build_image_source_preview(&path)?;
@@ -716,27 +736,43 @@ async fn import_any_path_inner(
                             name: fname_clone,
                             instruments: Vec::new(),
                         };
-                        let note = if ocr::is_native_ocr_available() {
-                            format!("Imagem carregada na prévia · OCR ({}) não encontrou tags ISA-5.1: {err}", ocr::active_ocr_engine_name())
+                        let notes = if ocr::is_native_ocr_available() {
+                            let engine = ocr::active_ocr_engine_name();
+                            (
+                                format!(
+                                    "Imagem carregada na prévia · OCR ({engine}) não encontrou tags ISA-5.1: {err}"
+                                ),
+                                format!(
+                                    "Image loaded in preview · OCR ({engine}) found no ISA-5.1 tags: {err}"
+                                ),
+                            )
                         } else {
-                            "Imagem carregada na prévia (extração automática OCR indisponível nesta plataforma — no Windows 10/11 o OCR nativo é automático).".to_string()
+                            (
+                                "Imagem carregada na prévia (extração automática OCR indisponível nesta plataforma — no Windows 10/11 o OCR nativo é automático).".to_string(),
+                                "Image loaded in preview (automatic offline OCR unavailable on this platform — native OCR runs automatically on Windows 10/11).".to_string(),
+                            )
                         };
-                        Ok((empty, backdrop, Some(note)))
+                        Ok((empty, backdrop, Some(notes)))
                     }
                 }
             })
             .await
             .map_err(|e| format!("Image worker failed: {e}"))??;
             let (n_pt, n_en) = match notice {
-                Some(msg) => (
-                    Some(msg),
-                    Some(format!(
-                        "Image '{file_name}' loaded in preview (optional OCR extraction unavailable)."
-                    )),
-                ),
+                Some((pt, en)) => (Some(pt), Some(en)),
                 None => (None, None),
             };
-            finish_pid_import(parsed, backdrop, None, "Imagem", n_pt, n_en, state).await
+            finish_pid_import(
+                parsed,
+                backdrop,
+                None,
+                Some(source_path),
+                "Imagem",
+                n_pt,
+                n_en,
+                state,
+            )
+            .await
         }
         "xlsx" => import_xlsx_smart_inner(path, false, state).await,
         "csv" => {
@@ -803,6 +839,14 @@ async fn undo_last_import(state: tauri::State<'_, ManagedState>) -> Result<AppSn
         }
         if let Some(prev_diag) = s.previous_pdf_diagnostics.take() {
             s.pdf_diagnostics = prev_diag;
+        }
+        if let Some(prev_model) = s.previous_experion_model.take() {
+            s.experion_model = prev_model;
+        } else {
+            s.experion_model = None;
+        }
+        if let Some(prev_src) = s.previous_source_path.take() {
+            s.last_source_path = prev_src;
         }
         s.last_auto_assign = None;
         s.log("Última alteração de projeto desfeita.");
@@ -1043,12 +1087,17 @@ async fn render_experion_4k_preview(
 #[tauri::command]
 async fn load_pbe_1210b_demo(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
     let model = pid_pipeline::sample_pbe_1210b_model();
+    let mut s = state.0.write().await;
     let mut instruments = Vec::new();
     for (idx, inst) in model.instruments.iter().enumerate() {
+        let unit = s
+            .catalog
+            .normalize(&inst.unit)
+            .unwrap_or_else(|| inst.unit.clone());
         instruments.push(domain::Instrument {
             tag: inst.tag.clone(),
             function: inst.transmitter_tag.clone().unwrap_or_default(),
-            unit: inst.unit.clone(),
+            unit,
             description: format!("{} ({})", model.metadata.title, inst.alarms.join("/")),
             alarms: None,
             assignment_source: "pbe_1210b_fixture".to_string(),
@@ -1086,11 +1135,12 @@ async fn load_pbe_1210b_demo(state: tauri::State<'_, ManagedState>) -> Result<Ap
         instruments,
     };
 
-    let mut s = state.0.write().await;
     if !s.project.instruments.is_empty() {
         s.previous_project = Some(s.project.clone());
         s.previous_backdrop = Some(s.source_backdrop.clone());
         s.previous_pdf_diagnostics = Some(s.pdf_diagnostics.clone());
+        s.previous_experion_model = Some(s.experion_model.clone());
+        s.previous_source_path = Some(s.last_source_path.clone());
     }
     s.project = proj;
     s.experion_model = Some(model);
@@ -1460,8 +1510,12 @@ async fn generate_screen_from_tags(
         s.previous_project = Some(s.project.clone());
         s.previous_backdrop = Some(s.source_backdrop.clone());
         s.previous_pdf_diagnostics = Some(s.pdf_diagnostics.clone());
+        s.previous_experion_model = Some(s.experion_model.clone());
+        s.previous_source_path = Some(s.last_source_path.clone());
     }
     s.project = proj;
+    s.experion_model = None;
+    s.last_source_path = None;
     s.source_backdrop = SourceBackdrop::default();
     s.pdf_diagnostics = None;
     s.source_revision = s.source_revision.saturating_add(1);

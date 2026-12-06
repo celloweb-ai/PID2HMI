@@ -559,4 +559,19 @@ mod tests {
         assert!(recorded.contains(&PipelineStage::RenderSvg));
         assert!(recorded.contains(&PipelineStage::ExportPngZip));
     }
+
+    #[test]
+    fn stage5_renders_actual_gauge_prefix_and_sanitizes_connector_sheet_id() {
+        let mut model = sample_pbe_1210b_model();
+        if let Some(g) = model.instruments.iter_mut().find(|i| i.is_local_gauge) {
+            g.tag = "TG-1211-09".to_string();
+        }
+        if let Some(c) = model.connectors.first_mut() {
+            c.sheet_ref = "01 / A".to_string();
+        }
+        let (_plan, _audit, rendered) = render_model_preview_sync(&model).expect("render ok");
+        assert!(rendered.svg.contains(">TG</text>"));
+        assert!(rendered.svg.contains("id=\"conn-01___A-"));
+        assert!(!rendered.svg.contains("id=\"conn-01 / A"));
+    }
 }
