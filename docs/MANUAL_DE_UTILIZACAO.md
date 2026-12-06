@@ -2,7 +2,7 @@
 
 > **Aviso:** nenhuma exportação foi comissionada em planta real. Valide todo arquivo gerado no ambiente de destino antes de qualquer uso operacional.
 >
-> **Base deste manual:** documentação do projeto e código-fonte do app (`App.tsx`, `ImportStep`, `ExportStep` e `ToolsView`). As telas Revisar, Prévia e Base de Tags foram descritas pelas funções do código; confirme os rótulos exatos no app antes de publicar capturas.
+> **Base deste manual:** documentação do projeto e código-fonte do app (`App.tsx`, `ImportStep`, `ExportStep`, `ToolsView` e `TagDatabaseView`). As telas Revisar e Prévia foram descritas pelas funções do código; confirme os rótulos exatos no app antes de publicar capturas.
 
 ## 1. Introdução
 
@@ -41,13 +41,13 @@ No Linux, instale antes: `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev lib
 | P&ID CAD | DXF (ASCII/binário), DWG | 64 MB, 20.000 candidatos (`PID2HMI_MAX_CAD_MB`, 1–1024) |
 | P&ID PDF | PDF vetorial, híbrido ou com SHX | 64 MB, 100 páginas, 200.000 palavras, 2.000 candidatos (`PID2HMI_MAX_PDF_MB`) |
 | P&ID escaneado | PNG, JPG, TIFF, BMP, WebP | OCR offline |
-| Base de tags | `.xlsx` | — |
+| Base de tags | `.xlsx` com a coluna Tag (obrigatória) e, opcionalmente, Descrição, Unidade, Status, LL, L, H e HH; colunas extras são preservadas | — |
 | Registro HMI | `.csv` com colunas `tag_no_norm`, `function_tag_norm`, `unit_canonical`, `description`, `status` | 16 MB |
 | Catálogo de unidades | `.json` | 16 MB |
 
 Os limites são salvaguardas, não resultados de benchmark. Para modelos OCR em pasta própria, use `PID2HMI_OCR_MODELS_DIR`.
 
-**Boas práticas antes de começar:** prefira DXF/DWG ou PDF vetorial a imagens; tenha a legenda do projeto e a lista de tags (Excel) à mão; padronize as colunas da planilha (tag, descrição, unidade, faixa, alarmes).
+**Boas práticas antes de começar:** prefira DXF/DWG ou PDF vetorial a imagens; tenha a legenda do projeto e a lista de tags (Excel) à mão; use o botão **Modelo** da Base de Tags para obter uma planilha com as colunas esperadas.
 
 ## 4. Visão geral da interface
 
@@ -131,12 +131,53 @@ Para máxima nitidez em textos pequenos e linhas finas, prefira SVG 4K ou PNG se
 
 ## 6. Base de Tags Excel
 
-- **Importar planilha:** automática quando as colunas são reconhecidas; caso contrário, o assistente permite escolher a aba da planilha, mapear as colunas e definir o modo de aplicação, ou cancelar.
-- **Editar:** criar ou alterar uma tag (salvar na base) e excluir tags.
-- **Exportar para `.xlsx`** e **baixar o modelo de planilha** para preencher.
-- **Enriquecer o projeto** com os dados da base.
-- **Gerar tela Experion PKS a partir da base:** cria a tela a partir das tags selecionadas e leva à Prévia.
-- A tela mostra a contagem de tags da base e oferece paginação.
+A Base de Tags guarda, para cada tag, a descrição, a unidade de engenharia, os limites de alarme (LL, L, H, HH) e o status. Ela tem a maior prioridade na identificação de tags (seção 5.1). O cabeçalho da tela mostra quantas tags estão cadastradas e quando foi a última importação.
+
+### 6.1 Importar planilha
+
+Há dois botões:
+
+- **Importar Excel:** importação automática quando as colunas são reconhecidas; caso contrário, abre o assistente.
+- **Mapear colunas…:** abre sempre o assistente, para você escolher a planilha e ajustar o mapeamento manualmente.
+
+No assistente (janela **Importar Planilha Excel**):
+
+| Item | Descrição |
+|---|---|
+| Aba da planilha | Seletor da aba a importar; ao trocar, o mapeamento sugerido é recalculado |
+| Modo de importação | **Mesclar (seguro)** ou **Substituir base** |
+| Mapeamento de colunas | Tag (obrigatória), Descrição, Unidade, Status, LL, L, H e HH; cada campo aceita uma coluna da planilha ou Ignorar; colunas extras são preservadas |
+| Prévia | Total de linhas detectadas e amostra das 4 primeiras linhas (7 primeiras colunas) |
+| Ações | **Cancelar** ou **Confirmar importação** (desabilitado enquanto a coluna Tag não estiver mapeada) |
+
+> **Atenção:** pelo rótulo e pelo estilo de alerta do botão, trate **Substituir base** como destrutivo. Exporte um `.xlsx` de backup antes de usá-lo. Prefira **Mesclar** no uso normal.
+
+Quando uma importação tem erros, a tela mostra um aviso com o nome do arquivo e as contagens de tags incluídas, atualizadas e rejeitadas, além das 10 primeiras falhas (número da linha, tag e mensagem). Corrija a planilha e importe de novo.
+
+### 6.2 Consultar e filtrar
+
+- **Busca:** filtra por tag, descrição, unidade ou status.
+- **Filtros de status:** Todos, Ativos, Inativos, Tachados e Futuro.
+- **Tabela:** colunas Tag, Descrição, Unidade, LL, L, H, HH, Status e Ações, com 50 itens por página e setas de navegação.
+
+Se a base estiver vazia, a tela mostra o aviso **Base de Tags vazia** e orienta a importar a planilha.
+
+### 6.3 Criar, editar e excluir
+
+- **Novo Tag:** abre o formulário com Tag (obrigatório), descrição, unidade de engenharia, Function Tag, limites LL, L, H e HH, status (padrão Ativo) e colunas extras.
+- **Editar** (ícone de lápis na linha): abre o mesmo formulário com os dados da tag. O Function Tag é guardado nas colunas extras.
+- **Excluir** (ícone de lixeira na linha): remove a tag da base; o app mantém um estado de confirmação antes de excluir.
+- Erros de validação aparecem dentro do formulário.
+
+### 6.4 Exportar e modelo
+
+- **Exportar .xlsx:** grava a base atual em planilha; fica desabilitado quando a base está vazia.
+- **Modelo:** salva uma planilha de modelo para você preencher e importar.
+
+### 6.5 Enriquecer o projeto e gerar tela
+
+- **Enriquecer Projeto:** aplica os dados da base aos instrumentos do projeto aberto. O botão só aparece quando há instrumentos no projeto e tags na base.
+- **Gerar Tela Experion:** cria uma tela Experion PKS a partir da base e leva à **Prévia**. Não há seleção manual: o botão usa a lista **filtrada** (busca e status em vigor) e envia no máximo as **200 primeiras** tags. Em bases maiores, filtre antes para controlar quais tags entram. O botão só aparece quando a lista filtrada tem itens.
 
 ## 7. Ferramentas
 
@@ -175,6 +216,9 @@ Alvos de `convert`: `pivision`, `fuxa`, `rapidscada`, `svg`, `intouch`, `jointjs
 | Importei vários arquivos e só um entrou | O arrastar importa só o primeiro | Importe um arquivo por vez |
 | Poucas tags no PDF | PDF com texto em curvas ou escaneado | Veja o diagnóstico de PDF; use OCR ou o DXF original |
 | Tags erradas ou ausentes | Legenda ou base de tags incompleta | Complete a Base de Tags e o Registro HMI |
+| Linhas rejeitadas na importação da planilha | Coluna Tag vazia ou dados inválidos | Leia o aviso de erros (linha e mensagem), corrija a planilha e importe de novo |
+| Confirmar importação desabilitado | Coluna Tag não mapeada | Selecione a coluna Tag no mapeamento |
+| Gerar Tela Experion não inclui todas as tags | Limite de 200 tags e uso da lista filtrada | Filtre a base e gere por partes |
 | Botão de exportar desabilitado ou aviso de nenhum tag pronto | Nenhum tag aceito | Aprove tags na etapa 2 ou desmarque Somente tags aceitos |
 | Alertas QA acima de zero | Conflitos de unidade | Abra Ferramentas > Qualidade e use Revisar em cada item |
 | OCR não funciona no Linux/macOS | `tesseract` ausente | Instale o `tesseract` ou compile com `--features ocr` |
@@ -185,6 +229,7 @@ Alvos de `convert`: `pivision`, `fuxa`, `rapidscada`, `svg`, `intouch`, `jointjs
 ## 10. Boas práticas e governança
 
 - Registre origem do P&ID, revisão e versão da base de tags usadas em cada exportação.
+- Exporte um `.xlsx` da Base de Tags antes de usar o modo Substituir base.
 - Faça revisão por segundo engenheiro antes de usar a tela em ambiente real.
 - Valide o pacote no PI Vision ou Experion de teste; trate mudanças como Gestão de Mudanças (MOC).
 - Avalie a política de segurança da informação antes de usar o recurso VLM com API externa.
@@ -203,6 +248,7 @@ Alvos de `convert`: `pivision`, `fuxa`, `rapidscada`, `svg`, `intouch`, `jointjs
 - **ISA-5.1:** norma de simbologia e identificação de instrumentos.
 - **ISA-101:** norma de interfaces homem-máquina.
 - **UARU / ASM Silver:** regras de padronização de telas usadas no projeto.
+- **LL / L / H / HH:** limites de alarme muito baixo, baixo, alto e muito alto.
 - **VLM:** modelo de linguagem com visão, usado de forma opcional na exportação.
 - **DEXPI:** formato de intercâmbio de dados de P&ID.
 - **OCR:** reconhecimento óptico de caracteres.
