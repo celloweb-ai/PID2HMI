@@ -6,10 +6,7 @@ DXF sintetico de topsides de FPSO para testar o pipeline PID2HMI.
 
 - `PID_FPSO_Topsides.dxf` — DXF sintetico (nao operacional real)
 - `config/isa51_symbols.yaml` — dicionario de simbolos ISA-5.1
-- `config/targets/pivision.yaml` — alvo PI Vision
-- `config/targets/rapidscada.yaml` — alvo Rapid SCADA
-- `config/targets/jointjs.yaml` — alvo JointJS
-- `executar.sh` — script de execucao do pipeline
+- `executar.sh` — script de execucao do pipeline (gera saidas AVEVA PI Vision via `pid-cli`)
 
 ## Tags incluidas
 

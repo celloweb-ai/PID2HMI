@@ -1,0 +1,30 @@
+{
+  "fixture_id": "M03",
+  "title": "Linhas sem número — quatro segmentos distintos com line_number vazio ou em branco",
+  "expected_inventory": {
+    "equipment": ["V-401"],
+    "valves": [],
+    "instruments_pv": ["LI-401"],
+    "connectors": []
+  },
+  "equipment_nozzles": {
+    "V-401": ["N1-IN", "N2-GAS", "N3-LIQ", "N4-DRAIN"]
+  },
+  "expected_edges": [
+    { "id": "UN-1", "from": "FEED_MANIFOLD", "to": "V-401:N1-IN", "lane_hint": "main" },
+    { "id": "UN-2", "from": "V-401:N2-GAS", "to": "FLARE_HEADER", "lane_hint": "flare" },
+    { "id": "UN-3", "from": "V-401:N4-DRAIN", "to": "CLOSED_DRAIN", "lane_hint": "drain1" },
+    { "id": "UN-4", "from": "", "to": "", "lane_hint": "main" }
+  ],
+  "expected_pipe_count_after_reconcile": 4,
+  "instrument_equipment_relations": [
+    { "instrument": "LI-401", "equipment": "V-401", "attachment": "equipment" }
+  ],
+  "expected_control_signals": [],
+  "allowed_simplifications": [
+    "Unnumbered auxiliary lines without endpoints retain distinct IDs so empty keys never merge"
+  ],
+  "deliberately_excluded": [
+    "Merging distinct unnumbered pipes on empty string key"
+  ]
+}

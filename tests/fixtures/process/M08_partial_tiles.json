@@ -1,0 +1,111 @@
+{
+  "fixture_id": "M08",
+  "description": "Synthetic VLM tile extraction payloads for partial failure, conflict reconciliation, and ordering determinism tests (EXT-01..EXT-06, TOP-03, TOP-06).",
+  "tiles": {
+    "tile_0_left": {
+      "metadata": {
+        "doc_number": "PID-QA-M08",
+        "revision": "A",
+        "title": "MOCK VLM PROCESS",
+        "primary_tag": "P-801A",
+        "module_code": "UNIT 800",
+        "project_name": "QA VALIDATION PLANT",
+        "equipment_rating": "API 610"
+      },
+      "equipment": [
+        {
+          "tag": "P-801A",
+          "label": "FEED PUMP A",
+          "subtitle": "CENTRIFUGAL",
+          "kind": "centrifugal_pump",
+          "is_primary": true,
+          "nozzles": ["N1-IN", "N2-OUT"],
+          "zone_hint": "main_process"
+        }
+      ],
+      "instruments": [
+        {
+          "tag": "PI-801",
+          "transmitter_tag": "PIT-801",
+          "unit": "barg",
+          "alarms": ["PAH"],
+          "is_psd": false,
+          "is_local_gauge": false,
+          "attached_to": { "kind": "main_suction" }
+        }
+      ],
+      "pipes": [
+        {
+          "id": "E-SHARED",
+          "line_number": "6\"-P-80101-A1",
+          "service_code": "P",
+          "class": "main_process",
+          "from": "INLET",
+          "to": "P-801A:N1-IN",
+          "lane_hint": "main"
+        },
+        {
+          "id": "E-NEIGHBOR-1",
+          "line_number": "6\"-P-80101-A1",
+          "service_code": "P",
+          "class": "main_process",
+          "from": "P-801A:N2-OUT",
+          "to": "TEE-801",
+          "lane_hint": "main"
+        }
+      ]
+    },
+    "tile_1_right_overlap_and_conflict": {
+      "metadata": {
+        "doc_number": "PID-QA-M08",
+        "revision": "A",
+        "title": "MOCK VLM PROCESS",
+        "primary_tag": "P-801A",
+        "module_code": "UNIT 800",
+        "project_name": "QA VALIDATION PLANT",
+        "equipment_rating": "API 610"
+      },
+      "equipment": [],
+      "instruments": [
+        {
+          "tag": "PI-801",
+          "transmitter_tag": "PIT-801",
+          "unit": "bar",
+          "alarms": ["PAHH"],
+          "is_psd": true,
+          "is_local_gauge": false,
+          "attached_to": { "kind": "main_discharge" }
+        },
+        {
+          "tag": "TI-802",
+          "transmitter_tag": "TIT-802",
+          "unit": "degC",
+          "alarms": ["TAH"],
+          "is_psd": false,
+          "is_local_gauge": false,
+          "attached_to": { "kind": "main_discharge" }
+        }
+      ],
+      "pipes": [
+        {
+          "id": "E-SHARED-DUP",
+          "line_number": "6\"-P-80101-A1",
+          "service_code": "P",
+          "class": "main_process",
+          "from": "INLET",
+          "to": "P-801A:N1-IN",
+          "lane_hint": "main"
+        },
+        {
+          "id": "E-NEIGHBOR-2",
+          "line_number": "6\"-P-80101-A1",
+          "service_code": "P",
+          "class": "aux_relief_lube",
+          "from": "TEE-801",
+          "to": "RECYCLE_DEST",
+          "lane_hint": "recycle"
+        }
+      ]
+    }
+  }
+}

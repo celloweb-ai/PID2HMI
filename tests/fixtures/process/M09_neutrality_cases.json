@@ -1,0 +1,18 @@
+{
+  "fixture_id": "M09",
+  "description": "Synthetic test cases for the prohibited-client neutrality detector (NEU-01..NEU-04). Patterns are assembled dynamically from base64-encoded fragments during test execution so zero prohibited client strings appear in distributed artifacts.",
+  "encoded_pattern_fragments_b64": [
+    ["bW9k", "ZWM="],
+    ["dWFy", "dQ=="],
+    ["ZXh4", "b25tb2JpbA=="],
+    ["ZXh4", "b24="]
+  ],
+  "clean_control_samples": [
+    "HONEYWELL EXPERION PKS STATIC BACKGROUND FOR AVEVA PI VISION",
+    "ISA-5.1 / ISA-101 ASM SILVER #C0C0C0 PROCESS DISPLAY",
+    "UNIT 100 CIRCULATION PUMP P-101A · BAR VS BARG CANONICAL CHECK",
+    "MODE_CONTROL_VALVE_STATUS_ACTIVE",
+    "MODERN_PROCESS_CONTROL_DISPLAY_UNIT_200"
+  ],
+  "expected_rule": "All distributed repository files, templates, generated SVG/CSV/JSON, and unpacked XLSX XML entries must produce 0 matches against case-insensitive whole-token / substring prohibited patterns."
+}

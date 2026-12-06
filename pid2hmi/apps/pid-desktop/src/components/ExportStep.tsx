@@ -28,6 +28,7 @@ interface ExportStepProps {
   onExportExperionZip: (
     acceptedOnly: boolean,
     vlmConfig: VlmConfigInput | null,
+    vlmConsentAcknowledged: boolean,
     pdfiumDir: string | null
   ) => Promise<boolean>;
   onLoadSampleDemo: () => Promise<void>;
@@ -62,6 +63,8 @@ export function ExportStep({
   const [vlmEndpoint, setVlmEndpoint] = useState("https://api.openai.com/v1/chat/completions");
   const [vlmModel, setVlmModel] = useState("gpt-4o");
   const [vlmApiKey, setVlmApiKey] = useState("");
+  const [requireCompleteTiles, setRequireCompleteTiles] = useState(true);
+  const [showVlmConsent, setShowVlmConsent] = useState(false);
   const [pdfiumDir, setPdfiumDir] = useState("");
   const [progress, setProgress] = useState<PipelineProgress | null>(null);
 
@@ -90,17 +93,16 @@ export function ExportStep({
 
   const { quality } = snapshot;
   const activeTarget = targets.find((t) => t.id === selectedTarget) ?? targets[0];
+  const structuralPending = acceptedOnly ? quality.structural_pending_count : 0;
   const exportCount = acceptedOnly
-    ? quality.accepted
+    ? quality.accepted + structuralPending
     : Math.max(0, quality.total - quality.rejected);
   const hasExportableContent = snapshot.has_experion_model || exportCount > 0;
+  const vlmConfigured = Boolean(vlmApiKey.trim() && vlmEndpoint.trim());
 
-  const safeStem = (snapshot.project.name || "Experion_HMI")
-    .replace(/[^a-zA-Z0-9_-]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 40) || "Experion_HMI";
+  const safeStem = snapshot.resolved_export_stem || "Experion_HMI";
 
-  const triggerExperionPipeline = async () => {
+  const executeExperionPipeline = async (vlmConsentAcknowledged: boolean) => {
     setProgress({
       stage: "ingest",
       percent: 5,
@@ -110,24 +112,37 @@ export function ExportStep({
         "Starting Experion PKS 4K pipeline (SVG, PNG & JPG for AVEVA PI Vision)..."
       ),
     });
-    const vlmCfg: VlmConfigInput | null =
-      vlmApiKey.trim() && vlmEndpoint.trim()
-        ? {
-            endpoint_url: vlmEndpoint.trim(),
-            api_key: vlmApiKey.trim(),
-            model: vlmModel.trim() || "gpt-4o",
-            timeout_secs: 90,
-          }
-        : null;
-    const completed = await onExportExperionZip(acceptedOnly, vlmCfg, pdfiumDir.trim() || null);
+    const vlmCfg: VlmConfigInput | null = vlmConfigured
+      ? {
+          endpoint_url: vlmEndpoint.trim(),
+          api_key: vlmApiKey.trim(),
+          model: vlmModel.trim() || "gpt-4o",
+          timeout_secs: 90,
+          require_complete_tiles: requireCompleteTiles,
+        }
+      : null;
+    const completed = await onExportExperionZip(
+      acceptedOnly,
+      vlmCfg,
+      vlmConsentAcknowledged,
+      pdfiumDir.trim() || null
+    );
     if (!completed) {
       setProgress(null);
     }
   };
 
+  const triggerExperionPipeline = () => {
+    if (vlmConfigured) {
+      setShowVlmConsent(true);
+      return;
+    }
+    void executeExperionPipeline(false);
+  };
+
   const handlePrimaryExport = () => {
     if (selectedTarget === "experion_4k_pivision_zip") {
-      void triggerExperionPipeline();
+      triggerExperionPipeline();
     } else {
       void onExport(selectedTarget, acceptedOnly);
     }
@@ -155,6 +170,84 @@ export function ExportStep({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      {/* Explicit VLM External Transmission Consent Modal (SEG-02 / SEG-03) */}
+      {showVlmConsent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={() => setShowVlmConsent(false)}
+        >
+          <div
+            className="hmi-panel w-full max-w-lg space-y-4 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 text-sm font-bold text-[var(--hmi-warning)]">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                {tr(
+                  lang,
+                  "Confirmar envio de dados do P&ID ao endpoint VLM",
+                  "Confirm P&ID data transmission to VLM endpoint"
+                )}
+              </span>
+            </div>
+            <div className="space-y-2 text-xs leading-relaxed">
+              <p>
+                {tr(
+                  lang,
+                  "Ao continuar, o PID2HMI transmitirá os seguintes dados do documento de origem para extração assistida:",
+                  "By continuing, PID2HMI will transmit the following source document data for assisted extraction:"
+                )}
+              </p>
+              <ul
+                style={{ color: "var(--hmi-muted)" }}
+                className="list-disc space-y-1 pl-5 text-[11.5px]"
+              >
+                <li>
+                  {tr(
+                    lang,
+                    "Recortes PNG em alta resolução do P&ID (incluindo legenda/carimbo).",
+                    "High-resolution PNG tiles of the P&ID (including titleblock)."
+                  )}
+                </li>
+                <li>
+                  {tr(
+                    lang,
+                    "Dicas de texto vetorial extraídas do PDF/DXF.",
+                    "Vector text hints extracted from the PDF/DXF."
+                  )}
+                </li>
+              </ul>
+              <div className="hmi-subtle p-2.5 text-[11px]">
+                <div style={{ color: "var(--hmi-muted)" }} className="font-bold uppercase">
+                  {tr(lang, "Endpoint de destino", "Destination endpoint")}
+                </div>
+                <div className="font-mono-tech mt-0.5 break-all font-semibold">{vlmEndpoint}</div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowVlmConsent(false)}
+                className="hmi-btn h-8 px-3.5 text-xs"
+              >
+                {tr(lang, "Cancelar (não enviar)", "Cancel (do not send)")}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setShowVlmConsent(false);
+                  void executeExperionPipeline(true);
+                }}
+                className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
+              >
+                {tr(lang, "Confirmar envio ao VLM", "Confirm VLM transmission")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Left Configuration Rail (1:1 with HMI-Migration-Tool step4_export.png) */}
       <aside
         style={{
@@ -175,8 +268,8 @@ export function ExportStep({
                 className="hmi-help-tip"
                 title={tr(
                   lang,
-                  "Quando marcado, exporta apenas instrumentos aprovados na Revisão.",
-                  "When checked, exports only instruments approved in Review."
+                  "Quando marcado, exporta tags aprovados na Revisão (e equipamentos/válvulas estruturais pendentes para preservar o processo).",
+                  "When checked, exports tags approved in Review (plus pending structural equipment/valves to preserve process context)."
                 )}
               >
                 ?
@@ -240,7 +333,7 @@ export function ExportStep({
             <div className="space-y-2 border-t border-[var(--hmi-border)] pt-3">
               <label className="block">
                 <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
-                  {tr(lang, "Endpoint VLM (OpenAI-compat)", "VLM Endpoint")}
+                  {tr(lang, "Endpoint VLM (HTTPS ou localhost)", "VLM Endpoint (HTTPS or localhost)")}
                 </span>
                 <input
                   type="text"
@@ -272,6 +365,17 @@ export function ExportStep({
                   className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
                 />
               </label>
+              <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={requireCompleteTiles}
+                  onChange={(e) => setRequireCompleteTiles(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[var(--hmi-teal-btn)]"
+                />
+                <span>
+                  {tr(lang, "Bloquear exportação se algum tile VLM falhar", "Block export if any VLM tile fails")}
+                </span>
+              </label>
               <label className="block">
                 <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
                   {tr(lang, "Pasta pdfium.dll (opcional)", "pdfium.dll folder (optional)")}
@@ -300,11 +404,20 @@ export function ExportStep({
             {exportCount} {tr(lang, "de", "of")} {quality.total}{" "}
             {tr(lang, "tags no escopo", "tags in scope")}
           </div>
+          {structuralPending > 0 && (
+            <div style={{ color: "var(--hmi-warning)" }} className="text-[11px] font-medium">
+              {tr(
+                lang,
+                `Inclui ${structuralPending} equipamento(s)/válvula(s) estrutural(is) pendente(s) para manter o contexto do processo.`,
+                `Includes ${structuralPending} pending structural equipment/valve tag(s) to preserve process context.`
+              )}
+            </div>
+          )}
           <p style={{ color: "var(--hmi-muted)" }} className="text-[11px] leading-relaxed">
             {tr(
               lang,
-              "Todas as saídas são 100% compatíveis com fundo de tela estático no AVEVA PI Vision (SVG, PNG e JPG) com caixas vazias para posicionamento manual dos valores.",
-              "All outputs are 100% compatible with AVEVA PI Vision static display backgrounds (SVG, PNG, and JPG) with empty boxes for manual live value placement."
+              "Gera fundos estáticos em SVG, PNG e JPG com caixas vazias reservadas para posicionamento manual de valores e status no AVEVA PI Vision. Verifique o relatório de colisões residuais após cada exportação.",
+              "Generates static SVG, PNG, and JPG backgrounds with empty boxes reserved for manual live value and status placement in AVEVA PI Vision. Review the residual collision audit after each export."
             )}
           </p>
         </div>

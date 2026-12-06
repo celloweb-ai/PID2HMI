@@ -261,11 +261,14 @@ impl BackendState {
         let tag_records: Vec<TagRecord> = self.tag_db.iter().cloned().collect();
         let audit_log = self.tag_db.audit_log.clone();
         let last_tag_import = self.tag_db.last_import_at.clone();
+        let resolved_export_stem =
+            export::resolve_project_export_stem(&self.project, self.experion_model.as_ref());
 
         AppSnapshot {
             project: self.project.clone(),
             can_undo: self.previous_project.is_some(),
             has_experion_model: self.experion_model.is_some(),
+            resolved_export_stem,
             source_revision: self.source_revision,
             last_auto_assign: self.last_auto_assign.clone(),
             registry: self.registry.clone(),
@@ -306,6 +309,7 @@ pub struct AppSnapshot {
     pub project: Project,
     pub can_undo: bool,
     pub has_experion_model: bool,
+    pub resolved_export_stem: String,
     pub source_revision: u64,
     pub last_auto_assign: Option<AutoAssignReport>,
     pub registry: Vec<Mapping>,
@@ -389,6 +393,17 @@ pub struct UpdateInstrumentInput {
     pub unit: String,
     pub description: String,
     pub decision: String,
+    /// When `true`, replaces `inst.alarms` using `alarm_ll`/`alarm_l`/`alarm_h`/`alarm_hh` (empty clears alarms).
+    #[serde(default)]
+    pub update_alarms: bool,
+    #[serde(default)]
+    pub alarm_ll: String,
+    #[serde(default)]
+    pub alarm_l: String,
+    #[serde(default)]
+    pub alarm_h: String,
+    #[serde(default)]
+    pub alarm_hh: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -398,16 +413,6 @@ pub struct AddInstrumentInput {
     pub unit: String,
     pub description: String,
     pub layer: String,
-}
-
-fn parse_tag_status(raw: &str) -> TagStatus {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "active" | "ativo" => TagStatus::Active,
-        "inactive" | "inativo" => TagStatus::Inactive,
-        "struck" | "tachado" => TagStatus::Struck,
-        "future" | "futuro" => TagStatus::Future,
-        other => TagStatus::Custom(other.to_string()),
-    }
 }
 
 #[tauri::command]
@@ -866,32 +871,20 @@ async fn import_json_smart_inner(
 
     // 3. Base de Tags (`pid_tags::TagDatabase`)
     if val.get("records").is_some() {
-        let imported_db: pid_tags::TagDatabase = serde_json::from_str(&raw)
-            .map_err(|e| format!("JSON de Base de Tags (TagDatabase) inválido: {e}"))?;
-        let mut inserted = 0usize;
-        let mut updated = 0usize;
         let mut s = state.0.write().await;
-        for rec in imported_db.records.values() {
-            let key = pid_tags::canonical_tag_key(&rec.tag);
-            if s.tag_db.records.contains_key(&key) {
-                updated += 1;
-            } else {
-                inserted += 1;
-            }
-            s.tag_db.records.insert(key, rec.clone());
-        }
+        let (inserted, updated, rejected) = merge_tag_database_json(&mut s.tag_db, &raw)?;
         let _ = pid_tags::save_database(&s.tag_db, &s.tag_db_path);
         s.log(format!(
-            "Base de Tags JSON importada ({inserted} incluídos, {updated} atualizados)."
+            "Base de Tags JSON importada ({inserted} incluídos, {updated} atualizados, {rejected} rejeitados)."
         ));
         let snap = s.snapshot();
         return Ok(SmartImportResult::ReferenceLoaded {
             snapshot: snap,
             summary_pt: format!(
-                "Base de Tags JSON importada ({inserted} incluídos, {updated} atualizados)."
+                "Base de Tags JSON importada ({inserted} incluídos, {updated} atualizados, {rejected} rejeitados)."
             ),
             summary_en: format!(
-                "Tag Database JSON imported ({inserted} inserted, {updated} updated)."
+                "Tag Database JSON imported ({inserted} inserted, {updated} updated, {rejected} rejected)."
             ),
         });
     }
@@ -900,6 +893,42 @@ async fn import_json_smart_inner(
         "Estrutura JSON não reconhecida. Use Catálogo de Unidades ({\"units\":[...]}), Modelo Sinótico Experion ({\"metadata\":{...}}) ou Base de Tags ({\"records\":{...}})."
             .into(),
     )
+}
+
+/// Validates and merges a serialized [`TagDatabase`] JSON into `target`, preserving
+/// existing non-empty fields when the incoming JSON has blank fields (IMP-08 / IMP-14).
+pub(crate) fn merge_tag_database_json(
+    target: &mut TagDatabase,
+    raw: &str,
+) -> Result<(usize, usize, usize), String> {
+    let imported_db: pid_tags::TagDatabase = serde_json::from_str(raw)
+        .map_err(|e| format!("JSON de Base de Tags (TagDatabase) inválido: {e}"))?;
+    let validation_cfg = ValidationConfig::default();
+    let mut inserted = 0usize;
+    let mut updated = 0usize;
+    let mut rejected = 0usize;
+    let mut valid_records = Vec::new();
+    for rec in imported_db.records.values() {
+        if validate_tag_record(rec, &validation_cfg).is_ok() {
+            valid_records.push(rec.clone());
+        } else {
+            rejected += 1;
+        }
+    }
+    if valid_records.is_empty() && rejected > 0 {
+        return Err(format!(
+            "Nenhum registro válido encontrado no JSON de Base de Tags ({rejected} rejeitado(s) na validação)."
+        ));
+    }
+    for rec in valid_records {
+        let was_new = target.merge_validated(rec, true);
+        if was_new {
+            inserted += 1;
+        } else {
+            updated += 1;
+        }
+    }
+    Ok((inserted, updated, rejected))
 }
 
 async fn load_hmi_model_into_state(
@@ -1077,14 +1106,12 @@ async fn run_registry_mapping(
     Ok(s.snapshot())
 }
 
-#[tauri::command]
-async fn update_instrument(
-    input: UpdateInstrumentInput,
-    state: tauri::State<'_, ManagedState>,
-) -> Result<AppSnapshot, String> {
-    let mut s = state.0.write().await;
-    let catalog = s.catalog.clone();
-    let Some(inst) = s.project.instruments.get_mut(input.index) else {
+pub(crate) fn apply_instrument_update(
+    project: &mut Project,
+    catalog: &Catalog,
+    input: &UpdateInstrumentInput,
+) -> Result<(String, String), String> {
+    let Some(inst) = project.instruments.get_mut(input.index) else {
         return Err("Instrumento não encontrado.".into());
     };
     let next_fn = input.function.trim().to_string();
@@ -1095,10 +1122,27 @@ async fn update_instrument(
         catalog.normalize(&next_unit_raw).unwrap_or(next_unit_raw)
     };
     let next_desc = input.description.trim().to_string();
-    let changed_assignment = inst.function != next_fn || inst.unit != next_unit;
+    let next_alarms = if input.update_alarms {
+        let parsed = AlarmLimits {
+            ll: AlarmLimit::parse_cell(&input.alarm_ll)?,
+            l: AlarmLimit::parse_cell(&input.alarm_l)?,
+            h: AlarmLimit::parse_cell(&input.alarm_h)?,
+            hh: AlarmLimit::parse_cell(&input.alarm_hh)?,
+        };
+        if parsed.has_any() {
+            Some(parsed)
+        } else {
+            None
+        }
+    } else {
+        inst.alarms.clone()
+    };
+    let changed_assignment =
+        inst.function != next_fn || inst.unit != next_unit || inst.alarms != next_alarms;
     inst.function = next_fn;
     inst.unit = next_unit;
     inst.description = next_desc;
+    inst.alarms = next_alarms;
     inst.decision = match input.decision.as_str() {
         "accepted" => "accepted".into(),
         "rejected" => "rejected".into(),
@@ -1107,8 +1151,37 @@ async fn update_instrument(
     if changed_assignment {
         inst.assignment_source = "manual".into();
     }
-    let tag = inst.tag.clone();
-    let dec = inst.decision.clone();
+    Ok((inst.tag.clone(), inst.decision.clone()))
+}
+
+pub(crate) fn apply_bulk_decision(
+    project: &mut Project,
+    indices: &[usize],
+    decision: &str,
+) -> (usize, &'static str) {
+    let normalized = match decision {
+        "accepted" => "accepted",
+        "rejected" => "rejected",
+        _ => "pending",
+    };
+    let mut count = 0usize;
+    for &idx in indices {
+        if let Some(inst) = project.instruments.get_mut(idx) {
+            inst.decision = normalized.to_string();
+            count += 1;
+        }
+    }
+    (count, normalized)
+}
+
+#[tauri::command]
+async fn update_instrument(
+    input: UpdateInstrumentInput,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<AppSnapshot, String> {
+    let mut s = state.0.write().await;
+    let catalog = s.catalog.clone();
+    let (tag, dec) = apply_instrument_update(&mut s.project, &catalog, &input)?;
     s.log(format!("Instrumento {tag} atualizado ({dec})."));
     Ok(s.snapshot())
 }
@@ -1168,19 +1241,8 @@ async fn bulk_set_decision(
     decision: String,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
-    let normalized = match decision.as_str() {
-        "accepted" => "accepted",
-        "rejected" => "rejected",
-        _ => "pending",
-    };
     let mut s = state.0.write().await;
-    let mut count = 0usize;
-    for idx in indices {
-        if let Some(inst) = s.project.instruments.get_mut(idx) {
-            inst.decision = normalized.to_string();
-            count += 1;
-        }
-    }
+    let (count, normalized) = apply_bulk_decision(&mut s.project, &indices, &decision);
     s.log(format!(
         "Decisão em lote aplicada: {count} tag(s) marcados como '{normalized}'."
     ));
@@ -1347,11 +1409,108 @@ async fn load_sample_process_demo(
     Ok(load_hmi_model_into_state(model, "demo_fixture", &state).await)
 }
 
+pub(crate) const MAX_TAGS_PER_GENERATED_SCREEN: usize = 200;
+
+/// Validates whether a VLM extraction request is permitted under the explicit consent
+/// and endpoint security policy (`SEG-02`, `SEG-03`, `SEG-04`).
+pub(crate) fn validate_vlm_export_request(
+    vlm_config: Option<&pid_pipeline::VlmConfig>,
+    vlm_consent_acknowledged: bool,
+) -> Result<bool, String> {
+    let Some(cfg) = vlm_config else {
+        return Ok(false);
+    };
+    let wants_vlm = !cfg.api_key.trim().is_empty() && !cfg.endpoint_url.trim().is_empty();
+    if !wants_vlm {
+        return Ok(false);
+    }
+    if !vlm_consent_acknowledged {
+        return Err(
+            "Consentimento explícito necessário antes de transmitir imagens do P&ID ao endpoint VLM."
+                .into(),
+        );
+    }
+    pid_pipeline::validate_vlm_endpoint(&cfg.endpoint_url).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Formats the user-facing summary for an Experion 4K ZIP export, explicitly surfacing
+/// residual overlaps, partial tile failures, entity conflicts, and inferred topology (`B5`/`A4`/`A5`).
+pub(crate) fn format_pipeline_export_summary(
+    file_name: &str,
+    output: &pid_pipeline::PipelineRunOutput,
+) -> String {
+    let mut warnings = Vec::new();
+    let overlaps = output.layout_audit.residual_overlaps.len();
+    if overlaps > 0 {
+        warnings.push(format!("{overlaps} colisão(ões) residual(is)"));
+    }
+    if !output.extraction_audit.failed_tiles.is_empty() {
+        warnings.push(format!(
+            "extração parcial ({}/{} tiles falharam)",
+            output.extraction_audit.failed_tiles.len(),
+            output.extraction_audit.tiles_expected
+        ));
+    }
+    if !output.extraction_audit.entity_conflicts.is_empty() {
+        warnings.push(format!(
+            "{} conflito(s) de entidade",
+            output.extraction_audit.entity_conflicts.len()
+        ));
+    }
+    if output.model.topology_confidence != pid_pipeline::TopologyConfidence::Confirmed {
+        let label = match output.model.topology_confidence {
+            pid_pipeline::TopologyConfidence::Partial => "topologia parcial",
+            pid_pipeline::TopologyConfidence::Inferred => "topologia inferida (offline)",
+            pid_pipeline::TopologyConfidence::Confirmed => "confirmada",
+        };
+        warnings.push(label.to_string());
+    }
+    let warn_prefix = if warnings.is_empty() {
+        String::new()
+    } else {
+        format!("ATENÇÃO [{}] · ", warnings.join("; "))
+    };
+    format!(
+        "{warn_prefix}{file_name} ({} overlays PI Vision · {overlaps} colisões residuais · SVG 4K + PNG/JPG 3840×2160 & 3072×1806 + JSON)",
+        output.overlay_manifest.overlays.len()
+    )
+}
+
+/// Builds a normalized screen project from `tag_db`, filtering to `TagStatus::Active`
+/// when `tags` is empty and explicitly reporting whether the 200-tag cap truncated results (`IMP-15`).
+pub(crate) fn build_screen_from_tag_db(
+    tag_db: &TagDatabase,
+    tags: &[String],
+) -> Result<(Project, usize, usize), String> {
+    let all_candidates: Vec<&TagRecord> = if tags.is_empty() {
+        tag_db
+            .iter()
+            .filter(|r| r.status == TagStatus::Active)
+            .collect()
+    } else {
+        tags.iter().filter_map(|t| tag_db.get(t)).collect()
+    };
+    let total_eligible = all_candidates.len();
+    if total_eligible == 0 {
+        return Err("Nenhum tag ativo/selecionado disponível na base para gerar a tela.".into());
+    }
+    let capped: Vec<&TagRecord> = all_candidates
+        .into_iter()
+        .take(MAX_TAGS_PER_GENERATED_SCREEN)
+        .collect();
+    let count = capped.len();
+    let omitted = total_eligible.saturating_sub(count);
+    let proj = domain::project_from_tag_records("Tela Normalizada (Base de Tags)", &capped);
+    Ok((proj, count, omitted))
+}
+
 #[tauri::command]
 async fn export_experion_pipeline_zip(
     app: tauri::AppHandle,
     accepted_only: bool,
     vlm_config: Option<pid_pipeline::VlmConfig>,
+    vlm_consent_acknowledged: Option<bool>,
     pdfium_dir: Option<String>,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<Option<String>, String> {
@@ -1364,17 +1523,17 @@ async fn export_experion_pipeline_zip(
         )
     };
 
-    let use_vlm_on_source = vlm_config
-        .as_ref()
-        .is_some_and(|c| !c.api_key.trim().is_empty() && !c.endpoint_url.trim().is_empty())
-        && source_path.as_ref().is_some_and(|p| p.exists());
+    let wants_vlm = validate_vlm_export_request(
+        vlm_config.as_ref(),
+        vlm_consent_acknowledged.unwrap_or(false),
+    )?;
+    let use_vlm_on_source = wants_vlm && source_path.as_ref().is_some_and(|p| p.exists());
 
     if !use_vlm_on_source && cached_model.is_none() {
-        let has_exportable = if accepted_only {
-            project.instruments.iter().any(|i| i.decision == "accepted")
-        } else {
-            project.instruments.iter().any(|i| i.decision != "rejected")
-        };
+        let has_exportable = project
+            .instruments
+            .iter()
+            .any(|i| export::is_instrument_in_export_scope(i, accepted_only));
         if !has_exportable {
             return Err(
                 "Nenhum instrumento pronto para exportar. Importe um P&ID (ou carregue a demo P-101A) antes de gerar o pacote AVEVA PI Vision."
@@ -1383,18 +1542,7 @@ async fn export_experion_pipeline_zip(
         }
     }
 
-    let default_stem = cached_model
-        .as_ref()
-        .map(|m| m.metadata.primary_tag.clone())
-        .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| {
-            if project.name.trim().is_empty() {
-                "Experion_HMI".to_string()
-            } else {
-                project.name.clone()
-            }
-        });
-    let safe_stem = pid_pipeline::sanitize_stem(&default_stem);
+    let safe_stem = export::resolve_project_export_stem(&project, cached_model.as_ref());
     let default_zip = format!("{safe_stem}_Experion_PIVision_Bundle.zip");
 
     let Some(file) = rfd::AsyncFileDialog::new()
@@ -1444,12 +1592,7 @@ async fn export_experion_pipeline_zip(
         .await
         .map_err(|e| e.to_string())?;
 
-    let summary = format!(
-        "{} ({} overlays PI Vision · {} colisões residuais · SVG 4K + PNG/JPG 3840×2160 & 3072×1806 + JSON)",
-        file.file_name(),
-        output.overlay_manifest.overlays.len(),
-        output.layout_audit.residual_overlaps.len()
-    );
+    let summary = format_pipeline_export_summary(&file.file_name(), &output);
     {
         let mut s = state.0.write().await;
         if use_vlm_on_source {
@@ -1601,7 +1744,7 @@ async fn upsert_tag_record(
         input.engineering_unit.trim(),
         alarms,
         "manual",
-        parse_tag_status(&input.status),
+        TagStatus::parse_str(&input.status),
     );
     rec.extra_columns = extra;
     validate_tag_record(&rec, &ValidationConfig::default()).map_err(|e| e.to_string())?;
@@ -1698,23 +1841,7 @@ async fn generate_screen_from_tags(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    let (count, proj) = {
-        let records: Vec<&TagRecord> = if tags.is_empty() {
-            s.tag_db.iter().take(200).collect()
-        } else {
-            tags.iter()
-                .filter_map(|t| s.tag_db.get(t))
-                .take(200)
-                .collect()
-        };
-        if records.is_empty() {
-            return Err("Nenhum tag disponível na base para gerar a tela.".into());
-        }
-        (
-            records.len(),
-            domain::project_from_tag_records("Tela Normalizada (Base de Tags)", &records),
-        )
-    };
+    let (proj, count, omitted) = build_screen_from_tag_db(&s.tag_db, &tags)?;
     if s.has_active_workspace() {
         s.push_undo_snapshot();
     }
@@ -1725,9 +1852,15 @@ async fn generate_screen_from_tags(
     s.pdf_diagnostics = None;
     s.source_revision = s.source_revision.saturating_add(1);
     s.last_auto_assign = None;
-    s.log(format!(
-        "Tela normalizada gerada a partir da Base de Tags ({count} instrumentos)."
-    ));
+    if omitted > 0 {
+        s.log(format!(
+            "ATENÇÃO: Tela normalizada gerada com limite de {MAX_TAGS_PER_GENERATED_SCREEN} tags ({count} incluídos, {omitted} omitido(s))."
+        ));
+    } else {
+        s.log(format!(
+            "Tela normalizada gerada a partir da Base de Tags ({count} instrumentos)."
+        ));
+    }
     Ok(s.snapshot())
 }
 
@@ -2042,3 +2175,6 @@ mod template_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod qa_tests;

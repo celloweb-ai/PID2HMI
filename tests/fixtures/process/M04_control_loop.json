@@ -1,0 +1,105 @@
+{
+  "metadata": {
+    "doc_number": "PID-QA-M04",
+    "revision": "A",
+    "title": "CONTROL LOOP AND DISAMBIGUATION",
+    "primary_tag": "E-501",
+    "module_code": "UNIT 500",
+    "project_name": "QA VALIDATION PLANT",
+    "equipment_rating": "TEMA R"
+  },
+  "topology_confidence": "confirmed",
+  "topology_notes": [],
+  "equipment": [
+    {
+      "tag": "E-501",
+      "label": "PROCESS COOLER",
+      "subtitle": "SHELL AND TUBE EXCHANGER",
+      "kind": "heat_exchanger",
+      "is_primary": true,
+      "nozzles": ["N1-IN", "N2-OUT"],
+      "zone_hint": "main_process"
+    }
+  ],
+  "nav_packages": [],
+  "valves": [
+    {
+      "tag": "FV-501A",
+      "kind": { "type": "control_modulating", "fail_mode": "FC", "size": "4\"" },
+      "line_ref": "4\"-CW-50101-A1",
+      "lane_hint": "main",
+      "order": 1
+    },
+    {
+      "tag": "FV-501B",
+      "kind": { "type": "control_modulating", "fail_mode": "FC", "size": "4\"" },
+      "line_ref": "4\"-CW-50102-A1",
+      "lane_hint": "recycle",
+      "order": 2
+    },
+    {
+      "tag": "PV-502",
+      "kind": { "type": "control_modulating", "fail_mode": "FO", "size": "3\"" },
+      "line_ref": "3\"-P-50201-A1",
+      "lane_hint": "main",
+      "order": 3
+    }
+  ],
+  "instruments": [
+    {
+      "tag": "FIC-501A",
+      "transmitter_tag": "FIT-501A",
+      "unit": "m3/h",
+      "alarms": ["FAL", "FAH"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "linked_to": "E-501",
+      "attached_to": { "kind": "main_suction" },
+      "controls_valve": "FV-501A"
+    },
+    {
+      "tag": "PI-502",
+      "transmitter_tag": "PIT-502",
+      "unit": "barg",
+      "alarms": ["PAH"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "linked_to": "E-501",
+      "attached_to": { "kind": "main_discharge" }
+    }
+  ],
+  "flow_elements": [
+    {
+      "tag": "FE-501A",
+      "element_type": "ORIFICE",
+      "line_ref": "4\"-CW-50101-A1",
+      "lane_hint": "main",
+      "order": 0
+    }
+  ],
+  "connectors": [],
+  "pipes": [
+    {
+      "id": "L501",
+      "line_number": "4\"-CW-50101-A1",
+      "service_code": "CW",
+      "class": "main_process",
+      "from": "CW_SUPPLY",
+      "to": "E-501:N1-IN",
+      "lane_hint": "main"
+    },
+    {
+      "id": "L502",
+      "line_number": "3\"-P-50201-A1",
+      "service_code": "P",
+      "class": "main_process",
+      "from": "E-501:N2-OUT",
+      "to": "PROCESS_OUT",
+      "lane_hint": "main"
+    }
+  ],
+  "control_signals": [
+    { "from_tag": "FIC-501A", "to_tag": "FV-501A", "label": "FLOW CTRL", "is_psd": false }
+  ],
+  "design_specs": []
+}

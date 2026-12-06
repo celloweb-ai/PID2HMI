@@ -99,14 +99,32 @@ export function ReviewStep({
   const [editFn, setEditFn] = useState("");
   const [editUnit, setEditUnit] = useState("");
   const [editDesc, setEditDesc] = useState("");
+  const [editLL, setEditLL] = useState("");
+  const [editL, setEditL] = useState("");
+  const [editH, setEditH] = useState("");
+  const [editHH, setEditHH] = useState("");
 
   useEffect(() => {
     if (activeInst) {
       setEditFn(activeInst.function);
       setEditUnit(activeInst.unit);
       setEditDesc(activeInst.description ?? "");
+      setEditLL(formatAlarmLimit(activeInst.alarms?.ll));
+      setEditL(formatAlarmLimit(activeInst.alarms?.l));
+      setEditH(formatAlarmLimit(activeInst.alarms?.h));
+      setEditHH(formatAlarmLimit(activeInst.alarms?.hh));
     }
-  }, [activeIdx, activeInst?.tag, activeInst?.function, activeInst?.unit, activeInst?.description]);
+  }, [
+    activeIdx,
+    activeInst?.tag,
+    activeInst?.function,
+    activeInst?.unit,
+    activeInst?.description,
+    activeInst?.alarms?.ll,
+    activeInst?.alarms?.l,
+    activeInst?.alarms?.h,
+    activeInst?.alarms?.hh,
+  ]);
 
   const openAddModal = () => {
     setAddErr(null);
@@ -306,20 +324,38 @@ export function ReviewStep({
     .filter(({ inst }) => inst.decision === "pending")
     .map(({ index }) => index);
 
+  const origLL = formatAlarmLimit(activeInst?.alarms?.ll);
+  const origL = formatAlarmLimit(activeInst?.alarms?.l);
+  const origH = formatAlarmLimit(activeInst?.alarms?.h);
+  const origHH = formatAlarmLimit(activeInst?.alarms?.hh);
+
   const isDirty =
     activeInst !== null &&
     (editFn.trim() !== activeInst.function ||
       editUnit.trim() !== activeInst.unit ||
-      editDesc.trim() !== (activeInst.description ?? ""));
+      editDesc.trim() !== (activeInst.description ?? "") ||
+      editLL.trim() !== origLL ||
+      editL.trim() !== origL ||
+      editH.trim() !== origH ||
+      editHH.trim() !== origHH);
 
-  const saveEdit = async (decisionOverride?: string) => {
+  const saveEdit = async (
+    decisionOverride?: string,
+    alarmsOverride?: { ll: string; l: string; h: string; hh: string }
+  ) => {
     if (activeIdx === null || !activeInst) return;
+    const al = alarmsOverride ?? { ll: editLL, l: editL, h: editH, hh: editHH };
     await onUpdateInstrument({
       index: activeIdx,
       function: editFn,
       unit: editUnit,
       description: editDesc,
       decision: decisionOverride ?? activeInst.decision,
+      update_alarms: true,
+      alarm_ll: al.ll,
+      alarm_l: al.l,
+      alarm_h: al.h,
+      alarm_hh: al.hh,
     });
   };
 
@@ -664,43 +700,60 @@ export function ReviewStep({
                 )}
               </div>
 
-              {/* Alarm Limits */}
-              {activeInst.alarms &&
-                (activeInst.alarms.ll ||
-                  activeInst.alarms.l ||
-                  activeInst.alarms.h ||
-                  activeInst.alarms.hh) && (
+              {/* Editable Alarm Limits (REV-06 / REV-07) */}
+              <div
+                style={{ borderTop: "1px solid var(--hmi-border)" }}
+                className="space-y-2 pt-4"
+              >
+                <div className="flex items-center justify-between gap-2">
                   <div
-                    style={{ borderTop: "1px solid var(--hmi-border)" }}
-                    className="space-y-2 pt-4"
+                    style={{ color: "var(--hmi-muted)" }}
+                    className="text-[11px] font-bold uppercase tracking-wider"
                   >
-                    <div
-                      style={{ color: "var(--hmi-muted)" }}
-                      className="text-[11px] font-bold uppercase tracking-wider"
-                    >
-                      {tr(lang, "Limites de Alarme", "Alarm Limits")}
-                    </div>
-                    <div className="grid grid-cols-4 gap-1.5 text-center">
-                      {(
-                        [
-                          ["LL", activeInst.alarms.ll, "var(--hmi-danger)"],
-                          ["L", activeInst.alarms.l, "var(--hmi-warning)"],
-                          ["H", activeInst.alarms.h, "var(--hmi-warning)"],
-                          ["HH", activeInst.alarms.hh, "var(--hmi-danger)"],
-                        ] as const
-                      ).map(([lbl, val, color]) => (
-                        <div key={lbl} className="hmi-subtle px-1.5 py-2">
-                          <div style={{ color }} className="text-[10px] font-bold">
-                            {lbl}
-                          </div>
-                          <div className="font-mono-tech mt-0.5 text-xs font-medium">
-                            {formatAlarmLimit(val) || "—"}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    {tr(lang, "Limites de Alarme", "Alarm Limits")}
                   </div>
-                )}
+                  {(editLL || editL || editH || editHH) && (
+                    <button
+                      type="button"
+                      disabled={!ready}
+                      onClick={() => {
+                        setEditLL("");
+                        setEditL("");
+                        setEditH("");
+                        setEditHH("");
+                        void saveEdit(undefined, { ll: "", l: "", h: "", hh: "" });
+                      }}
+                      style={{ color: "var(--hmi-danger)" }}
+                      className="text-[10.5px] font-semibold hover:underline"
+                    >
+                      {tr(lang, "Limpar alarmes", "Clear alarms")}
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-4 gap-1.5 text-center">
+                  {(
+                    [
+                      ["LL", editLL, setEditLL, "var(--hmi-danger)"],
+                      ["L", editL, setEditL, "var(--hmi-warning)"],
+                      ["H", editH, setEditH, "var(--hmi-warning)"],
+                      ["HH", editHH, setEditHH, "var(--hmi-danger)"],
+                    ] as const
+                  ).map(([lbl, val, setter, color]) => (
+                    <div key={lbl} className="hmi-subtle px-1.5 py-2">
+                      <div style={{ color }} className="text-[10px] font-bold">
+                        {lbl}
+                      </div>
+                      <input
+                        type="text"
+                        value={val}
+                        onChange={(e) => setter(e.target.value)}
+                        placeholder="—"
+                        className="hmi-input font-mono-tech mt-1 w-full px-1 py-0.5 text-center text-[11px]"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
 
               {/* Spatial / PDF Traceability */}
               <div

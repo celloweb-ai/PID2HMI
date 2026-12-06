@@ -29,6 +29,7 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   project: { name: "", instruments: [] },
   can_undo: false,
   has_experion_model: false,
+  resolved_export_stem: "PID2HMI",
   source_revision: 0,
   last_auto_assign: null,
   registry: [],
@@ -51,6 +52,7 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
     rejected: 0,
     pending: 0,
     mapped: 0,
+    structural_pending_count: 0,
     registry_loaded: false,
     orphans: [],
     orphans_missing_in_registry: 0,
@@ -428,23 +430,34 @@ export function App() {
                 const summary = await api.exportProject(target, onlyAccepted);
                 if (summary) {
                   setSnapshot(await api.getState());
-                  notify("success", `${tr(lang, "Exportado", "Exported")}: ${summary}`);
+                  const hasWarning = summary.includes("ATENÇÃO");
+                  notify(
+                    hasWarning ? "info" : "success",
+                    `${tr(lang, "Exportado", "Exported")}: ${summary}`
+                  );
                 }
               });
             }}
-            onExportExperionZip={async (onlyAccepted, vlmConfig, pdfiumDir) => {
+            onExportExperionZip={async (
+              onlyAccepted,
+              vlmConfig,
+              vlmConsentAcknowledged,
+              pdfiumDir
+            ) => {
               let completed = false;
               await runAction(async () => {
                 const summary = await api.exportExperionPipelineZip(
                   onlyAccepted,
                   vlmConfig,
+                  vlmConsentAcknowledged,
                   pdfiumDir
                 );
                 if (summary) {
                   completed = true;
                   setSnapshot(await api.getState());
+                  const hasWarning = summary.includes("ATENÇÃO");
                   notify(
-                    "success",
+                    hasWarning ? "info" : "success",
                     `${tr(lang, "Pacote PI Vision gerado", "PI Vision bundle exported")}: ${summary}`
                   );
                 }

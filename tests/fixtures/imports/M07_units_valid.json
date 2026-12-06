@@ -1,0 +1,9 @@
+{
+  "units": [
+    { "canonical": "barg", "aliases": ["bar g", "bar(g)", "BARG"] },
+    { "canonical": "bar", "aliases": ["bara", "bar(a)"] },
+    { "canonical": "degC", "aliases": ["°C", "C", "deg C"] },
+    { "canonical": "m3/h", "aliases": ["m³/h", "m3/hr", "Nm3/h"] },
+    { "canonical": "%", "aliases": ["pct", "percent"] }
+  ]
+}

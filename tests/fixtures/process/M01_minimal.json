@@ -1,0 +1,115 @@
+{
+  "metadata": {
+    "doc_number": "PID-QA-M01",
+    "revision": "A",
+    "title": "MINIMAL PUMP PROCESS",
+    "primary_tag": "P-201A",
+    "module_code": "UNIT 200",
+    "project_name": "QA VALIDATION PLANT",
+    "equipment_rating": "API 610"
+  },
+  "topology_confidence": "confirmed",
+  "topology_notes": [],
+  "equipment": [
+    {
+      "tag": "P-201A",
+      "label": "FEED PUMP A",
+      "subtitle": "CENTRIFUGAL PUMP",
+      "kind": "centrifugal_pump",
+      "is_primary": true,
+      "motor_tag": "M-201A",
+      "motor_power": "75 kW",
+      "nozzles": ["N1-SUCTION", "N2-DISCHARGE"],
+      "zone_hint": "main_process"
+    }
+  ],
+  "nav_packages": [],
+  "valves": [
+    {
+      "tag": "XV-201",
+      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "6\"" },
+      "line_ref": "6\"-P-20101-A1",
+      "lane_hint": "main",
+      "order": 1
+    }
+  ],
+  "instruments": [
+    {
+      "tag": "PI-201",
+      "transmitter_tag": "PIT-201",
+      "unit": "barg",
+      "alarms": ["PAH", "PAL"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "SUCTION PRESSURE",
+      "linked_to": "P-201A",
+      "attached_to": { "kind": "main_suction" }
+    },
+    {
+      "tag": "TI-201",
+      "transmitter_tag": "TIT-201",
+      "unit": "degC",
+      "alarms": ["TAH"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "DISCHARGE TEMPERATURE",
+      "linked_to": "P-201A",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "PG-202",
+      "transmitter_tag": null,
+      "unit": "barg",
+      "alarms": [],
+      "is_psd": false,
+      "is_local_gauge": true,
+      "detail_note": "LOCAL FIELD GAUGE",
+      "linked_to": "P-201A",
+      "attached_to": { "kind": "main_discharge" }
+    }
+  ],
+  "flow_elements": [],
+  "connectors": [
+    {
+      "direction": "inbound",
+      "title": "FROM FEED DRUM V-200",
+      "line_number": "6\"-P-20101-A1",
+      "sheet_ref": "PID-QA-M00",
+      "pipe_class": "main_process",
+      "lane_hint": "main"
+    },
+    {
+      "direction": "outbound",
+      "title": "TO PROCESS HEADER",
+      "line_number": "4\"-P-20102-A1",
+      "sheet_ref": "PID-QA-M02",
+      "pipe_class": "main_process",
+      "lane_hint": "main"
+    }
+  ],
+  "pipes": [
+    {
+      "id": "E1",
+      "line_number": "6\"-P-20101-A1",
+      "service_code": "P",
+      "class": "main_process",
+      "from": "INLET_HEADER",
+      "to": "P-201A:N1-SUCTION",
+      "lane_hint": "main"
+    },
+    {
+      "id": "E2",
+      "line_number": "4\"-P-20102-A1",
+      "service_code": "P",
+      "class": "main_process",
+      "from": "P-201A:N2-DISCHARGE",
+      "to": "OUTLET_HEADER",
+      "lane_hint": "main"
+    }
+  ],
+  "control_signals": [],
+  "design_specs": [
+    ["DESIGN PRESS", "25 barg"],
+    ["DESIGN TEMP", "95 degC"]
+  ]
+}

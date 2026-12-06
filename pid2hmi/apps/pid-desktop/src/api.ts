@@ -74,11 +74,13 @@ export const api = {
   exportExperionPipelineZip: (
     acceptedOnly: boolean,
     vlmConfig: VlmConfigInput | null,
+    vlmConsentAcknowledged: boolean,
     pdfiumDir: string | null
   ) =>
     call<string | null>("export_experion_pipeline_zip", {
       acceptedOnly,
       vlmConfig,
+      vlmConsentAcknowledged,
       pdfiumDir,
     }),
   pickAndImportXlsxSmart: (forceManualMapping = false) =>

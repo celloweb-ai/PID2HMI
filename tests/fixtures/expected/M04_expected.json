@@ -1,0 +1,35 @@
+{
+  "fixture_id": "M04",
+  "title": "Malha de controle — FIC-501A controla FV-501A; sem associação espúria com FV-501B ou PI-502 -> PV-502",
+  "expected_inventory": {
+    "equipment": ["E-501"],
+    "valves": ["FV-501A", "FV-501B", "PV-502"],
+    "instruments_pv": ["FIC-501A", "PI-502"],
+    "flow_elements": ["FE-501A"]
+  },
+  "equipment_nozzles": {
+    "E-501": ["N1-IN", "N2-OUT"]
+  },
+  "expected_edges": [
+    { "line_number": "4\"-CW-50101-A1", "from": "CW_SUPPLY", "to": "E-501:N1-IN" },
+    { "line_number": "3\"-P-50201-A1", "from": "E-501:N2-OUT", "to": "PROCESS_OUT" }
+  ],
+  "instrument_equipment_relations": [
+    { "instrument": "FIC-501A", "equipment": "E-501", "attachment": "main_suction" },
+    { "instrument": "PI-502", "equipment": "E-501", "attachment": "main_discharge" }
+  ],
+  "expected_control_signals": [
+    { "from_tag": "FIC-501A", "to_tag": "FV-501A", "is_psd": false }
+  ],
+  "forbidden_control_signals": [
+    { "from_tag": "FIC-501A", "to_tag": "FV-501B", "reason": "Distinct train suffix A vs B must not cross-link" },
+    { "from_tag": "PI-502", "to_tag": "PV-502", "reason": "Indicator PI is not a controller PIC and must not drive PV-502" }
+  ],
+  "allowed_simplifications": [
+    "Signal line rendered as dashed blue control connection from FIC-501A to FV-501A actuator"
+  ],
+  "deliberately_excluded": [
+    "Cross-train valve association by numeric stem similarity alone",
+    "Non-controller indicator association to control valves"
+  ]
+}

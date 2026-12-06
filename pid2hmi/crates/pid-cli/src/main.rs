@@ -27,11 +27,16 @@ enum Commands {
         #[arg(short, long)]
         output: String,
     },
-    /// Gera relatório de cobertura a partir de um JSON PidModel
+    /// Gera relatório de cobertura (TXT ou CSV quando extensão .csv) a partir de um JSON PidModel
     Report {
         #[arg(short, long)]
         model: String,
         #[arg(short, long)]
+        output: String,
+    },
+    /// Gera a planilha modelo Excel (.xlsx) usando o exportador oficial de pid-tags
+    TemplateXlsx {
+        #[arg(short, long, default_value = "base_tags_modelo.xlsx")]
         output: String,
     },
     /// Gera tela Experion PKS 4K + AVEVA PI Vision (.zip, .svg, .png ou .jpg)
@@ -42,6 +47,15 @@ enum Commands {
         /// Caminho de saída (.zip pacote completo, .svg 4K, .png ou .jpg)
         #[arg(short, long, default_value = "P-101A_Experion_PIVision_Bundle.zip")]
         output: String,
+        /// Opcional: exportar também o SVG 4K avulso para o caminho informado
+        #[arg(long)]
+        export_svg: Option<String>,
+        /// Opcional: exportar também o PNG (3072×1806 se contiver 3072/pivision, senão 4K)
+        #[arg(long)]
+        export_png: Option<String>,
+        /// Opcional: exportar também o JPG (3072×1806 se contiver 3072/pivision, senão 4K)
+        #[arg(long)]
+        export_jpg: Option<String>,
     },
 }
 
@@ -69,15 +83,36 @@ fn main() -> Result<()> {
                 .filter(|i| !i.symbol.is_empty())
                 .count();
             let report = pid_report::ConferenceReport::new(total, mapped);
-            std::fs::write(
-                &output,
-                format!(
-                    "total_tags={} mapped_tags={} coverage={:.2}%\n",
-                    total,
-                    mapped,
-                    report.coverage_percent()
-                ),
-            )?;
+            if output.to_ascii_lowercase().ends_with(".csv") {
+                let mut csv = String::from("tag,symbol,layer,x,y,decision\n");
+                for inst in &modelo.instruments {
+                    let dec = inst
+                        .decision
+                        .as_ref()
+                        .map(|d| format!("{d:?}"))
+                        .unwrap_or_else(|| "Pending".to_string());
+                    csv.push_str(&format!(
+                        "{},{},{},{:.2},{:.2},{}\n",
+                        inst.full_code(),
+                        inst.symbol,
+                        inst.layer,
+                        inst.x,
+                        inst.y,
+                        dec
+                    ));
+                }
+                std::fs::write(&output, csv)?;
+            } else {
+                std::fs::write(
+                    &output,
+                    format!(
+                        "total_tags={} mapped_tags={} coverage={:.2}%\n",
+                        total,
+                        mapped,
+                        report.coverage_percent()
+                    ),
+                )?;
+            }
             println!(
                 "Report: {} -> {} (coverage: {:.2}%)",
                 model,
@@ -85,7 +120,17 @@ fn main() -> Result<()> {
                 report.coverage_percent()
             );
         }
-        Commands::Experion { input, output } => {
+        Commands::TemplateXlsx { output } => {
+            pid_tags::generate_template_xlsx(Path::new(&output))?;
+            println!("Template XLSX gerado: {output}");
+        }
+        Commands::Experion {
+            input,
+            output,
+            export_svg,
+            export_png,
+            export_jpg,
+        } => {
             let model = match input {
                 Some(ref p) => {
                     let lower = p.to_ascii_lowercase();
@@ -138,6 +183,7 @@ fn main() -> Result<()> {
             };
             let (_plan, audit, rendered) = pid_pipeline::render_model_preview_sync(&model)?;
             let out_lower = output.to_ascii_lowercase();
+            let mut cached_tree = None;
             if out_lower.ends_with(".svg") {
                 std::fs::write(&output, &rendered.svg)?;
             } else if out_lower.ends_with(".png") {
@@ -148,6 +194,7 @@ fn main() -> Result<()> {
                     pid_pipeline::rasterize_4k_png(&tree)?
                 };
                 std::fs::write(&output, bytes)?;
+                cached_tree = Some(tree);
             } else if out_lower.ends_with(".jpg") || out_lower.ends_with(".jpeg") {
                 let tree = pid_pipeline::parse_svg_tree(&rendered.svg)?;
                 let bytes = if out_lower.contains("3072") || out_lower.contains("pivision") {
@@ -156,6 +203,7 @@ fn main() -> Result<()> {
                     pid_pipeline::rasterize_4k_jpg(&tree)?
                 };
                 std::fs::write(&output, bytes)?;
+                cached_tree = Some(tree);
             } else {
                 let bundle = pid_pipeline::export_all_artifacts(
                     stem,
@@ -164,11 +212,49 @@ fn main() -> Result<()> {
                 )?;
                 std::fs::write(&output, &bundle.zip_bytes)?;
             }
+
+            if let Some(ref svg_path) = export_svg {
+                std::fs::write(svg_path, &rendered.svg)?;
+            }
+            if let Some(ref png_path) = export_png {
+                let tree = match cached_tree.as_ref() {
+                    Some(t) => t,
+                    None => {
+                        cached_tree = Some(pid_pipeline::parse_svg_tree(&rendered.svg)?);
+                        cached_tree.as_ref().unwrap()
+                    }
+                };
+                let lower = png_path.to_ascii_lowercase();
+                let bytes = if lower.contains("3072") || lower.contains("pivision") {
+                    pid_pipeline::rasterize_pivision_3072_png(tree)?
+                } else {
+                    pid_pipeline::rasterize_4k_png(tree)?
+                };
+                std::fs::write(png_path, bytes)?;
+            }
+            if let Some(ref jpg_path) = export_jpg {
+                let tree = match cached_tree.as_ref() {
+                    Some(t) => t,
+                    None => {
+                        cached_tree = Some(pid_pipeline::parse_svg_tree(&rendered.svg)?);
+                        cached_tree.as_ref().unwrap()
+                    }
+                };
+                let lower = jpg_path.to_ascii_lowercase();
+                let bytes = if lower.contains("3072") || lower.contains("pivision") {
+                    pid_pipeline::rasterize_pivision_3072_jpg(tree)?
+                } else {
+                    pid_pipeline::rasterize_4k_jpg(tree)?
+                };
+                std::fs::write(jpg_path, bytes)?;
+            }
+
             println!(
-                "Experion 4K / AVEVA PI Vision: {} ({} overlays PI Vision, {} colisoes residuais)",
+                "Experion 4K / AVEVA PI Vision: {} ({} overlays PI Vision, {} colisoes residuais, topologia: {:?})",
                 output,
                 rendered.overlay_manifest.overlays.len(),
-                audit.residual_overlaps.len()
+                audit.residual_overlaps.len(),
+                model.topology_confidence
             );
         }
     }

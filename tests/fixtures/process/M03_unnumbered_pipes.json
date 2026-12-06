@@ -1,0 +1,80 @@
+{
+  "metadata": {
+    "doc_number": "PID-QA-M03",
+    "revision": "A",
+    "title": "UNNUMBERED PIPING SEGMENTS",
+    "primary_tag": "V-401",
+    "module_code": "UNIT 400",
+    "project_name": "QA VALIDATION PLANT",
+    "equipment_rating": "ASME VIII"
+  },
+  "topology_confidence": "confirmed",
+  "topology_notes": [],
+  "equipment": [
+    {
+      "tag": "V-401",
+      "label": "SEPARATOR DRUM",
+      "subtitle": "TWO-PHASE SEPARATOR",
+      "kind": "vertical_vessel",
+      "is_primary": true,
+      "nozzles": ["N1-IN", "N2-GAS", "N3-LIQ", "N4-DRAIN"],
+      "zone_hint": "main_process"
+    }
+  ],
+  "nav_packages": [],
+  "valves": [],
+  "instruments": [
+    {
+      "tag": "LI-401",
+      "transmitter_tag": "LIT-401",
+      "unit": "%",
+      "alarms": ["LAHH", "LALL"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "linked_to": "V-401",
+      "attached_to": { "kind": "equipment", "tag": "V-401" }
+    }
+  ],
+  "flow_elements": [],
+  "connectors": [],
+  "pipes": [
+    {
+      "id": "UN-1",
+      "line_number": "",
+      "service_code": "P",
+      "class": "main_process",
+      "from": "FEED_MANIFOLD",
+      "to": "V-401:N1-IN",
+      "lane_hint": "main"
+    },
+    {
+      "id": "UN-2",
+      "line_number": "",
+      "service_code": "FG",
+      "class": "aux_relief_lube",
+      "from": "V-401:N2-GAS",
+      "to": "FLARE_HEADER",
+      "lane_hint": "flare"
+    },
+    {
+      "id": "UN-3",
+      "line_number": "",
+      "service_code": "CD",
+      "class": "drain",
+      "from": "V-401:N4-DRAIN",
+      "to": "CLOSED_DRAIN",
+      "lane_hint": "drain1"
+    },
+    {
+      "id": "UN-4",
+      "line_number": "   ",
+      "service_code": "P",
+      "class": "main_process",
+      "from": "",
+      "to": "",
+      "lane_hint": "main"
+    }
+  ],
+  "control_signals": [],
+  "design_specs": []
+}
