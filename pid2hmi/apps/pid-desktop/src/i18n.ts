@@ -18,8 +18,10 @@ export function sourceLabel(lang: Lang, src?: string): string {
           return "ISA-5.1";
         case "manual":
           return "Manual";
-        case "pbe_1210b_fixture":
-          return tr(lang, "Demo PBE-1210B", "PBE-1210B Demo");
+        case "demo_fixture":
+          return tr(lang, "Demo P-101A", "P-101A Demo");
+        case "hmi_model_json":
+          return tr(lang, "Modelo JSON", "Model JSON");
         default:
           return p;
       }

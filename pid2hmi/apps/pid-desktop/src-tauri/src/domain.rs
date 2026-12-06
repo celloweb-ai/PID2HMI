@@ -1411,7 +1411,7 @@ mod tests {
         let catalog = Catalog::default();
         let db = pid_tags::TagDatabase::new();
         let project = Project {
-            name: "modec-check.pdf".into(),
+            name: "process-check.pdf".into(),
             instruments: vec![
                 blank_inst("ZZZ-2420C"),
                 blank_inst("ZGT-2510C"),

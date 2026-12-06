@@ -1,7 +1,6 @@
 //! Teste de integracao: fixture do P&ID 3326 (floculante) x parser de tags x catalogo HMI.
 //!
 //! Rodar com: cargo test -p pid-symbols --test fixture_3326
-//! Nao foi compilado nem testado.
 
 use std::collections::BTreeSet;
 

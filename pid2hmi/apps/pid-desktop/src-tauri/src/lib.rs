@@ -391,6 +391,15 @@ pub struct UpdateInstrumentInput {
     pub decision: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct AddInstrumentInput {
+    pub tag: String,
+    pub function: String,
+    pub unit: String,
+    pub description: String,
+    pub layer: String,
+}
+
 fn parse_tag_status(raw: &str) -> TagStatus {
     match raw.trim().to_ascii_lowercase().as_str() {
         "active" | "ativo" => TagStatus::Active,
@@ -793,31 +802,200 @@ async fn import_any_path_inner(
                 summary_en: format!("HMI Registry CSV loaded ({count} rows)."),
             })
         }
-        "json" => {
-            let snap = load_units_from_path_inner(path, state).await?;
-            let count = snap.catalog.units.len();
-            Ok(SmartImportResult::ReferenceLoaded {
-                snapshot: snap,
-                summary_pt: format!("Catálogo de unidades atualizado ({count} unidades)."),
-                summary_en: format!("Unit catalog updated ({count} units)."),
-            })
-        }
+        "json" => import_json_smart_inner(path, state).await,
         _ => Err(format!(
-            "Formato '.{ext}' não suportado. Use PDF, DXF, DWG, Excel (.xlsx) ou imagem (PNG/JPG/TIFF)."
+            "Formato '.{ext}' não suportado. Use PDF, DXF, DWG, Excel (.xlsx), CSV, JSON ou imagem (PNG/JPG/TIFF/WEBP)."
         )),
     }
 }
 
-/// Diálogo único e inteligente que aceita qualquer P&ID (PDF/DXF/DWG/Imagem) ou planilha Excel (.xlsx).
+/// Detecta automaticamente o tipo de JSON importado:
+/// 1. Catálogo de Unidades (`{ "units": [...] }`)
+/// 2. Modelo Sinótico Experion PKS (`pid_pipeline::HmiModel` com `metadata` + `instruments`/`equipment`)
+/// 3. Base de Tags (`pid_tags::TagDatabase` com `records`)
+async fn import_json_smart_inner(
+    path: PathBuf,
+    state: &tauri::State<'_, ManagedState>,
+) -> Result<SmartImportResult, String> {
+    let raw = tokio::task::spawn_blocking(move || {
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if meta.len() > domain::DEFAULT_MAX_TEXT_BYTES {
+            return Err("Arquivo JSON excede o limite de 16 MB.".into());
+        }
+        std::fs::read_to_string(&path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("JSON worker failed: {e}"))??;
+
+    let val: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("JSON inválido: {e}"))?;
+
+    // 1. Catálogo de Unidades (`{ "units": [...] }`)
+    if val.get("units").is_some() {
+        let catalog = domain::parse_units_catalog(&raw)?;
+        let count = catalog.units.len();
+        let mut s = state.0.write().await;
+        s.catalog = catalog;
+        s.log(format!(
+            "Catálogo de unidades carregado ({count} unidades canônicas)."
+        ));
+        let snap = s.snapshot();
+        return Ok(SmartImportResult::ReferenceLoaded {
+            snapshot: snap,
+            summary_pt: format!("Catálogo de unidades atualizado ({count} unidades)."),
+            summary_en: format!("Unit catalog updated ({count} units)."),
+        });
+    }
+
+    // 2. Modelo Sinótico Experion PKS (`pid_pipeline::HmiModel`)
+    if val.get("metadata").is_some() {
+        let model: pid_pipeline::HmiModel = serde_json::from_str(&raw)
+            .map_err(|e| format!("JSON de modelo sinótico Experion (HmiModel) inválido: {e}"))?;
+        let snap = load_hmi_model_into_state(model, "hmi_model_json", state).await;
+        let count = snap.project.instruments.len();
+        return Ok(SmartImportResult::ProjectLoaded {
+            snapshot: snap,
+            summary_pt: format!(
+                "Modelo sinótico Experion JSON carregado ({count} itens prontos para Prévia 4K e Exportação PI Vision)."
+            ),
+            summary_en: format!(
+                "Experion synoptic JSON model loaded ({count} items ready for 4K Preview and PI Vision Export)."
+            ),
+        });
+    }
+
+    // 3. Base de Tags (`pid_tags::TagDatabase`)
+    if val.get("records").is_some() {
+        let imported_db: pid_tags::TagDatabase = serde_json::from_str(&raw)
+            .map_err(|e| format!("JSON de Base de Tags (TagDatabase) inválido: {e}"))?;
+        let mut inserted = 0usize;
+        let mut updated = 0usize;
+        let mut s = state.0.write().await;
+        for rec in imported_db.records.values() {
+            let key = pid_tags::canonical_tag_key(&rec.tag);
+            if s.tag_db.records.contains_key(&key) {
+                updated += 1;
+            } else {
+                inserted += 1;
+            }
+            s.tag_db.records.insert(key, rec.clone());
+        }
+        let _ = pid_tags::save_database(&s.tag_db, &s.tag_db_path);
+        s.log(format!(
+            "Base de Tags JSON importada ({inserted} incluídos, {updated} atualizados)."
+        ));
+        let snap = s.snapshot();
+        return Ok(SmartImportResult::ReferenceLoaded {
+            snapshot: snap,
+            summary_pt: format!(
+                "Base de Tags JSON importada ({inserted} incluídos, {updated} atualizados)."
+            ),
+            summary_en: format!(
+                "Tag Database JSON imported ({inserted} inserted, {updated} updated)."
+            ),
+        });
+    }
+
+    Err(
+        "Estrutura JSON não reconhecida. Use Catálogo de Unidades ({\"units\":[...]}), Modelo Sinótico Experion ({\"metadata\":{...}}) ou Base de Tags ({\"records\":{...}})."
+            .into(),
+    )
+}
+
+async fn load_hmi_model_into_state(
+    model: pid_pipeline::HmiModel,
+    source_tag: &str,
+    state: &tauri::State<'_, ManagedState>,
+) -> AppSnapshot {
+    let inst_count = model.instruments.len();
+    let valve_count = model.valves.len();
+    let conn_count = model.connectors.len();
+    let mut s = state.0.write().await;
+    let mut instruments = Vec::new();
+    for (idx, inst) in model.instruments.iter().enumerate() {
+        let unit = s
+            .catalog
+            .normalize(&inst.unit)
+            .unwrap_or_else(|| inst.unit.clone());
+        let description = if let Some(note) = &inst.detail_note {
+            note.clone()
+        } else if inst.alarms.is_empty() {
+            model.metadata.title.clone()
+        } else {
+            format!("{} ({})", model.metadata.title, inst.alarms.join("/"))
+        };
+        instruments.push(domain::Instrument {
+            tag: inst.tag.clone(),
+            function: inst.transmitter_tag.clone().unwrap_or_default(),
+            unit,
+            description,
+            alarms: alarm_limits_from_codes(&inst.alarms),
+            assignment_source: source_tag.to_string(),
+            decision: "accepted".to_string(),
+            layer: if inst.is_psd {
+                "SIS_PSD".to_string()
+            } else {
+                "INSTRUMENTS".to_string()
+            },
+            handle: format!("MDL-I-{idx}"),
+            x: Some(200.0 + (idx as f64) * 85.0),
+            y: Some(260.0),
+            pdf_sources: Vec::new(),
+        });
+    }
+    for (idx, v) in model.valves.iter().enumerate() {
+        instruments.push(domain::Instrument {
+            tag: v.tag.clone(),
+            function: "VALVE".to_string(),
+            unit: String::new(),
+            description: v.line_ref.clone(),
+            alarms: None,
+            assignment_source: source_tag.to_string(),
+            decision: "accepted".to_string(),
+            layer: "VALVES".to_string(),
+            handle: format!("MDL-V-{idx}"),
+            x: Some(200.0 + (idx as f64) * 75.0),
+            y: Some(460.0),
+            pdf_sources: Vec::new(),
+        });
+    }
+
+    let proj = Project {
+        name: if model.metadata.primary_tag.trim().is_empty() {
+            model.metadata.title.clone()
+        } else {
+            format!("{} ({})", model.metadata.title, model.metadata.primary_tag)
+        },
+        instruments,
+    };
+
+    if s.has_active_workspace() {
+        s.push_undo_snapshot();
+    }
+    let primary = model.metadata.primary_tag.clone();
+    s.project = proj;
+    s.experion_model = Some(model);
+    s.source_backdrop = SourceBackdrop::default();
+    s.pdf_diagnostics = None;
+    s.last_source_path = None;
+    s.source_revision = s.source_revision.saturating_add(1);
+    s.log(format!(
+        "Modelo sinótico Experion '{primary}' carregado ({inst_count} instrumentos, {valve_count} válvulas, {conn_count} conectores)."
+    ));
+    s.snapshot()
+}
+
+/// Diálogo único e inteligente que aceita qualquer P&ID (PDF/DXF/DWG/Imagem), planilha Excel (.xlsx), CSV ou JSON.
 #[tauri::command]
 async fn pick_and_import_any(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<Option<SmartImportResult>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .add_filter(
-            "P&ID ou Planilha (PDF, DXF, DWG, XLSX, Imagem)",
+            "P&ID, Planilha ou Modelo (PDF, DXF, DWG, XLSX, CSV, JSON, Imagem)",
             &[
-                "pdf", "dxf", "dwg", "xlsx", "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp",
+                "pdf", "dxf", "dwg", "xlsx", "csv", "json", "png", "jpg", "jpeg", "tif", "tiff",
+                "bmp", "webp",
             ],
         )
         .pick_file()
@@ -936,6 +1114,55 @@ async fn update_instrument(
 }
 
 #[tauri::command]
+async fn add_instrument(
+    input: AddInstrumentInput,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<AppSnapshot, String> {
+    let tag = pid_pipeline::normalize_tag_canonical(&input.tag);
+    if tag.is_empty() {
+        return Err("Informe um tag válido (ex.: PI-101, P-101A, XV-102).".into());
+    }
+    let mut s = state.0.write().await;
+    let catalog = s.catalog.clone();
+    let raw_unit = input.unit.trim().to_string();
+    let unit = if raw_unit.is_empty() {
+        domain::infer_isa_default_unit(&tag, &catalog).unwrap_or_default()
+    } else {
+        catalog.normalize(&raw_unit).unwrap_or(raw_unit)
+    };
+    let function = if input.function.trim().is_empty() {
+        domain::infer_isa_hmi_function(&tag).unwrap_or_default()
+    } else {
+        input.function.trim().to_string()
+    };
+    let layer = if input.layer.trim().is_empty() {
+        "MANUAL".to_string()
+    } else {
+        input.layer.trim().to_string()
+    };
+    let idx = s.project.instruments.len();
+    if s.project.name.trim().is_empty() {
+        s.project.name = "PROCESS HMI SCREEN".to_string();
+    }
+    s.project.instruments.push(domain::Instrument {
+        tag: tag.clone(),
+        function,
+        unit,
+        description: input.description.trim().to_string(),
+        alarms: None,
+        assignment_source: "manual".to_string(),
+        decision: "accepted".to_string(),
+        layer,
+        handle: format!("MAN-{idx}"),
+        x: None,
+        y: None,
+        pdf_sources: Vec::new(),
+    });
+    s.log(format!("Tag {tag} adicionado manualmente ao projeto."));
+    Ok(s.snapshot())
+}
+
+#[tauri::command]
 async fn bulk_set_decision(
     indices: Vec<usize>,
     decision: String,
@@ -1014,17 +1241,9 @@ async fn load_units_from_path_inner(
     let count = catalog.units.len();
     let mut s = state.0.write().await;
     s.catalog = catalog;
-    let had_registry = !s.registry.is_empty();
-    s.registry.clear();
-    if had_registry {
-        s.log(format!(
-            "Catálogo de unidades substituído ({count} unidades canônicas); registro HMI CSV anterior limpo para revalidação."
-        ));
-    } else {
-        s.log(format!(
-            "Catálogo de unidades substituído ({count} unidades canônicas)."
-        ));
-    }
+    s.log(format!(
+        "Catálogo de unidades substituído ({count} unidades canônicas)."
+    ));
     Ok(s.snapshot())
 }
 
@@ -1071,11 +1290,17 @@ async fn render_experion_4k_preview(
         let s = state.0.read().await;
         (s.project.clone(), s.experion_model.clone())
     };
-    let is_golden = use_golden_demo || (cached_model.is_none() && project.instruments.is_empty());
+    let is_golden = use_golden_demo;
+    if !is_golden && cached_model.is_none() && project.instruments.is_empty() {
+        return Err(
+            "Nenhum P&ID carregado. Importe um arquivo ou clique em 'Carregar Demo (P-101A)'."
+                .into(),
+        );
+    }
 
     tokio::task::spawn_blocking(move || {
         let model = if is_golden {
-            pid_pipeline::sample_pbe_1210b_model()
+            pid_pipeline::sample_process_pump_model()
         } else {
             export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref())
         };
@@ -1115,77 +1340,11 @@ fn alarm_limits_from_codes(codes: &[String]) -> Option<AlarmLimits> {
 }
 
 #[tauri::command]
-async fn load_pbe_1210b_demo(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
-    let model = pid_pipeline::sample_pbe_1210b_model();
-    let inst_count = model.instruments.len();
-    let valve_count = model.valves.len();
-    let conn_count = model.connectors.len();
-    let mut s = state.0.write().await;
-    let mut instruments = Vec::new();
-    for (idx, inst) in model.instruments.iter().enumerate() {
-        let unit = s
-            .catalog
-            .normalize(&inst.unit)
-            .unwrap_or_else(|| inst.unit.clone());
-        let description = if inst.alarms.is_empty() {
-            model.metadata.title.clone()
-        } else {
-            format!("{} ({})", model.metadata.title, inst.alarms.join("/"))
-        };
-        instruments.push(domain::Instrument {
-            tag: inst.tag.clone(),
-            function: inst.transmitter_tag.clone().unwrap_or_default(),
-            unit,
-            description,
-            alarms: alarm_limits_from_codes(&inst.alarms),
-            assignment_source: "pbe_1210b_fixture".to_string(),
-            decision: "accepted".to_string(),
-            layer: if inst.is_psd {
-                "SIS_PSD".to_string()
-            } else {
-                "INSTRUMENTS".to_string()
-            },
-            handle: format!("DEMO-I-{idx}"),
-            x: Some(200.0 + (idx as f64) * 85.0),
-            y: Some(260.0),
-            pdf_sources: Vec::new(),
-        });
-    }
-    for (idx, v) in model.valves.iter().enumerate() {
-        instruments.push(domain::Instrument {
-            tag: v.tag.clone(),
-            function: "VALVE".to_string(),
-            unit: String::new(),
-            description: v.line_ref.clone(),
-            alarms: None,
-            assignment_source: "pbe_1210b_fixture".to_string(),
-            decision: "accepted".to_string(),
-            layer: "VALVES".to_string(),
-            handle: format!("DEMO-V-{idx}"),
-            x: Some(200.0 + (idx as f64) * 75.0),
-            y: Some(460.0),
-            pdf_sources: Vec::new(),
-        });
-    }
-
-    let proj = Project {
-        name: format!("{} ({})", model.metadata.title, model.metadata.primary_tag),
-        instruments,
-    };
-
-    if s.has_active_workspace() {
-        s.push_undo_snapshot();
-    }
-    s.project = proj;
-    s.experion_model = Some(model);
-    s.source_backdrop = SourceBackdrop::default();
-    s.pdf_diagnostics = None;
-    s.last_source_path = None;
-    s.source_revision = s.source_revision.saturating_add(1);
-    s.log(format!(
-        "Fixture golden PBE-1210B carregada ({inst_count} instrumentos, {valve_count} válvulas, {conn_count} conectores) para preview/export Experion PKS 4K."
-    ));
-    Ok(s.snapshot())
+async fn load_sample_process_demo(
+    state: tauri::State<'_, ManagedState>,
+) -> Result<AppSnapshot, String> {
+    let model = pid_pipeline::sample_process_pump_model();
+    Ok(load_hmi_model_into_state(model, "demo_fixture", &state).await)
 }
 
 #[tauri::command]
@@ -1218,7 +1377,7 @@ async fn export_experion_pipeline_zip(
         };
         if !has_exportable {
             return Err(
-                "Nenhum instrumento pronto para exportar. Importe um P&ID (ou carregue a demo PBE-1210B) antes de gerar o pacote AVEVA PI Vision."
+                "Nenhum instrumento pronto para exportar. Importe um P&ID (ou carregue a demo P-101A) antes de gerar o pacote AVEVA PI Vision."
                     .into(),
             );
         }
@@ -1291,11 +1450,13 @@ async fn export_experion_pipeline_zip(
         output.overlay_manifest.overlays.len(),
         output.layout_audit.residual_overlaps.len()
     );
-    state
-        .0
-        .write()
-        .await
-        .log(format!("Pipeline Experion 4K exportado: {summary}"));
+    {
+        let mut s = state.0.write().await;
+        if use_vlm_on_source {
+            s.experion_model = Some(output.model);
+        }
+        s.log(format!("Pipeline Experion 4K exportado: {summary}"));
+    }
     Ok(Some(summary))
 }
 
@@ -1769,12 +1930,13 @@ pub fn run() {
             run_auto_assign,
             run_registry_mapping,
             update_instrument,
+            add_instrument,
             bulk_set_decision,
             pick_and_load_registry,
             pick_and_load_units,
             export_project,
             render_experion_4k_preview,
-            load_pbe_1210b_demo,
+            load_sample_process_demo,
             export_experion_pipeline_zip,
             pick_and_import_xlsx_smart,
             switch_xlsx_sheet,
@@ -1793,5 +1955,90 @@ pub fn run() {
 
     if let Err(err) = result {
         eprintln!("Erro fatal ao iniciar PID2HMI Desktop: {err}");
+    }
+}
+
+#[cfg(test)]
+mod template_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn templates_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../templates")
+    }
+
+    #[test]
+    fn all_repo_templates_parse_and_validate_cleanly() {
+        let dir = templates_dir();
+
+        // 1. Catalog JSON
+        let units_raw = std::fs::read_to_string(dir.join("catalogo_unidades_modelo.json"))
+            .expect("read catalogo_unidades_modelo.json");
+        let catalog: Catalog =
+            serde_json::from_str(&units_raw).expect("parse catalogo_unidades_modelo.json");
+        catalog
+            .validate()
+            .expect("catalogo_unidades_modelo.json must be valid");
+        assert!(catalog.units.len() >= 20);
+
+        // 2. Registry CSV
+        let csv_raw = std::fs::read_to_string(dir.join("registro_hmi_modelo.csv"))
+            .expect("read registro_hmi_modelo.csv");
+        let rows = domain::registry(&csv_raw, &catalog)
+            .expect("registro_hmi_modelo.csv must parse cleanly");
+        assert!(rows.len() >= 10);
+
+        // 3. Experion HmiModel JSON -> 4K SVG + empty PI Vision boxes + 0 overlaps
+        let model_raw = std::fs::read_to_string(dir.join("modelo_sinotico_experion.json"))
+            .expect("read modelo_sinotico_experion.json");
+        let model: pid_pipeline::HmiModel =
+            serde_json::from_str(&model_raw).expect("parse modelo_sinotico_experion.json");
+        let mut plan = pid_pipeline::compute_layout(&model);
+        let audit = pid_pipeline::resolve_collisions(&mut plan);
+        let svg_out = pid_pipeline::render_experion_4k_svg(&plan)
+            .expect("render modelo_sinotico_experion.json");
+        assert!(svg_out.svg.len() < 2 * 1024 * 1024);
+        assert!(
+            audit.residual_overlaps.is_empty(),
+            "modelo_sinotico_experion.json should have 0 overlaps: {:?}",
+            audit.residual_overlaps
+        );
+        assert!(svg_out.overlay_manifest.overlays.len() >= 8);
+        assert!(!svg_out.svg.contains(">OPEN / CLS</text>"));
+        assert!(!svg_out.svg.contains(">% OP</text>"));
+
+        // 4. TagDatabase JSON
+        let db_raw = std::fs::read_to_string(dir.join("base_tags_modelo.json"))
+            .expect("read base_tags_modelo.json");
+        let db: TagDatabase = serde_json::from_str(&db_raw).expect("parse base_tags_modelo.json");
+        assert!(db.len() >= 5);
+
+        // 5. Excel .xlsx template
+        let xlsx_path = dir.join("base_tags_modelo.xlsx");
+        let preview =
+            pid_tags::inspect_xlsx(&xlsx_path, None).expect("inspect base_tags_modelo.xlsx");
+        assert!(!preview.needs_manual_mapping);
+        let mut temp_db = TagDatabase::new();
+        let options = ImportOptions {
+            sheet_name: Some(preview.selected_sheet.clone()),
+            mapping: Some(preview.suggested_mapping.clone()),
+            mode: ImportMode::Merge,
+            validation: ValidationConfig::default(),
+            user: Some("test".to_string()),
+        };
+        let report = pid_tags::import_xlsx(&mut temp_db, &xlsx_path, &options)
+            .expect("import base_tags_modelo.xlsx");
+        assert_eq!(report.rejected, 0);
+        assert!(report.inserted >= 2);
+
+        // 6. DXF P&ID template
+        let dxf_path = dir.join("pid_processo_modelo.dxf");
+        let (proj, _drawing) =
+            domain::parse_cad_file_with_drawing(&dxf_path).expect("import pid_processo_modelo.dxf");
+        assert!(
+            proj.instruments.len() >= 6,
+            "expected >= 6 tags in pid_processo_modelo.dxf, got {}",
+            proj.instruments.len()
+        );
     }
 }

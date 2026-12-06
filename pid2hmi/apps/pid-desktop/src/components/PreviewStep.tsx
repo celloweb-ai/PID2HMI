@@ -7,6 +7,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Crosshair,
   Edit3,
   Eye,
@@ -18,6 +19,7 @@ import {
   Maximize2,
   ScanText,
   Sparkles,
+  Table2,
   X,
   ZoomIn,
   ZoomOut,
@@ -40,13 +42,15 @@ interface PreviewStepProps {
   sourcePreview: SourcePreviewPayload;
   selectedIndex: number | null;
   onSelectIndex: (idx: number | null) => void;
+  acceptedOnly: boolean;
+  onSetAcceptedOnly: (v: boolean) => void;
   onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
   onSnapshotUpdated: (
     snapshot: AppSnapshot,
     notice?: { kind: "info" | "success" | "error"; text: string }
   ) => void;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
-  onLoadPbeDemo: () => Promise<void>;
+  onLoadSampleDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   dark: boolean;
   lang: Lang;
@@ -69,16 +73,19 @@ export function PreviewStep({
   sourcePreview,
   selectedIndex,
   onSelectIndex,
+  acceptedOnly,
+  onSetAcceptedOnly,
   onUpdateInstrument,
   onSnapshotUpdated,
   onNotify,
-  onLoadPbeDemo,
+  onLoadSampleDemo,
   onNavigate,
   dark,
   lang,
 }: PreviewStepProps) {
   const { preview } = snapshot;
   const hasSource = sourcePreview.kind !== "none";
+  const hasAnything = hasSource || preview.items.length > 0 || snapshot.has_experion_model;
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -96,8 +103,8 @@ export function PreviewStep({
   const [experionPreview, setExperionPreview] = useState<ExperionPreviewDto | null>(null);
   const [experionLoading, setExperionLoading] = useState(false);
   const [experionError, setExperionError] = useState<string | null>(null);
-  const [experionAcceptedOnly, setExperionAcceptedOnly] = useState(true);
   const [showOverlayGuides, setShowOverlayGuides] = useState(false);
+  const [showOverlayTable, setShowOverlayTable] = useState(false);
   const [showOverlapDetails, setShowOverlapDetails] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<string | null>(null);
@@ -109,7 +116,7 @@ export function PreviewStep({
   const previewItemsRef = useRef(preview.items);
   previewItemsRef.current = preview.items;
 
-  // Normalize viewMode when source document appears/disappears
+  // Normalize viewMode when source document disappears
   useEffect(() => {
     if (!hasSource && viewMode !== "experion4k") {
       setViewMode("experion4k");
@@ -122,7 +129,7 @@ export function PreviewStep({
     setPan({ x: 0, y: 0 });
   }, [viewMode]);
 
-  // Reset pan/zoom/page/banner when source file changes
+  // Reset pan/zoom/page/banner and prefer overlay mode whenever a new source file arrives
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
@@ -131,7 +138,10 @@ export function PreviewStep({
     setDismissDiagBanner(false);
     setOcrProgress(null);
     setShowOverlapDetails(false);
-  }, [snapshot.source_revision]);
+    if (sourcePreview.kind !== "none") {
+      setViewMode("overlay");
+    }
+  }, [snapshot.source_revision, sourcePreview.kind]);
 
   // Non-passive wheel listener so preventDefault works cleanly without browser warnings
   useEffect(() => {
@@ -146,15 +156,21 @@ export function PreviewStep({
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  // Fetch live 4K Honeywell Experion PKS SVG when Experion 4K mode is active (debounced)
+  // Fetch live 4K Honeywell Experion PKS SVG when Experion 4K mode is active and project has content
   useEffect(() => {
     if (viewMode !== "experion4k" || !isTauriRuntime()) return;
+    if (!hasAnything) {
+      setExperionPreview(null);
+      setExperionError(null);
+      setExperionLoading(false);
+      return;
+    }
     let cancelled = false;
     setExperionLoading(true);
     setExperionError(null);
     const timer = setTimeout(() => {
       void api
-        .renderExperion4kPreview(false, experionAcceptedOnly)
+        .renderExperion4kPreview(false, acceptedOnly)
         .then((dto) => {
           if (!cancelled) setExperionPreview(dto);
         })
@@ -174,7 +190,8 @@ export function PreviewStep({
     };
   }, [
     viewMode,
-    experionAcceptedOnly,
+    hasAnything,
+    acceptedOnly,
     snapshot.source_revision,
     snapshot.project.instruments,
     snapshot.project.name,
@@ -483,8 +500,6 @@ export function PreviewStep({
   const selected =
     selectedIndex !== null ? snapshot.project.instruments[selectedIndex] ?? null : null;
 
-  const hasAnything = hasSource || preview.items.length > 0 || snapshot.has_experion_model;
-
   const toggleLayer = (layer: string) => {
     setHiddenLayers((prev) => ({ ...prev, [layer]: !prev[layer] }));
   };
@@ -502,7 +517,7 @@ export function PreviewStep({
 
   const handleMouseUp = () => setDragging(false);
 
-  if (!hasAnything && viewMode !== "experion4k") {
+  if (!hasAnything) {
     return (
       <div className="flex h-full flex-col items-center justify-center p-8 text-center">
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
@@ -514,8 +529,8 @@ export function PreviewStep({
         <p style={{ color: "var(--hmi-muted)" }} className="mt-1 max-w-md text-xs">
           {tr(
             lang,
-            "Arraste ou selecione um PDF, DXF, DWG ou imagem P&ID para visualizar o arquivo original com os tags sobrepostos, ou carregue a fixture golden PBE-1210B.",
-            "Drag or choose a PDF, DXF, DWG, or P&ID image to view the original document with overlaid tags, or load the golden PBE-1210B fixture."
+            "Arraste ou selecione um PDF, DXF, DWG, imagem P&ID, Excel, CSV ou JSON para visualizar o documento com os tags sobrepostos, ou carregue a demonstração P-101A.",
+            "Drag or choose a PDF, DXF, DWG, P&ID image, Excel, CSV, or JSON to view the document with overlaid tags, or load the P-101A demo."
           )}
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -530,12 +545,12 @@ export function PreviewStep({
           <button
             type="button"
             onClick={() => {
-              void onLoadPbeDemo().then(() => setViewMode("experion4k"));
+              void onLoadSampleDemo().then(() => setViewMode("experion4k"));
             }}
             className="hmi-btn h-9 px-4 text-xs"
           >
             <Sparkles style={{ color: "var(--hmi-violet)" }} className="h-3.5 w-3.5" />
-            {tr(lang, "Preview Experion 4K (PBE-1210B)", "Experion 4K Preview (PBE-1210B)")}
+            {tr(lang, "Preview Experion 4K (Demo P-101A)", "Experion 4K Preview (P-101A Demo)")}
           </button>
         </div>
       </div>
@@ -550,6 +565,41 @@ export function PreviewStep({
 
   const residualOverlaps = experionPreview?.layout_audit.residual_overlaps ?? [];
   const hasOverlaps = residualOverlaps.length > 0;
+
+  const copyOverlayMap = (format: "csv" | "json") => {
+    if (!experionPreview) return;
+    const manifest = experionPreview.overlay_manifest;
+    const payload =
+      format === "json"
+        ? JSON.stringify(manifest, null, 2)
+        : [
+            "tag,kind,unit,pi_vision_x,pi_vision_y,pi_vision_width,pi_vision_height,alarms",
+            ...manifest.overlays.map((ov) =>
+              [
+                ov.tag,
+                ov.kind,
+                ov.unit,
+                ov.pi_vision_x.toFixed(1),
+                ov.pi_vision_y.toFixed(1),
+                ov.pi_vision_width.toFixed(1),
+                ov.pi_vision_height.toFixed(1),
+                `"${ov.alarms.join(" ")}"`,
+              ].join(",")
+            ),
+          ].join("\n");
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(payload).then(() => {
+        onNotify(
+          "success",
+          tr(
+            lang,
+            `Mapa de coordenadas PI Vision copiado (${format.toUpperCase()}).`,
+            `PI Vision overlay coordinates copied (${format.toUpperCase()}).`
+          )
+        );
+      });
+    }
+  };
 
   const sourceBadge =
     sourcePreview.kind === "pdf_document"
@@ -653,8 +703,8 @@ export function PreviewStep({
               <label className="hmi-btn h-7 cursor-pointer px-2.5 text-[11px]">
                 <input
                   type="checkbox"
-                  checked={experionAcceptedOnly}
-                  onChange={(e) => setExperionAcceptedOnly(e.target.checked)}
+                  checked={acceptedOnly}
+                  onChange={(e) => onSetAcceptedOnly(e.target.checked)}
                   className="h-3.5 w-3.5 rounded accent-[var(--hmi-teal-btn)]"
                 />
                 <span>{tr(lang, "Somente aceitos", "Accepted only")}</span>
@@ -680,6 +730,25 @@ export function PreviewStep({
 
                   <button
                     type="button"
+                    onClick={() => setShowOverlayTable((v) => !v)}
+                    className={`hmi-btn h-7 px-2.5 text-[11px] ${
+                      showOverlayTable ? "hmi-btn-indigo" : ""
+                    }`}
+                    title={tr(
+                      lang,
+                      "Listar coordenadas (X, Y, L×A) de cada caixa vazia de PV/status para posicionar manualmente no AVEVA PI Vision",
+                      "List exact (X, Y, W×H) coordinates of every empty PV/status box for manual placement in AVEVA PI Vision"
+                    )}
+                  >
+                    <Table2 className="h-3.5 w-3.5" />
+                    <span>
+                      {tr(lang, "Boxes PI Vision", "PI Vision Boxes")} (
+                      {experionPreview.overlay_manifest.overlays.length})
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       if (hasOverlaps) setShowOverlapDetails((v) => !v);
                     }}
@@ -696,7 +765,6 @@ export function PreviewStep({
                   >
                     {experionPreview.overlay_manifest.canvas_width}×
                     {experionPreview.overlay_manifest.canvas_height} ·{" "}
-                    {experionPreview.overlay_manifest.overlays.length} overlays ·{" "}
                     {residualOverlaps.length} {tr(lang, "colisões", "overlaps")}
                   </button>
                 </>
@@ -790,7 +858,7 @@ export function PreviewStep({
         </div>
       </div>
 
-      {/* Golden Demo Banner in Experion 4K Mode */}
+      {/* Demo Banner in Experion 4K Mode */}
       {isExperionMode && experionPreview?.is_golden_demo && !snapshot.has_experion_model && (
         <div
           style={{
@@ -804,8 +872,8 @@ export function PreviewStep({
             <span>
               {tr(
                 lang,
-                "Exibindo demonstração de referência Honeywell Experion PKS (PBE-1210B). Importe seu próprio P&ID para gerar sua tela.",
-                "Showing Honeywell Experion PKS reference demonstration (PBE-1210B). Import your own P&ID to generate your screen."
+                "Exibindo demonstração de referência Honeywell Experion PKS (P-101A). Importe seu próprio P&ID para gerar sua tela.",
+                "Showing Honeywell Experion PKS reference demonstration (P-101A). Import your own P&ID to generate your screen."
               )}
             </span>
           </div>
@@ -817,6 +885,93 @@ export function PreviewStep({
           >
             {tr(lang, "Importar P&ID", "Import P&ID")}
           </button>
+        </div>
+      )}
+
+      {/* Expandable PI Vision Empty Box Coordinates Drawer */}
+      {isExperionMode && showOverlayTable && experionPreview && (
+        <div
+          style={{
+            backgroundColor: "var(--hmi-panel)",
+            borderBottom: "1px solid var(--hmi-border)",
+          }}
+          className="px-4 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span style={{ color: "var(--hmi-teal)" }} className="font-bold">
+                {tr(
+                  lang,
+                  `Caixas vazias para valores manuais no AVEVA PI Vision (${experionPreview.overlay_manifest.overlays.length} boxes · tela ${experionPreview.overlay_manifest.pi_vision_width}×${experionPreview.overlay_manifest.pi_vision_height})`,
+                  `Empty boxes for manual AVEVA PI Vision values (${experionPreview.overlay_manifest.overlays.length} boxes · ${experionPreview.overlay_manifest.pi_vision_width}×${experionPreview.overlay_manifest.pi_vision_height} canvas)`
+                )}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => copyOverlayMap("csv")}
+                className="hmi-btn h-6 px-2 text-[10.5px]"
+              >
+                <Copy className="h-3 w-3" />
+                <span>CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => copyOverlayMap("json")}
+                className="hmi-btn h-6 px-2 text-[10.5px]"
+              >
+                <Copy className="h-3 w-3" />
+                <span>JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowOverlayTable(false)}
+                className="hmi-btn h-6 w-6 justify-center p-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-[var(--hmi-border)]">
+            <table className="w-full border-collapse text-left font-mono-tech text-[11px]">
+              <thead style={{ backgroundColor: "var(--hmi-subtle)", color: "var(--hmi-muted)" }}>
+                <tr>
+                  <th className="px-2.5 py-1">Tag</th>
+                  <th className="px-2 py-1">{tr(lang, "Tipo", "Kind")}</th>
+                  <th className="px-2 py-1">{tr(lang, "Unidade", "Unit")}</th>
+                  <th className="px-2 py-1">PI Vision X, Y (px)</th>
+                  <th className="px-2 py-1">W × H (px)</th>
+                  <th className="px-2 py-1">{tr(lang, "Alarmes", "Alarms")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {experionPreview.overlay_manifest.overlays.map((ov, idx) => (
+                  <tr
+                    key={`${ov.tag}-${ov.kind}-${idx}`}
+                    style={{ borderTop: "1px solid var(--hmi-border)" }}
+                  >
+                    <td className="px-2.5 py-1 font-semibold">{ov.tag}</td>
+                    <td style={{ color: "var(--hmi-muted)" }} className="px-2 py-1">
+                      {ov.kind}
+                    </td>
+                    <td style={{ color: "var(--hmi-teal)" }} className="px-2 py-1">
+                      {ov.unit || "—"}
+                    </td>
+                    <td className="px-2 py-1">
+                      {Math.round(ov.pi_vision_x)}, {Math.round(ov.pi_vision_y)}
+                    </td>
+                    <td className="px-2 py-1">
+                      {Math.round(ov.pi_vision_width)} × {Math.round(ov.pi_vision_height)}
+                    </td>
+                    <td style={{ color: "var(--hmi-muted)" }} className="px-2 py-1">
+                      {ov.alarms.join(" ") || "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

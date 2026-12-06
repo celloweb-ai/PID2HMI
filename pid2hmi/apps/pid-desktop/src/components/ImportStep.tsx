@@ -19,7 +19,7 @@ interface ImportStepProps {
   dragOver: boolean;
   lang: Lang;
   onPickAny: () => void;
-  onLoadPbeDemo: () => Promise<void>;
+  onLoadSampleDemo: () => Promise<void>;
   onUndo: () => void;
   onToggleSettings: (
     autoAssign: boolean,
@@ -36,7 +36,7 @@ export function ImportStep({
   dragOver,
   lang,
   onPickAny,
-  onLoadPbeDemo,
+  onLoadSampleDemo,
   onUndo,
   onToggleSettings,
   onNavigate,
@@ -55,8 +55,8 @@ export function ImportStep({
         <p style={{ color: "var(--hmi-muted)" }} className="mt-1 text-[13px]">
           {tr(
             lang,
-            "PDF vetorial ou escaneado, DXF, DWG, imagens e planilhas Excel de tags. Os originais são preservados.",
-            "Vector or scanned PDF, DXF, DWG, images, and Excel tag spreadsheets. Originals are preserved."
+            "PDF vetorial ou escaneado, DXF, DWG, imagens, planilhas Excel (.xlsx), registro HMI (.csv) e modelos/catálogos (.json). Os originais são preservados.",
+            "Vector or scanned PDF, DXF, DWG, images, Excel tag sheets (.xlsx), HMI registry (.csv), and models/catalogs (.json). Originals are preserved."
           )}
         </p>
       </div>
@@ -70,17 +70,17 @@ export function ImportStep({
           className="hmi-btn hmi-btn-indigo h-9 px-4 text-xs"
         >
           <FilePlus2 className="h-4 w-4" />
-          <span>{tr(lang, "+ Abrir P&ID / Excel", "+ Open P&ID / Excel")}</span>
+          <span>{tr(lang, "+ Abrir P&ID / Arquivo", "+ Open P&ID / File")}</span>
         </button>
 
         <button
           type="button"
           disabled={busy}
-          onClick={() => void onLoadPbeDemo()}
+          onClick={() => void onLoadSampleDemo()}
           className="hmi-btn hmi-btn-teal h-9 px-4 text-xs"
         >
           <Sparkles className="h-4 w-4" />
-          <span>{tr(lang, "+ Carregar Demo PBE-1210B", "+ Load PBE-1210B Demo")}</span>
+          <span>{tr(lang, "+ Carregar Demo (P-101A)", "+ Load Demo (P-101A)")}</span>
         </button>
 
         <button
@@ -248,16 +248,16 @@ export function ImportStep({
               ? tr(lang, "Solte para processar imediatamente", "Drop to process immediately")
               : tr(
                   lang,
-                  "Arraste seu P&ID ou planilha Excel aqui",
-                  "Drag & drop your P&ID or Excel spreadsheet here"
+                  "Arraste seu P&ID, planilha Excel, CSV ou JSON aqui",
+                  "Drag & drop your P&ID, Excel sheet, CSV, or JSON here"
                 )}
           </h2>
 
           <p style={{ color: "var(--hmi-muted)" }} className="mt-1.5 max-w-lg text-xs">
             {tr(
               lang,
-              "Aceita PDF, DXF, DWG, imagem escaneada (PNG/JPG/TIFF/BMP/WebP) ou lista de tags Excel (.xlsx). Saídas exclusivas AVEVA PI Vision em SVG, PNG e JPG.",
-              "Accepts PDF, DXF, DWG, scanned image (PNG/JPG/TIFF/BMP/WebP), or Excel tag sheet (.xlsx). Exclusive AVEVA PI Vision outputs in SVG, PNG, and JPG."
+              "Aceita PDF, DXF, DWG, imagem escaneada (PNG/JPG/TIFF/BMP/WebP), planilha Excel (.xlsx), registro HMI (.csv) e catálogo/modelo (.json). Saídas exclusivas AVEVA PI Vision em SVG, PNG e JPG.",
+              "Accepts PDF, DXF, DWG, scanned image (PNG/JPG/TIFF/BMP/WebP), Excel sheet (.xlsx), HMI registry (.csv), and catalog/model (.json). Exclusive AVEVA PI Vision outputs in SVG, PNG, and JPG."
             )}
           </p>
 

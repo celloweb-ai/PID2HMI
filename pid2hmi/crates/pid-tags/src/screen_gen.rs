@@ -1,13 +1,13 @@
 //! Ponte entre a base de tags e a geração de telas HMI normalizadas conforme o perfil
-//! UARU FPSO / ASM Silver / ISA-101 (`uaru_rules.json` — `4103-50-6200-G18-0007-001` Rev AB1).
+//! Honeywell Experion PKS / ASM Silver / ISA-101 (`experion_asm_rules.json`).
 //!
-//! Aplica paleta neutra ASM Silver (`#C0C0C0`), caixas de dados `#DDDDDD`, preenchimento 2D
-//! plano `#DCDCDC` (sem gradientes 3D nem linhas piscantes), tipografia `Arial` / `Liberation Sans`,
-//! precisão decimal `D3`/`D2`/`D1`/`D0`, atuadores de segurança PROC-08 neutralizados (`#CECECE`)
-//! e geometria oficial `1908×1032`.
+//! Aplica paleta neutra ASM Silver (`#C0C0C0`), caixas de dados `#DDDDDD` (vazias para sobreposição
+//! manual no AVEVA PI Vision), preenchimento 2D plano `#DCDCDC` (sem gradientes 3D nem linhas piscantes),
+//! tipografia `Arial` / `Liberation Sans`, precisão decimal `D3`/`D2`/`D1`/`D0`, atuadores de segurança
+//! neutralizados (`#CECECE`) e geometria padrão `1908×1032`.
 
+use crate::hmi_rules::{default_hmi_rules, HmiRules};
 use crate::model::{AlarmLimit, AlarmLimits, TagDatabase, TagRecord, TagStatus};
-use crate::uaru_rules::{default_uaru_rules, UaruRules};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -37,7 +37,7 @@ pub struct NormalizedTagFaceplate {
     pub function_tag: Option<String>,
     pub description: String,
     pub engineering_unit: String,
-    /// Valor de processo formatado conforme regras decimais `D3/D2/D1/D0` (`uaru_rules.json`) ou `"------"`.
+    /// Valor de processo formatado conforme regras decimais `D3/D2/D1/D0` (`experion_asm_rules.json`) ou `"------"`.
     pub process_value_preview: String,
     pub alarms: AlarmLimits,
     /// Faixa normal de operação `(L, H)` quando ambos os limites são numéricos.
@@ -57,9 +57,9 @@ pub struct NormalizedScreenModel {
 }
 
 /// Constrói um [`NormalizedTagFaceplate`] a partir de um [`TagRecord`], aplicando as regras
-/// decimais `D3/D2/D1/D0` e paleta oficial de alarmes (`#EE3124` / `#FFC627` / `#00BFBF`).
+/// decimais `D3/D2/D1/D0` e paleta ISA-101 de alarmes (`#EE3124` / `#FFC627` / `#00BFBF`).
 pub fn faceplate_from_record(rec: &TagRecord) -> NormalizedTagFaceplate {
-    let rules = default_uaru_rules();
+    let rules = default_hmi_rules();
     let normal_band = rec.alarms.normal_operating_band();
     let operational_range = rec.alarms.operational_range();
 
@@ -152,16 +152,16 @@ pub fn build_active_screen_from_db(
     build_screen_from_tags(title, &selected)
 }
 
-/// Renderiza uma tela HMI normalizada em estrita conformidade com `uaru_rules.json`:
+/// Renderiza uma tela HMI normalizada em conformidade com `experion_asm_rules.json`:
 /// - Fundo obrigatório ASM Silver (`#C0C0C0`), zero gradientes 3D, zero linhas piscantes;
-/// - Dimensão oficial `1908×1032` px (expande verticalmente caso haja muitos faceplates);
+/// - Dimensão padrão `1908×1032` px (expande verticalmente caso haja muitos faceplates);
 /// - Barra de título `#DDDDDD`, `Arial` Bold 16pt `#000000` centralizada;
 /// - Tagname em `Arial` Bold 10pt `#808080`, unidade de engenharia sempre visível em `Arial` 10pt `#000000`;
-/// - Caixa de valor PV `#DDDDDD`, `Arial` Regular 12pt `#000000`, sem separador de milhares (`D3/D2/D1/D0`);
+/// - Caixa de valor PV `#DDDDDD` **vazia** para sobreposição manual de valores numéricos no AVEVA PI Vision;
 /// - Linhas de processo `#5F5F5F` (3px principal / 1px tracejado curto para sinal de instrumento);
-/// - Atuadores de segurança PROC-08 (`BDV`/`SDV`/`ESDV`/`UZ`/`FGS`) neutralizados em `#CECECE` com rótulo `#000000`;
+/// - Atuadores de segurança (`BDV`/`SDV`/`ESDV`/`UZ`/`FGS`) neutralizados em `#CECECE` com rótulo `#000000`;
 /// - Estado normal 100% neutro (sem cores anormais de alarme decorativas no fundo estático).
-pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules) -> String {
+pub fn render_experion_screen_svg(screen: &NormalizedScreenModel, rules: &HmiRules) -> String {
     let p = &rules.palette.neutral;
     let display_bg = p.display_background.hex_or("#C0C0C0");
     let frame_bg = p.object_frame_background.hex_or("#DDDDDD");
@@ -170,21 +170,14 @@ pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules)
     let static_text = p.static_text.hex_or("#000000");
     let line_color = rules.drawing_rules.line_color_hex.as_str();
     let ce_normal = p.ce_matrix_normal.hex_or("#ADADAD");
-    let safety_fill = rules
-        .safety_topology_proc08
-        .neutral_actuator_fill_hex
-        .as_str();
-    let safety_text = rules
-        .safety_topology_proc08
-        .neutral_actuator_text_hex
-        .as_str();
+    let safety_fill = rules.safety_topology.neutral_actuator_fill_hex.as_str();
+    let safety_text = rules.safety_topology.neutral_actuator_text_hex.as_str();
     let font_stack = rules.font_family_stack();
 
     let title_pt = rules.typography.styles.display_title.size_pt;
     let tag_pt = rules.typography.styles.tagname.size_pt;
     let tag_max_chars = rules.typography.styles.tagname.max_chars;
     let eu_pt = rules.typography.styles.static_and_eu.size_pt;
-    let pv_pt = rules.typography.styles.dynamic_pv_sp_op.size_pt;
     let main_line_px = rules.drawing_rules.main_process_line_px;
     let signal_line_px = rules.drawing_rules.instrument_signal_line_px;
 
@@ -250,7 +243,7 @@ pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules)
         width * 0.5
     ));
     svg.push_str(&format!(
-        "<text x=\"{:.1}\" y=\"47\" text-anchor=\"middle\" font-family=\"{font_stack}\" font-size=\"{eu_pt}\" fill=\"{tag_color}\">UARU ASM/ISA-101 ({} Rev {}) · {count} objects (limit {}){}</text>",
+        "<text x=\"{:.1}\" y=\"47\" text-anchor=\"middle\" font-family=\"{font_stack}\" font-size=\"{eu_pt}\" fill=\"{tag_color}\">Experion PKS ASM/ISA-101 ({} Rev {}) · {count} objects (limit {}){}</text>",
         width * 0.5,
         escape_xml(&rules.metadata.document_number),
         escape_xml(&rules.metadata.revision),
@@ -278,7 +271,6 @@ pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules)
         let unit_xml = escape_xml(&fp.engineering_unit);
         let desc_short = truncate_chars(&fp.description, 36);
         let desc_xml = escape_xml(&desc_short);
-        let pv_xml = escape_xml(&fp.process_value_preview);
 
         let safety_label = rules.safety_actuator_label(&fp.tag).or_else(|| {
             fp.function_tag
@@ -318,7 +310,7 @@ pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules)
             escape_xml(&shown_tag)
         ));
 
-        // Atuador de segurança PROC-08 neutralizado (#CECECE + texto #000000, nunca deletado).
+        // Atuador de segurança neutralizado (#CECECE + texto #000000, nunca deletado).
         if let Some(act_lbl) = safety_label {
             let ax = x + card_w - 48.0;
             let ay = y + 7.0;
@@ -339,17 +331,12 @@ pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules)
             y + 35.0
         ));
 
-        // Caixa dinâmica de PV (#DDDDDD, Arial Regular 12pt #000000) + EU sempre visível (Arial 10pt #000000).
+        // Caixa PV VAZIA (#DDDDDD) para inserção manual do valor dinâmico no AVEVA PI Vision + EU ao lado.
         let pv_box_w = (card_w - 94.0).max(110.0);
         svg.push_str(&format!(
-            "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{pv_box_w:.1}\" height=\"28\" fill=\"{frame_bg}\" stroke=\"{line_color}\" stroke-width=\"1\" />",
+            "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{pv_box_w:.1}\" height=\"28\" fill=\"{frame_bg}\" stroke=\"{line_color}\" stroke-width=\"1\" data-pv-slot=\"true\" />",
             x + 10.0,
             y + 44.0
-        ));
-        svg.push_str(&format!(
-            "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{font_stack}\" font-size=\"{pv_pt}\" fill=\"{static_text}\">{pv_xml}</text>",
-            x + 18.0,
-            y + 63.0
         ));
         svg.push_str(&format!(
             "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{font_stack}\" font-size=\"{eu_pt}\" fill=\"{static_text}\">{unit_xml}</text>",
@@ -357,7 +344,7 @@ pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules)
             y + 63.0
         ));
 
-        // Escala analógica neutra ASM (preserva escala S1 sem cor anormal estática).
+        // Escala analógica neutra ASM (preserva escala sem cor anormal estática).
         let bar_x = x + 10.0;
         let bar_y = y + 82.0;
         let bar_w = card_w - 20.0;
@@ -387,8 +374,7 @@ pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules)
             }
         }
 
-        // Limites configurados (LL, L, H, HH) em paleta neutra ASM (#DDDDDD/#C0C0C0 + texto #000000):
-        // cores de alarme (#EE3124, #FFC627, #00BFBF) são reservadas apenas para condição anormal ativa.
+        // Limites configurados (LL, L, H, HH) em paleta neutra ASM (#DDDDDD/#C0C0C0 + texto #000000).
         let badge_y = y + 106.0;
         let badge_gap = 6.0;
         let badge_w = ((card_w - 20.0 - 3.0 * badge_gap) / 4.0).floor();
@@ -431,9 +417,9 @@ pub fn render_uaru_screen_svg(screen: &NormalizedScreenModel, rules: &UaruRules)
     svg
 }
 
-/// Renderiza tela HMI normalizada usando as regras oficiais embutidas UARU ASM Silver / ISA-101.
+/// Renderiza tela HMI normalizada usando as regras embutidas Experion PKS ASM Silver / ISA-101.
 pub fn render_normalized_screen_svg(screen: &NormalizedScreenModel, _dark: bool) -> String {
-    render_uaru_screen_svg(screen, default_uaru_rules())
+    render_experion_screen_svg(screen, default_hmi_rules())
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -466,10 +452,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uaru_svg_enforces_asm_silver_palette_template_and_proc08_neutralization() {
+    fn experion_svg_enforces_asm_silver_palette_template_and_empty_pv_slots() {
         let mut r1 = TagRecord::new(
-            "PIT-2482-01",
-            "HP2 Compressor Suction Pressure",
+            "PIT-2401-01",
+            "Compressor Suction Pressure",
             "barg",
             AlarmLimits {
                 ll: Some(AlarmLimit::Value(1.5)),
@@ -481,9 +467,9 @@ mod tests {
             TagStatus::Active,
         );
         r1.extra_columns
-            .insert("Function Tag".into(), "PI-2482-01".into());
+            .insert("Function Tag".into(), "PI-2401-01".into());
         let r2 = TagRecord::new(
-            "SDV-2482-02",
+            "SDV-2401-02",
             "Suction Shutdown Valve",
             "",
             AlarmLimits::default(),
@@ -492,7 +478,7 @@ mod tests {
         );
 
         let screen = build_screen_from_tags("L2-24-PRO-001", &[&r1, &r2]);
-        let svg = render_uaru_screen_svg(&screen, default_uaru_rules());
+        let svg = render_experion_screen_svg(&screen, default_hmi_rules());
 
         assert!(svg.contains("width=\"1908\""));
         assert!(svg.contains("fill=\"#C0C0C0\""));
@@ -503,12 +489,13 @@ mod tests {
         assert!(svg.contains("stroke-dasharray=\"4 3\""));
         assert!(svg.contains("Arial, 'Liberation Sans', sans-serif"));
         assert!(svg.contains(">PSD<"));
-        // Normal static display must never paint decorative 3D gradients or abnormal alarm colors
+        assert!(svg.contains("data-pv-slot=\"true\""));
         assert!(!svg.contains("linearGradient"));
         assert!(!svg.contains("#EE3124"));
         assert!(!svg.contains("#FFC627"));
         assert!(!svg.contains("#00BFBF"));
-        // D2 precision for midpoint (3.0 + 12.0)/2 = 7.50
-        assert!(svg.contains(">7.50<"));
+        // PV box must stay empty for manual PI Vision numeric overlay (no baked dummy value)
+        assert!(!svg.contains(">7.50<"));
+        assert_eq!(screen.faceplates[0].process_value_preview, "7.50");
     }
 }

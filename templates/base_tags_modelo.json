@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "records": {
+    "FIT-103": {
+      "tag": "FIT-103",
+      "description": "Vazao minima de reciclo da bomba P-101A",
+      "engineering_unit": "m3/h",
+      "alarms": {
+        "ll": { "kind": "Value", "value": 80.0 },
+        "l": { "kind": "Value", "value": 110.0 },
+        "h": { "kind": "Value", "value": 480.0 },
+        "hh": { "kind": "Value", "value": 520.0 }
+      },
+      "updated_at": "2026-01-15T12:00:00Z",
+      "origin": "template:base_tags_modelo.json",
+      "status": "Active",
+      "extra_columns": {
+        "Function Tag": "FIC-103",
+        "Seção": "Processo"
+      }
+    },
+    "LIT-102": {
+      "tag": "LIT-102",
+      "description": "Nivel do reservatorio de oleo de selagem V-102",
+      "engineering_unit": "%",
+      "alarms": {
+        "ll": { "kind": "Value", "value": 15.0 },
+        "l": { "kind": "Value", "value": 25.0 },
+        "h": { "kind": "Value", "value": 85.0 },
+        "hh": { "kind": "Value", "value": 92.0 }
+      },
+      "updated_at": "2026-01-15T12:00:00Z",
+      "origin": "template:base_tags_modelo.json",
+      "status": "Active",
+      "extra_columns": {
+        "Function Tag": "LI-102",
+        "Seção": "Selagem"
+      }
+    },
+    "PDIT-101": {
+      "tag": "PDIT-101",
+      "description": "Diferencial de pressao no filtro duplex F-101A/B",
+      "engineering_unit": "bar",
+      "alarms": {
+        "h": { "kind": "Value", "value": 0.8 },
+        "hh": { "kind": "Value", "value": 1.2 }
+      },
+      "updated_at": "2026-01-15T12:00:00Z",
+      "origin": "template:base_tags_modelo.json",
+      "status": "Active",
+      "extra_columns": {
+        "Function Tag": "PDI-101",
+        "Seção": "Processo"
+      }
+    },
+    "PIT-101": {
+      "tag": "PIT-101",
+      "description": "Pressao de succao da bomba de circulacao P-101A",
+      "engineering_unit": "barg",
+      "alarms": {
+        "ll": { "kind": "Value", "value": 1.5 },
+        "l": { "kind": "Value", "value": 2.2 },
+        "h": { "kind": "Value", "value": 6.5 },
+        "hh": { "kind": "Value", "value": 8.0 }
+      },
+      "updated_at": "2026-01-15T12:00:00Z",
+      "origin": "template:base_tags_modelo.json",
+      "status": "Active",
+      "extra_columns": {
+        "Function Tag": "PI-101",
+        "Seção": "Processo"
+      }
+    },
+    "PIT-102": {
+      "tag": "PIT-102",
+      "description": "Pressao de descarga da bomba de circulacao P-101A",
+      "engineering_unit": "barg",
+      "alarms": {
+        "l": { "kind": "Value", "value": 14.0 },
+        "h": { "kind": "Value", "value": 22.0 },
+        "hh": { "kind": "Value", "value": 24.5 }
+      },
+      "updated_at": "2026-01-15T12:00:00Z",
+      "origin": "template:base_tags_modelo.json",
+      "status": "Active",
+      "extra_columns": {
+        "Function Tag": "PI-102",
+        "Seção": "Processo"
+      }
+    },
+    "TIT-102": {
+      "tag": "TIT-102",
+      "description": "Temperatura de descarga da bomba P-101A",
+      "engineering_unit": "degC",
+      "alarms": {
+        "h": { "kind": "Configured" },
+        "hh": { "kind": "Configured" }
+      },
+      "updated_at": "2026-01-15T12:00:00Z",
+      "origin": "template:base_tags_modelo.json",
+      "status": "Active",
+      "extra_columns": {
+        "Function Tag": "TI-102",
+        "Seção": "Processo"
+      }
+    },
+    "VIT-101A": {
+      "tag": "VIT-101A",
+      "description": "Vibracao radial do mancal lado acoplado P-101A",
+      "engineering_unit": "mm/s",
+      "alarms": {
+        "h": { "kind": "Value", "value": 4.5 },
+        "hh": { "kind": "Value", "value": 7.1 }
+      },
+      "updated_at": "2026-01-15T12:00:00Z",
+      "origin": "template:base_tags_modelo.json",
+      "status": "Active",
+      "extra_columns": {
+        "Function Tag": "VI-101A",
+        "Seção": "Monitoramento"
+      }
+    }
+  },
+  "extra_column_order": ["Function Tag", "Seção"],
+  "last_import_at": "2026-01-15T12:00:00Z",
+  "audit_log": []
+}

@@ -496,7 +496,7 @@ fn base_signal_tag(tag: &str) -> &str {
 
 /// Keeps dashed signal start/end anchors attached ONLY when an instrument or nav panel was actually
 /// shifted away from its original anchor point in Stage 4 — preserving intentional lateral offsets
-/// (e.g., `FIC-1211-11A -> FV-1211-11A`) and maintaining strict 90° Manhattan orthogonality.
+/// (e.g., `FIC-103 -> FV-103`) and maintaining strict 90° Manhattan orthogonality.
 fn reanchor_moved_signals(plan: &mut LayoutPlan) {
     let inst_rects: std::collections::HashMap<String, Rect> = plan
         .instruments

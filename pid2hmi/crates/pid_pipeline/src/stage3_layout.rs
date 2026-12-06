@@ -542,7 +542,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 discharge_x: body_rect.max_x(),
             });
         } else {
-            // Secondary equipment (e.g., Rundown Tank ZZZ-1211B, secondary HX/Vessel/Pump) staggered cleanly in zone-top-mid
+            // Secondary equipment (e.g., Seal Oil Vessel V-102, secondary HX/Vessel/Pump) staggered cleanly in zone-top-mid
             let (bw, bh) = match eq.kind {
                 EquipmentKind::VerticalVessel => (110.0, 200.0),
                 EquipmentKind::HeatExchanger => (180.0, 86.0),
@@ -598,12 +598,12 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             motor_panel_idx += 1;
             Rect::new(x, y, 260.0, 120.0)
         } else if pkg.zone_hint == ZoneHint::TopMid {
-            // ZZZ-1210B Pump Package faceplate on the right side of zone-top-mid (closed lube loop with ZZZ-1211B)
+            // Auxiliary skid/package faceplate on the right side of zone-top-mid
             let r = Rect::new(z_top_mid.max_x() - 445.0, 380.0, 420.0, 165.0);
             top_mid_pkg_rect = Some(r);
             r
         } else {
-            // Stacked cleanly on left side of zone-top-left (PBE-1210B AUX & 8P-CP-6250A VMS UCP)
+            // Stacked cleanly on left side of zone-top-left (Machinery Monitoring / Aux UCP)
             let x = z_top_left.min_x() + 26.0;
             let y = 195.0 + (top_left_idx as f64) * 195.0;
             top_left_idx += 1;
@@ -632,12 +632,13 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
 
     let mut suction_valves = Vec::new();
     let mut discharge_valves = Vec::new();
+    let half_main = main_valves.len() / 2;
     for (idx, v) in main_valves.iter().enumerate() {
         let lr = v.line_ref.to_ascii_uppercase();
         let is_disch = matches!(v.kind, ValveKind::CheckNonReturn)
-            || lr.contains("G2")
             || lr.contains("DISCH")
-            || (!suction_valves.is_empty() && idx >= 2 && v.order >= 4);
+            || lr.contains("OUTLET")
+            || (!suction_valves.is_empty() && idx >= half_main.max(2));
         if is_disch {
             discharge_valves.push(*v);
         } else {
@@ -645,12 +646,12 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         }
     }
 
-    // Suction valves strictly between X_IN_END=465 and duplex_filter_rect.min_x() (849) or primary_suction_x
+    // Suction valves strictly between X_IN_END=465 and duplex_filter_rect.min_x() or primary_suction_x
     let suction_end = duplex_filter_rect
         .map(|r| r.min_x() - 75.0)
         .unwrap_or(primary_suction_x - 85.0);
     let suction_slots = if suction_valves.len() == 2 && duplex_filter_rect.is_some() {
-        vec![550.0, 735.0] // 185px >= 170px, plenty of margin before duplex filter at 849
+        vec![550.0, 735.0]
     } else {
         distribute_spaced_x(540.0, suction_end, &suction_valves, None)
     };
@@ -682,11 +683,11 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         fe_cursor += fe_tag_w.max(120.0);
     }
 
-    // Recycle vertical riser branches UP cleanly AFTER FE-1211-11
+    // Recycle vertical riser branches UP cleanly AFTER main discharge flow element
     let recycle_tee_x = if disch_fe.is_empty() {
         z_disch.min_x() + 65.0
     } else {
-        fe_cursor - 15.0 // 2350 (cleanly right of FE-1211-11 at 2245)
+        fe_cursor - 15.0
     };
 
     // Discharge valves after recycle tee
@@ -755,7 +756,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         rec_cursor += fe_tag_w.max(150.0);
     }
     let rec_positions: Vec<f64> = if rec_fe.is_empty() && rec_valves.len() == 3 {
-        // FV-1211-11A (2515), XV-1211-28 (2765), 1211-022 (3145) — generous 380px for spec break at 2955!
+        // 3 recycle valves spaced generously to leave room for an inline spec break
         vec![2515.0, 2765.0, 3145.0]
     } else {
         distribute_spaced_x(rec_cursor, X_OUT_START - 125.0, &rec_valves, None)
@@ -969,8 +970,10 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 .unwrap_or(suction_cursor_x)
         } else {
             let min_after_psv = psv_x_opt
-                .filter(|&px| duplex_filter_rect.is_some() && suction_cursor_x < px + 20.0)
-                .map(|px| px + 20.0)
+                .filter(|&px| {
+                    suction_cursor_x < px + 24.0 && suction_cursor_x + DATA_BOX_W > px - 24.0
+                })
+                .map(|px| px + 24.0)
                 .unwrap_or(suction_cursor_x);
             suction_cursor_x.max(min_after_psv)
         };
@@ -1058,11 +1061,28 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     }
 
     // 5f. Discharge-right instruments inside zone-discharge-drains (multi-row if > 5)
-    let mut dr_x = z_disch.min_x() + 28.0; // 2148
+    let has_recycle_riser = !rec_valves.is_empty()
+        || !rec_fe.is_empty()
+        || model
+            .connectors
+            .iter()
+            .any(|c| c.lane_hint == LaneHint::Recycle);
+    let dr_start_x = if has_recycle_riser && disch_fe.is_empty() {
+        (recycle_tee_x + 36.0).max(z_disch.min_x() + 28.0)
+    } else {
+        z_disch.min_x() + 28.0
+    };
+    let mut dr_x = dr_start_x;
     let mut dr_row = 0usize;
     for inst in &g_discharge_right {
         let mut x = if inst.controls_valve.is_some() && dr_row == 0 {
-            dr_x.max(recycle_tee_x + 48.0) // 2398 (strictly right of recycle riser 2350!)
+            dr_x.max(recycle_tee_x + 48.0)
+        } else if has_recycle_riser
+            && dr_row == 0
+            && dr_x < recycle_tee_x + 28.0
+            && dr_x + DATA_BOX_W > recycle_tee_x - 24.0
+        {
+            recycle_tee_x + 28.0
         } else {
             dr_x
         };
@@ -1094,7 +1114,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         dr_x = rect.max_x() + 24.0;
     }
 
-    // 6. Route Orthogonal Manhattan Pipes (strictly 90°, zero hardcoded PBE-1210B fallback line numbers!)
+    // 6. Route Orthogonal Manhattan Pipes (strictly 90°, zero hardcoded fallback line numbers!)
     let mut pipes = Vec::new();
 
     let find_pipe_ln = |id_sub: &str, lane: LaneHint| -> String {
@@ -1341,7 +1361,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     // 7. Route Control Signals, Dual Impulse Taps, FE Links & VMS UCP Links
     let mut signals = Vec::new();
 
-    // 7a. Control Signals (e.g. FIC-1211-11A -> FV-1211-11A): rises cleanly clear of valve chip/tag/body to dome_y and enters laterally!
+    // 7a. Control Signals (e.g. FIC-103 -> FV-103): rises cleanly clear of valve chip/tag/body to dome_y and enters laterally!
     for sig in &model.control_signals {
         if let (Some(&inst_r), Some(&(vx, vy))) = (
             inst_rect_by_tag.get(&sig.from_tag),

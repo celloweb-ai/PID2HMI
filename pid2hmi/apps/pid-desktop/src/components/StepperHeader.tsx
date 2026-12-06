@@ -231,7 +231,7 @@ export function StepperHeader({
             <span>{tr(lang, "Base Excel", "Excel DB")}</span>
             {tag_db_count > 0 && (
               <span
-                className={`font-mono-tech rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                className={`font-mono-tech rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                   active === "tags"
                     ? "bg-white/20 text-white"
                     : "bg-[var(--hmi-subtle)] text-[var(--hmi-teal)]"
@@ -258,7 +258,7 @@ export function StepperHeader({
             <span>{tr(lang, "Qualidade", "Quality")}</span>
             {conflicts > 0 && (
               <span
-                className={`font-mono-tech rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                className={`font-mono-tech rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                   active === "tools"
                     ? "bg-white/20 text-white"
                     : "bg-[var(--hmi-warning-soft)] text-[var(--hmi-warning)]"

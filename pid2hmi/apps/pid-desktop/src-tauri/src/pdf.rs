@@ -51,11 +51,10 @@ const NON_INSTRUMENT_ABBREVS: &[&str] = &[
     "DEGC", "DEGF", "SCFM", "ACFM", "ANSI", "ASME", "ISO", "NOTE", "SPEC", "LINE", "PIPE", "SKID",
     "PUMP", "TANK", "VENT", "FROM", "AREA", "UNIT", "SIZE", "FLOW", "TEMP", "HIGH", "OPEN", "TRIP",
     "STOP", "LINK", "PART", "TYPE", "DATA", "MAIN", "SEAL", "LUBE", "FIRE", "FUEL", "HOLD", "DONE",
-    "AUTO", "HAND", "CLASS", "STAGE", "TRAIN", "MODEC",
+    "AUTO", "HAND", "CLASS", "STAGE", "TRAIN",
 ];
 
-/// Prefixos industriais amplamente usados em P&IDs (ISA-5.1 + segurança/válvulas/especialidades),
-/// incluindo códigos com letras de escolha do usuário que aparecem em projetos offshore/FPSO.
+/// Prefixos industriais amplamente usados em P&IDs (ISA-5.1 + segurança/válvulas/equipamentos).
 const KNOWN_INDUSTRIAL_PREFIXES: &[&str] = &[
     // Vazão (Flow)
     "FT", "FIT", "FI", "FIC", "FG", "FE", "FS", "FSH", "FSL", "FSHH", "FSLL", "FA", "FAH", "FAL",
@@ -95,8 +94,9 @@ const KNOWN_INDUSTRIAL_PREFIXES: &[&str] = &[
     "GSHH", "FD", "SD", "SDI", "HD", "HDI", "GV",
     // Variáveis definidas pelo usuário amplamente usadas (densidade, condutividade, umidade)
     "DT", "DIT", "DI", "DIC", "DS", "DA", "GT", "GIT", "GI", "MT", "MIT", "MI",
-    // Equipamentos / pacotes industriais frequentes em P&IDs
-    "PBE", "PBA", "PBC", "PBD", "CBA", "CBB", "ZZZ", "KOD", "HEX", "SEP", "SCR", "FLR",
+    // Equipamentos de processo (códigos 1-3 letras padrão P&ID: bombas, compressores, vasos, trocadores)
+    "P", "K", "C", "E", "V", "D", "T", "R", "F", "M", "PMP", "CMP", "HX", "VES", "KOD", "HEX",
+    "SEP", "SCR", "FLR", "FLT", "STR",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,7 +312,7 @@ fn strip_wrapper_punct(s: &str) -> &str {
 /// - `PI-1211-05`, `FV-1211-11A`, `LS-1150A1-01` (padrão `pid_isa`)
 /// - `PI-1211AB`, `XV-1211-01AB` (sufixo com 2 letras)
 /// - `PI-1211-05-A`, `PI-1211-05-01` (3º segmento após hífen)
-/// - `SPS-121103A/B`, `PSV-1211-04A/B`, `PBE-1210A/B`, `PI-1211-05/06` (trem paralelo com `/`)
+/// - `F-101A/B`, `PSV-101A/B`, `P-101A/B`, `PI-101/102` (trem paralelo com `/`)
 fn is_valid_extended_suffix(suffix: &str) -> bool {
     if suffix.is_empty() || suffix.len() > 32 {
         return false;
@@ -459,13 +459,13 @@ fn looks_like_line_number(s: &str) -> bool {
         && second.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Tenta interpretar uma tag com prefixo numérico de unidade/área (padrão Petrobras/Shell/Exxon):
-/// ex.: `10-PI-1211-05`, `41-PIT-1211`, `01-FV-101A`, `24-PSV-001`.
+/// Tenta interpretar uma tag com prefixo numérico de unidade/área (padrão industrial ISA-5.1):
+/// ex.: `10-PI-1001-05`, `41-PIT-1001`, `01-FV-101A`, `24-PSV-001`.
 ///
-/// Rejeita explicitamente números de linha de tubulação (`12-PO-A2-120101-6H1`, `08-PO-A2-121125`,
-/// `02-DF-G2-121127-6H1`) exigindo que:
+/// Rejeita explicitamente números de linha de tubulação (`12-PO-A2-120101-6H1`, `08-PO-A2-100125`,
+/// `02-DF-B2-100127-6H1`) exigindo que:
 /// 1. O bloco de letras pertença a `KNOWN_INDUSTRIAL_PREFIXES` (excluindo fluidos como `PO`, `FL`, `DF`),
-/// 2. O segmento seguinte comece obrigatoriamente por dígito (nunca classe de tubulação como `A2`/`G2`).
+/// 2. O segmento seguinte comece obrigatoriamente por dígito (nunca classe de tubulação como `A2`/`B2`).
 fn unit_prefixed_tag(normalized_upper: &str) -> Option<String> {
     let (unit, rest) = normalized_upper.split_once('-')?;
     if !(1..=4).contains(&unit.len()) || !unit.bytes().all(|b| b.is_ascii_digit()) {
@@ -1842,9 +1842,9 @@ mod tests {
 
     #[test]
     fn autocad_shx_annotations_including_utf16be_are_extracted() {
-        // Simula PDF AutoCAD com texto TrueType (`ZZZ-2420C`) + comentários SHX em `/Annots`
+        // Simula PDF AutoCAD com texto TrueType (`VES-2420C`) + comentários SHX em `/Annots`
         // (UTF-8 multiline e UTF-16BE `<FEFF...>`, como no AutoCAD `PDFSHX=1`).
-        let stream = "BT /F1 12 Tf 40 360 Td (ZZZ-2420C) Tj ET";
+        let stream = "BT /F1 12 Tf 40 360 Td (VES-2420C) Tj ET";
         let annots = vec![
             // Comentário AutoCAD SHX de duas linhas: "PSV\n2482-01A"
             "<< /Type /Annot /Subtype /Text /Subj (AutoCAD SHX Text) /Contents (PSV\\n2482-01A) /Rect [100 280 140 300] >>".to_string(),
@@ -1856,20 +1856,20 @@ mod tests {
         ];
         let bytes = minimal_vector_pdf_with_annots(stream, &annots);
         let (project, diag) =
-            import_bytes_with_diagnostics("modec-shx.pdf", bytes).expect("extracao SHX");
+            import_bytes_with_diagnostics("process-shx.pdf", bytes).expect("extracao SHX");
         let tags: Vec<&str> = project.instruments.iter().map(|i| i.tag.as_str()).collect();
         assert!(diag.annotation_words >= 4);
-        for expected in ["ZZZ-2420C", "PSV-2482-01A", "XS-2410C-15", "PIC-2430C"] {
+        for expected in ["VES-2420C", "PSV-2482-01A", "XS-2410C-15", "PIC-2430C"] {
             assert!(tags.contains(&expected), "faltou {expected} em {tags:?}");
         }
     }
 
     #[test]
-    fn extracts_full_isa51_modec_style_bubbles_and_rejects_piping_noise() {
+    fn extracts_full_isa51_ucp_bubbles_and_rejects_piping_noise() {
         let p = extract_project_from_pages(
-            "modec.pdf",
+            "process.pdf",
             vec![page(vec![
-                // Linha densa de bolhas de painel UCP (como na imagem MODEC)
+                // Linha densa de bolhas de painel UCP
                 word_box("XS", 50.0, 400.0, 62.0, 406.0),
                 word_box("2410C-15", 42.0, 412.0, 74.0, 418.0),
                 word_box("XS", 90.0, 400.0, 102.0, 406.0),
@@ -1971,8 +1971,8 @@ mod tests {
     #[test]
     fn hybrid_outlined_shx_pdf_is_detected_and_reported_in_diagnostics() {
         let mut p = page(vec![
-            word("ZZZ-2420C", 20.0, 10.0),
-            word("CBA-2420C", 80.0, 10.0),
+            word("VES-2420C", 20.0, 10.0),
+            word("PMP-2420C", 80.0, 10.0),
         ]);
         p.total_paths = 32_000;
         p.short_paths = 24_000;

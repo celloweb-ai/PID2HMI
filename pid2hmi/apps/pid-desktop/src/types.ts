@@ -113,7 +113,7 @@ export interface QualityReport {
   orphans: OrphanTag[];
   orphans_missing_in_registry: number;
   unit_conflicts: UnitConflict[];
-  uaru_compliance?: HmiComplianceReport;
+  hmi_compliance?: HmiComplianceReport;
 }
 
 export interface CadTextItem {
@@ -406,6 +406,14 @@ export interface UpsertTagInput {
   hh: string;
   status: string;
   extra_columns: Record<string, string>;
+}
+
+export interface AddInstrumentInput {
+  tag: string;
+  function: string;
+  unit: string;
+  description: string;
+  layer: string;
 }
 
 export interface UpdateInstrumentInput {

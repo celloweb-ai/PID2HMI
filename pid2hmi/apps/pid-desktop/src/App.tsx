@@ -4,6 +4,7 @@ import { api, isTauriRuntime } from "./api";
 import { tr, type Lang } from "./i18n";
 import type {
   ActiveNav,
+  AddInstrumentInput,
   AppSnapshot,
   ColumnMapping,
   ExportTarget,
@@ -88,6 +89,7 @@ export function App() {
     credits: [],
   });
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [acceptedOnly, setAcceptedOnly] = useState(true);
   const [pendingXlsx, setPendingXlsx] = useState<XlsxInspectDto | null>(null);
   const [toast, setToast] = useState<{ kind: "info" | "success" | "error"; text: string } | null>(
     null
@@ -234,20 +236,39 @@ export function App() {
       notify("info", tr(lang, "Última alteração desfeita.", "Last change undone."));
     });
 
-  const handleLoadPbeDemo = async () => {
+  const handleLoadSampleDemo = async () => {
     await runAction(async () => {
-      const next = await api.loadPbe1210bDemo();
+      const next = await api.loadSampleProcessDemo();
       setSnapshot(next);
+      setSelectedIndex(next.project.instruments.length > 0 ? 0 : null);
       const count = next.project.instruments.length;
       notify(
         "success",
         tr(
           lang,
-          `Fixture golden PBE-1210B carregada (${count} tags prontos para AVEVA PI Vision).`,
-          `Golden PBE-1210B fixture loaded (${count} tags ready for AVEVA PI Vision).`
+          `Demonstração P-101A carregada (${count} tags prontos para AVEVA PI Vision).`,
+          `Sample P-101A demo loaded (${count} tags ready for AVEVA PI Vision).`
         )
       );
     });
+  };
+
+  const handleAddInstrument = async (input: AddInstrumentInput) => {
+    setBusy(true);
+    try {
+      const next = await api.addInstrument(input);
+      setSnapshot(next);
+      setSelectedIndex(next.project.instruments.length > 0 ? next.project.instruments.length - 1 : null);
+      notify(
+        "success",
+        tr(lang, `Tag ${input.tag.trim()} adicionado ao projeto.`, `Tag ${input.tag.trim()} added to project.`)
+      );
+    } catch (e) {
+      notify("error", String(e));
+      throw e;
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -306,7 +327,7 @@ export function App() {
                 if (res) handleSmartImport(res);
               })
             }
-            onLoadPbeDemo={handleLoadPbeDemo}
+            onLoadSampleDemo={handleLoadSampleDemo}
             onUndo={handleUndo}
             onToggleSettings={(autoAssign, isaHeuristic, autoAccept, expandMultiple) => {
               setSnapshot((prev) => ({
@@ -332,6 +353,7 @@ export function App() {
             snapshot={snapshot}
             selectedIndex={selectedIndex}
             onSelectIndex={setSelectedIndex}
+            onAddInstrument={handleAddInstrument}
             onUpdateInstrument={async (input: UpdateInstrumentInput) => {
               await runAction(async () => {
                 setSnapshot(await api.updateInstrument(input));
@@ -376,6 +398,8 @@ export function App() {
             sourcePreview={sourcePreview}
             selectedIndex={selectedIndex}
             onSelectIndex={setSelectedIndex}
+            acceptedOnly={acceptedOnly}
+            onSetAcceptedOnly={setAcceptedOnly}
             onUpdateInstrument={async (input) => {
               await runAction(async () => {
                 setSnapshot(await api.updateInstrument(input));
@@ -386,7 +410,7 @@ export function App() {
               if (notice) notify(notice.kind, notice.text);
             }}
             onNotify={notify}
-            onLoadPbeDemo={handleLoadPbeDemo}
+            onLoadSampleDemo={handleLoadSampleDemo}
             onNavigate={setNav}
             dark={dark}
             lang={lang}
@@ -397,20 +421,22 @@ export function App() {
           <ExportStep
             snapshot={snapshot}
             targets={meta.export_targets}
-            onExport={async (target: ExportTarget, acceptedOnly) => {
+            acceptedOnly={acceptedOnly}
+            onSetAcceptedOnly={setAcceptedOnly}
+            onExport={async (target: ExportTarget, onlyAccepted) => {
               await runAction(async () => {
-                const summary = await api.exportProject(target, acceptedOnly);
+                const summary = await api.exportProject(target, onlyAccepted);
                 if (summary) {
                   setSnapshot(await api.getState());
                   notify("success", `${tr(lang, "Exportado", "Exported")}: ${summary}`);
                 }
               });
             }}
-            onExportExperionZip={async (acceptedOnly, vlmConfig, pdfiumDir) => {
+            onExportExperionZip={async (onlyAccepted, vlmConfig, pdfiumDir) => {
               let completed = false;
               await runAction(async () => {
                 const summary = await api.exportExperionPipelineZip(
-                  acceptedOnly,
+                  onlyAccepted,
                   vlmConfig,
                   pdfiumDir
                 );
@@ -425,7 +451,7 @@ export function App() {
               });
               return completed;
             }}
-            onLoadPbeDemo={handleLoadPbeDemo}
+            onLoadSampleDemo={handleLoadSampleDemo}
             onNavigate={setNav}
             busy={busy}
             lang={lang}
@@ -473,10 +499,16 @@ export function App() {
               }
             }}
             onUpsertTag={async (input: UpsertTagInput) => {
-              await runAction(async () => {
+              setBusy(true);
+              try {
                 setSnapshot(await api.upsertTagRecord(input));
                 notify("success", tr(lang, "Tag salvo na base.", "Tag saved to database."));
-              });
+              } catch (e) {
+                notify("error", String(e));
+                throw e;
+              } finally {
+                setBusy(false);
+              }
             }}
             onDeleteTag={async (tag) => {
               await runAction(async () => {

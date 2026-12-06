@@ -475,6 +475,8 @@ pub fn extract_offline_from_ingest(
             description: String::new(),
             alarms: Vec::new(),
             layer: "PDF_VECTOR".to_string(),
+            x_norm: None,
+            y_norm: None,
         })
         .collect();
 

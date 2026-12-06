@@ -1,0 +1,121 @@
+{
+  "schema_version": "1.0.0",
+  "profile_id": "experion_pks_asm_isa101",
+  "metadata": {
+    "document_number": "ISA-101 / ASM-HMI",
+    "document_title": "Experion PKS High-Performance HMI Design Profile",
+    "revision": "1.0",
+    "project": "Generic Process Plant HMI",
+    "dcs_platform": "Honeywell Experion PKS R530",
+    "standards": [
+      "ASM Consortium Effective Console Operator HMI Design Guidelines",
+      "ANSI/ISA-101.01",
+      "ANSI/ISA-18.2",
+      "ANSI/ISA-5.1"
+    ]
+  },
+  "palette": {
+    "background_snap_tolerance": 6,
+    "neutral": {
+      "display_background": { "rgb": [192, 192, 192], "hex": "#C0C0C0", "role": "Mandatory ASM Silver display background" },
+      "object_frame_background": { "rgb": [221, 221, 221], "hex": "#DDDDDD", "role": "PV/SP/OP dynamic data boxes and title bar fill" },
+      "equipment_fill": { "rgb": [220, 220, 220], "hex": "#DCDCDC", "role": "2D solid fill for vessels, columns, and exchangers" },
+      "tagname_text": { "rgb": [128, 128, 128], "hex": "#808080", "role": "Tagname and TagnameEU text" },
+      "static_text": { "rgb": [0, 0, 0], "hex": "#000000", "role": "Static labels, engineering units, navigation, equipment text" },
+      "process_lines": { "rgb": [95, 95, 95], "hex": "#5F5F5F", "role": "Main process, utility, and instrument signal lines" },
+      "equipment_inactive": { "rgb": [192, 192, 192], "hex": "#C0C0C0", "role": "Target normalized state (Close/Stopped/Not Active)" },
+      "equipment_active": { "rgb": [128, 128, 128], "hex": "#808080", "role": "Active/Open/Running state (neutralize to #C0C0C0 for static background)" },
+      "ce_matrix_normal": { "rgb": [173, 173, 173], "hex": "#ADADAD", "role": "Cause & Effect matrix normal cell" },
+      "ce_matrix_active": { "rgb": [105, 105, 105], "hex": "#696969", "role": "Cause & Effect matrix active trip cell (normalize to #ADADAD)" },
+      "safety_actuator_neutral": { "rgb": [206, 206, 206], "hex": "#CECECE", "role": "Neutralized SIS/FGS actuator box fill" }
+    },
+    "abnormal_alarms": {
+      "urgent_alarm": { "rgb": [238, 49, 36], "hex": "#EE3124", "role": "Urgent alarm indicator (dynamic overlay only — never static background)" },
+      "high_alarm": { "rgb": [255, 198, 39], "hex": "#FFC627", "role": "High alarm indicator (dynamic overlay only — never static background)" },
+      "low_alarm": { "rgb": [0, 191, 191], "hex": "#00BFBF", "role": "Low alarm indicator (dynamic overlay only — never static background)" },
+      "error_bad_pv": { "rgb": [255, 0, 255], "hex": "#FF00FF", "role": "Bad PV / comms error indicator (dynamic overlay only)" }
+    }
+  },
+  "typography": {
+    "primary_font": "Arial",
+    "open_source_metric_fallback": "Liberation Sans",
+    "styles": {
+      "display_title": { "weight": "Bold", "size_pt": 16, "color": "#000000", "background": "#DDDDDD", "align": "center" },
+      "tagname": { "weight": "Bold", "size_pt": 10, "color": "#808080", "max_chars": 16, "recommended_chars": 12 },
+      "static_and_eu": { "weight": "Regular", "size_pt": 10, "color": "#000000", "eu_always_visible_policy": true },
+      "dynamic_pv_sp_op": { "weight": "Regular", "size_pt": 12, "color": "#000000", "background": "#DDDDDD", "max_positions": 7, "thousands_separator": false }
+    },
+    "decimal_precision_rules": [
+      { "code": "D3", "min_inclusive": 0.0, "max_exclusive": 1.0, "decimals": 3 },
+      { "code": "D2", "min_inclusive": 1.0, "max_exclusive": 10.0, "decimals": 2 },
+      { "code": "D1", "min_inclusive": 10.0, "max_exclusive": 100.0, "decimals": 1 },
+      { "code": "D0", "min_inclusive": 100.0, "max_exclusive": null, "decimals": 0 }
+    ]
+  },
+  "drawing_rules": {
+    "line_color_hex": "#5F5F5F",
+    "main_process_line_px": 3,
+    "utility_line_px": 2,
+    "instrument_signal_line_px": 1,
+    "instrument_signal_style": "short_dashed",
+    "avoid_3d_gradients": true,
+    "avoid_blinking_lines": true
+  },
+  "geometry_and_crop": {
+    "official_template_px": { "width": 1908, "height": 1032, "aspect_ratio": 1.848837 },
+    "navigation_label_max_chars": 16
+  },
+  "safety_topology": {
+    "valve_types": ["BDV", "SDV", "ESDV", "XV", "Deluge", "FGS SDV"],
+    "actuator_labels_neutralize_never_delete": ["ESD", "PSD", "FGS"],
+    "neutral_actuator_fill_hex": "#CECECE",
+    "neutral_actuator_text_hex": "#000000",
+    "preserve_stem_annotations": ["FC", "FO", "FL", "PST"],
+    "sis_override_indicators": ["MOS", "MSUO", "ASUO"],
+    "fgs_detector_types": ["PGD", "H2S", "O2", "H2", "CO2", "FD", "OPGD", "UGD", "GA", "PB"]
+  },
+  "engineering_units_whitelist": [
+    "%", "DegC", "bar", "barg", "Barg", "barA", "mbar", "kPa", "MPa", "mmWC", "psi", "psig",
+    "m3/h", "m3/hr", "Sm3/h", "Nm3/h", "Kg", "Kg/hr", "Kg/m3", "t/h", "l/h", "l/min",
+    "m", "mm", "cm", "mm/s", "mm/s pk", "mm/s p", "rpm",
+    "ppm", "ppmCaCO3", "ppb", "mg/L", "pH", "mS/cm", "uS/cm", "µS/cm",
+    "LEL%", "LEL.m", "dB", "CPS", "RH", "Hz",
+    "A", "mA", "V", "kW", "MW", "s", "min", "hrs", "Minutes",
+    "MMSCFD", "BOPD", "BWPD"
+  ],
+  "naming_convention": {
+    "display_name_regex": "^L[1-4]-(\\d{2}|\\d{4}[A-Z]?)-(PRO|PKG|PSD|ESD|ASD|FGS|FZ|MOS|SEQ|CAB|MISC)-(\\d{3})$",
+    "process_area_codes": {
+      "10": { "group": "Process - Liquid", "name": "Feed & Separation" },
+      "11": { "group": "Process - Liquid", "name": "Liquid Treating & Stabilization" },
+      "14": { "group": "Process - Liquid", "name": "Water Treatment" },
+      "15": { "group": "Process - Liquid", "name": "Water Injection" },
+      "20": { "group": "Process - Gas", "name": "Gas Conditioning" },
+      "21": { "group": "Process - Gas", "name": "LP / MP Compression" },
+      "23": { "group": "Process - Gas", "name": "Gas Dehydration" },
+      "24": { "group": "Process - Gas", "name": "HP Compression & Export" },
+      "30": { "group": "Utilities", "name": "Flare & Relief" },
+      "31": { "group": "Utilities", "name": "Fuel Gas" },
+      "33": { "group": "Utilities", "name": "Chemical Injection" },
+      "34": { "group": "Utilities", "name": "Drains & Slops" },
+      "35": { "group": "Utilities", "name": "Heating Medium" },
+      "36": { "group": "Utilities", "name": "Cooling Medium" },
+      "37": { "group": "Utilities", "name": "Inert Gas / Nitrogen" },
+      "40": { "group": "Power & Utilities", "name": "Power Generation" },
+      "43": { "group": "Power & Utilities", "name": "Steam & Condensate" },
+      "45": { "group": "Power & Utilities", "name": "Instrument & Utility Air" },
+      "46": { "group": "Power & Utilities", "name": "Lube & Seal Oil" },
+      "51": { "group": "Safety / HSE", "name": "Fire Water & Deluge" },
+      "60": { "group": "Electrical & Control", "name": "Power Distribution & ICSS" }
+    }
+  },
+  "qa_performance_limits": {
+    "max_data_bound_objects": 700,
+    "max_total_objects": 1200,
+    "max_vector_graphic_objects": 800,
+    "max_groups_and_embedded_shapes": 250,
+    "max_trend_controls": 4,
+    "callup_time_100_params_sec": 1.0,
+    "callup_time_700_params_sec": 2.0
+  }
+}

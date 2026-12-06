@@ -11,18 +11,19 @@
 
 pub mod error;
 pub mod export;
+pub mod hmi_rules;
 pub mod import;
 pub mod mapping;
 pub mod model;
 pub mod screen_gen;
 pub mod storage;
-pub mod uaru_rules;
 pub mod validation;
 
 pub use error::{Result, TagDbError};
 pub use export::{
     export_xlsx, export_xlsx_bytes, generate_template_xlsx, generate_template_xlsx_bytes,
 };
+pub use hmi_rules::{default_hmi_rules, HmiComplianceReport, HmiRules, EMBEDDED_HMI_RULES_JSON};
 pub use import::{
     import_xlsx, import_xlsx_bytes, inspect_xlsx, inspect_xlsx_bytes, ImportOptions, ImportReport,
     SheetPreview,
@@ -33,13 +34,10 @@ pub use model::{
     TagStatus,
 };
 pub use screen_gen::{
-    build_screen_from_tags, render_normalized_screen_svg, render_uaru_screen_svg, AlarmIndicator,
-    AlarmSeverity, NormalizedScreenModel, NormalizedTagFaceplate,
+    build_screen_from_tags, render_experion_screen_svg, render_normalized_screen_svg,
+    AlarmIndicator, AlarmSeverity, NormalizedScreenModel, NormalizedTagFaceplate,
 };
 pub use storage::{default_database_path, load_database, save_database};
-pub use uaru_rules::{
-    default_uaru_rules, HmiComplianceReport, UaruRules, EMBEDDED_UARU_RULES_JSON,
-};
 pub use validation::{
     canonical_tag_key, validate_alarm_consistency, validate_tag_record, ValidationConfig,
 };

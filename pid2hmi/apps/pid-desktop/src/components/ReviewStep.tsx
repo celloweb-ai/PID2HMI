@@ -5,6 +5,7 @@ import {
   CheckCheck,
   Clock,
   FileUp,
+  Plus,
   Save,
   Search,
   Sparkles,
@@ -13,6 +14,7 @@ import {
 import {
   formatAlarmLimit,
   type ActiveNav,
+  type AddInstrumentInput,
   type AppSnapshot,
   type UpdateInstrumentInput,
 } from "../types";
@@ -22,6 +24,7 @@ interface ReviewStepProps {
   snapshot: AppSnapshot;
   selectedIndex: number | null;
   onSelectIndex: (idx: number | null) => void;
+  onAddInstrument: (input: AddInstrumentInput) => Promise<void>;
   onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
   onBulkDecision: (indices: number[], decision: string) => Promise<void>;
   onRunAutoAssign: () => Promise<void>;
@@ -36,6 +39,7 @@ export function ReviewStep({
   snapshot,
   selectedIndex,
   onSelectIndex,
+  onAddInstrument,
   onUpdateInstrument,
   onBulkDecision,
   onRunAutoAssign,
@@ -45,9 +49,27 @@ export function ReviewStep({
 }: ReviewStepProps) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [addOpen, setAddOpen] = useState(false);
+  const [addErr, setAddErr] = useState<string | null>(null);
+  const [addForm, setAddForm] = useState<AddInstrumentInput>({
+    tag: "",
+    function: "",
+    unit: "",
+    description: "",
+    layer: "MANUAL",
+  });
 
   const instruments = snapshot.project.instruments;
   const ready = !busy;
+
+  useEffect(() => {
+    if (!addOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAddOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [addOpen]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -66,7 +88,7 @@ export function ReviewStep({
   }, [instruments, query, filter]);
 
   const activeIdx =
-    selectedIndex !== null && selectedIndex < instruments.length
+    selectedIndex !== null && filtered.some(({ index }) => index === selectedIndex)
       ? selectedIndex
       : filtered.length > 0
         ? filtered[0].index
@@ -86,6 +108,160 @@ export function ReviewStep({
     }
   }, [activeIdx, activeInst?.tag, activeInst?.function, activeInst?.unit, activeInst?.description]);
 
+  const openAddModal = () => {
+    setAddErr(null);
+    setAddForm({ tag: "", function: "", unit: "", description: "", layer: "MANUAL" });
+    setAddOpen(true);
+  };
+
+  const submitAddForm = async () => {
+    setAddErr(null);
+    try {
+      await onAddInstrument(addForm);
+      setAddOpen(false);
+    } catch (e) {
+      setAddErr(String(e));
+    }
+  };
+
+  const addModal = addOpen ? (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+      onClick={() => setAddOpen(false)}
+    >
+      <div
+        className="hmi-panel w-full max-w-md rounded-2xl shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          style={{ borderColor: "var(--hmi-border)" }}
+          className="flex items-center justify-between border-b px-5 py-4"
+        >
+          <h2 className="text-sm font-bold">
+            {tr(lang, "Adicionar Tag Manualmente", "Add Tag Manually")}
+          </h2>
+          <button
+            type="button"
+            onClick={() => setAddOpen(false)}
+            className="hmi-btn h-8 w-8 justify-center p-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3 p-5 text-xs">
+          {addErr && (
+            <div
+              style={{
+                backgroundColor: "var(--hmi-danger-soft)",
+                borderColor: "var(--hmi-danger)",
+                color: "var(--hmi-danger)",
+              }}
+              className="rounded-lg border px-3 py-2 font-medium"
+            >
+              {addErr}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label style={{ color: "var(--hmi-muted)" }} className="block font-bold">
+                Tag *
+              </label>
+              <input
+                type="text"
+                value={addForm.tag}
+                onChange={(e) => setAddForm({ ...addForm, tag: e.target.value })}
+                placeholder="PIT-101"
+                className="hmi-input font-mono-tech mt-1 w-full px-3 py-1.5 text-xs"
+              />
+            </div>
+            <div>
+              <label style={{ color: "var(--hmi-muted)" }} className="block font-bold">
+                {tr(lang, "Função HMI", "HMI Function")}
+              </label>
+              <input
+                type="text"
+                value={addForm.function}
+                onChange={(e) => setAddForm({ ...addForm, function: e.target.value })}
+                placeholder="PI-101"
+                className="hmi-input font-mono-tech mt-1 w-full px-3 py-1.5 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label style={{ color: "var(--hmi-muted)" }} className="block font-bold">
+                {tr(lang, "Unidade", "Unit")}
+              </label>
+              <input
+                type="text"
+                list="pid2hmi-add-unit-catalog"
+                value={addForm.unit}
+                onChange={(e) => setAddForm({ ...addForm, unit: e.target.value })}
+                placeholder="barg, degC, m3/h, %"
+                className="hmi-input font-mono-tech mt-1 w-full px-3 py-1.5 text-xs"
+              />
+              <datalist id="pid2hmi-add-unit-catalog">
+                {snapshot.catalog.units.map((u) => (
+                  <option key={u.canonical} value={u.canonical} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label style={{ color: "var(--hmi-muted)" }} className="block font-bold">
+                {tr(lang, "Camada / Área", "Layer / Area")}
+              </label>
+              <input
+                type="text"
+                value={addForm.layer}
+                onChange={(e) => setAddForm({ ...addForm, layer: e.target.value })}
+                placeholder="MANUAL"
+                className="hmi-input font-mono-tech mt-1 w-full px-3 py-1.5 text-xs"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label style={{ color: "var(--hmi-muted)" }} className="block font-bold">
+              {tr(lang, "Descrição", "Description")}
+            </label>
+            <input
+              type="text"
+              value={addForm.description}
+              onChange={(e) => setAddForm({ ...addForm, description: e.target.value })}
+              placeholder={tr(lang, "Ex.: Pressão de descarga da bomba P-101A", "e.g., Pump P-101A discharge pressure")}
+              className="hmi-input mt-1 w-full px-3 py-1.5 text-xs"
+            />
+          </div>
+        </div>
+
+        <div
+          style={{ borderColor: "var(--hmi-border)" }}
+          className="flex items-center justify-end gap-2 border-t px-5 py-3.5"
+        >
+          <button
+            type="button"
+            onClick={() => setAddOpen(false)}
+            className="hmi-btn h-8 px-3.5 text-xs"
+          >
+            {tr(lang, "Cancelar", "Cancel")}
+          </button>
+          <button
+            type="button"
+            disabled={!ready || addForm.tag.trim() === ""}
+            onClick={() => void submitAddForm()}
+            className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{tr(lang, "Adicionar Tag", "Add Tag")}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (instruments.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center p-8 text-center">
@@ -98,18 +274,30 @@ export function ReviewStep({
         <p style={{ color: "var(--hmi-muted)" }} className="mt-1 max-w-md text-xs">
           {tr(
             lang,
-            "Arraste ou selecione um arquivo PDF, DXF, DWG ou Excel (.xlsx) na aba Importar.",
-            "Drag or select a PDF, DXF, DWG, or Excel (.xlsx) file on the Import tab."
+            "Arraste ou selecione um arquivo PDF, DXF, DWG, Excel (.xlsx), CSV ou JSON na aba Importar — ou adicione tags manualmente.",
+            "Drag or select a PDF, DXF, DWG, Excel (.xlsx), CSV, or JSON file on the Import tab — or add tags manually."
           )}
         </p>
-        <button
-          type="button"
-          onClick={() => onNavigate("import")}
-          className="hmi-btn hmi-btn-teal mt-5 h-9 px-4 text-xs"
-        >
-          {tr(lang, "Abrir arquivo", "Open file")}
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate("import")}
+            className="hmi-btn hmi-btn-teal h-9 px-4 text-xs"
+          >
+            {tr(lang, "Abrir arquivo", "Open file")}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={openAddModal}
+            className="hmi-btn h-9 px-4 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{tr(lang, "Adicionar Tag", "Add Tag")}</span>
+          </button>
+        </div>
+        {addModal}
       </div>
     );
   }
@@ -186,6 +374,16 @@ export function ReviewStep({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={openAddModal}
+            className="hmi-btn hmi-btn-indigo h-8 px-3 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{tr(lang, "Adicionar Tag", "Add Tag")}</span>
+          </button>
+
           <button
             type="button"
             disabled={!ready}
@@ -394,7 +592,9 @@ export function ReviewStep({
                   type="button"
                   disabled={!ready}
                   onClick={() => void saveEdit("rejected")}
-                  className={`hmi-btn hmi-btn-danger h-8 text-xs`}
+                  className={`hmi-btn h-8 text-xs ${
+                    activeInst.decision === "rejected" ? "hmi-btn-danger" : ""
+                  }`}
                 >
                   <X className="h-3.5 w-3.5" />
                   <span>{tr(lang, "Rejeitar", "Reject")}</span>
@@ -536,6 +736,7 @@ export function ReviewStep({
           )}
         </aside>
       </div>
+      {addModal}
     </div>
   );
 }

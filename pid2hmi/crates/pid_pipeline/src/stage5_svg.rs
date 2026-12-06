@@ -682,7 +682,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 .ok();
             }
             EquipmentKind::VerticalVessel => {
-                // Vertical vessel (e.g. ZZZ-1211B RUNDOWN TANK + optional REF doc line)
+                // Vertical vessel (e.g. V-102 SEAL OIL RESERVOIR + optional REF doc line)
                 writeln!(
                     svg,
                     r##"    <g id="{gid}">
@@ -850,9 +850,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
 
         // Empty status chips (PI Vision live overlays) stacked cleanly below any extra_lines
         let chip_y = if pkg.node.extra_lines.is_empty() {
-            r.y + 72.0
+            r.y + 78.0
         } else {
-            (content_y - 4.0).min(r.max_y() - 40.0)
+            (content_y + 4.0).min(r.max_y() - 36.0)
         };
         let chip_avail_w = if pkg.node.show_nav_button {
             (r.w - 128.0).max(96.0)
@@ -866,15 +866,19 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         };
         for (idx, chip_lbl) in pkg.node.status_chips.iter().take(2).enumerate() {
             let cx = r.x + 12.0 + (idx as f64) * (chip_w + 10.0);
+            // Keep #F2F4F6 overlay slot strictly empty inside for AVEVA PI Vision live status symbols;
+            // render caption cleanly above the empty slot.
+            let lbl_fs = fit_font_size(chip_lbl, 11.0, 9.0, chip_w, true);
             writeln!(
                 svg,
-                r##"      <rect x="{cx:.1}" y="{cy:.1}" width="{cw:.1}" height="32" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5"/>
-      <text x="{tcx:.1}" y="{tcy:.1}" text-anchor="middle" font-family="{font}" font-size="13" font-weight="600" fill="#6E767E">{lbl}</text>"##,
+                r##"      <text x="{tcx:.1}" y="{ly:.1}" text-anchor="middle" font-family="{font}" font-size="{lfs:.1}" font-weight="700" fill="#434B54">{lbl}</text>
+      <rect x="{cx:.1}" y="{cy:.1}" width="{cw:.1}" height="28" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5"/>"##,
                 cx = cx,
                 cy = chip_y,
                 cw = chip_w,
                 tcx = cx + chip_w * 0.5,
-                tcy = chip_y + 21.0,
+                ly = chip_y - 4.0,
+                lfs = lbl_fs,
                 font = FONT_STACK,
                 lbl = esc(chip_lbl),
             )
@@ -886,7 +890,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 cx,
                 chip_y,
                 chip_w,
-                32.0,
+                28.0,
                 "",
                 &[],
                 pkg.node.is_psd,
@@ -1005,17 +1009,14 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 .ok();
 
                 if let Some(chip) = v.chip_rect {
+                    // Empty PI Vision Valve Status box (no baked text inside #F2F4F6 box)
                     writeln!(
                         svg,
-                        r##"      <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5"/>
-      <text x="{tcx:.1}" y="{tcy:.1}" text-anchor="middle" font-family="{font}" font-size="12" font-weight="600" fill="#6E767E">OPEN / CLS</text>"##,
+                        r##"      <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5"/>"##,
                         x = chip.x,
                         y = chip.y,
                         w = chip.w,
                         h = chip.h,
-                        tcx = chip.cx(),
-                        tcy = chip.y + 17.5,
-                        font = FONT_STACK,
                     )
                     .ok();
                     push_overlay(
@@ -1064,16 +1065,18 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 .ok();
 
                 if let Some(chip) = v.chip_rect {
+                    // Empty PI Vision Valve Position numeric box + external '%' unit right of box
+                    let box_w = (chip.w - 18.0).max(48.0);
                     writeln!(
                         svg,
-                        r##"      <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5"/>
-      <text x="{tcx:.1}" y="{tcy:.1}" text-anchor="middle" font-family="{font}" font-size="12" font-weight="600" fill="#6E767E">% OP</text>"##,
+                        r##"      <rect x="{x:.1}" y="{y:.1}" width="{bw:.1}" height="{h:.1}" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5"/>
+      <text x="{ux:.1}" y="{uy:.1}" font-family="{font}" font-size="13" font-weight="700" fill="#3A424A">%</text>"##,
                         x = chip.x,
                         y = chip.y,
-                        w = chip.w,
+                        bw = box_w,
                         h = chip.h,
-                        tcx = chip.cx(),
-                        tcy = chip.y + 17.5,
+                        ux = chip.x + box_w + 4.0,
+                        uy = chip.y + 18.0,
                         font = FONT_STACK,
                     )
                     .ok();
@@ -1083,7 +1086,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         OverlayKind::ValvePositionChip,
                         chip.x,
                         chip.y,
-                        chip.w,
+                        box_w,
                         chip.h,
                         "%",
                         &[],
@@ -1177,7 +1180,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         writeln!(svg, "    </g>").ok();
     }
 
-    // Flow Elements (e.g. FE-1211-11 on main discharge line before recycle tee)
+    // Flow Elements (e.g. FE-103 on main discharge line before recycle tee)
     for fe in &plan.flow_elements {
         let fe_gid = unique_svg_id(format!("fe-{}", sanitize_id(&fe.node.tag)), &mut used_ids);
         writeln!(
@@ -1211,7 +1214,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             &mut used_ids,
         );
         if inst.node.is_local_gauge {
-            // ISA Local Field Gauge (e.g. PG-1211-09, TG-1211-02, LG-1211-01)
+            // ISA Local Field Gauge (e.g. PG-104, TG-102, LG-101)
             // Stage 3 sets rect.y = gy - 42.0 so tag at gy - 26.0 is strictly inside rect!
             let gx = inst.rect.cx();
             let gy = inst.rect.min_y() + 42.0;
@@ -1257,7 +1260,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let val_w = r.w - 78.0;
         let val_h = 44.0;
         let alarms_str = inst.node.alarms.join("/");
-        let tx_str = inst.node.transmitter_tag.as_deref().unwrap_or("");
+        let tx_raw = inst.node.transmitter_tag.as_deref().unwrap_or("");
 
         // Auto-fit tag font size so long area-prefixed PSD tags never collide with the PSD badge!
         let tag_avail_w = if inst.node.is_psd {
@@ -1271,13 +1274,20 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let unit_avail_w = (r.max_x() - (val_x + val_w) - 14.0).max(46.0);
         let unit_fs = fit_font_size(&inst.node.unit, 16.5, 10.5, unit_avail_w, false);
 
-        // Auto-fit bottom bar (alarms left + transmitter code right) so they never overlap
-        let tx_w = if tx_str.is_empty() {
+        // Auto-fit bottom bar (alarms left + transmitter code right) with guaranteed separation
+        let tx_max_w = if alarms_str.is_empty() {
+            r.w - 20.0
+        } else {
+            (r.w * 0.34).max(52.0)
+        };
+        let tx_fs = fit_font_size(tx_raw, 13.5, 10.0, tx_max_w, true);
+        let tx_txt = truncate_to_width(tx_raw, tx_fs, tx_max_w, true);
+        let tx_w = if tx_txt.is_empty() {
             0.0
         } else {
-            estimate_text_width(tx_str, 13.5, true) + 10.0
+            estimate_text_width(&tx_txt, tx_fs, true) + 10.0
         };
-        let alarms_avail_w = (r.w - 20.0 - tx_w).max(60.0);
+        let alarms_avail_w = (r.w - 20.0 - tx_w).max(50.0);
         let alarms_fs = fit_font_size(&alarms_str, 13.5, 10.0, alarms_avail_w, false);
         let alarms_txt = truncate_to_width(&alarms_str, alarms_fs, alarms_avail_w, false);
 
@@ -1323,7 +1333,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
       <text x="{ux:.1}" y="{uy:.1}" text-anchor="end" font-family="{font}" font-size="{ufs:.1}" font-weight="600" fill="#3A424A">{unit}</text>
       <line x1="{lx1:.1}" y1="{ly:.1}" x2="{lx2:.1}" y2="{ly:.1}" stroke="#C6CCD1" stroke-width="1"/>
       <text x="{ax:.1}" y="{ay:.1}" font-family="{font}" font-size="{afs:.1}" font-weight="600" fill="#434B54">{alarms}</text>
-      <text x="{rx:.1}" y="{ay:.1}" text-anchor="end" font-family="{font}" font-size="13.5" font-weight="700" fill="#434B54">{tx}</text>
+      <text x="{rx:.1}" y="{ay:.1}" text-anchor="end" font-family="{font}" font-size="{txfs:.1}" font-weight="700" fill="#434B54">{tx}</text>
     </g>"##,
             vx = val_x,
             vy = val_y,
@@ -1333,6 +1343,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             uy = val_y + 28.0,
             ufs = unit_fs,
             afs = alarms_fs,
+            txfs = tx_fs,
             font = FONT_STACK,
             unit = esc(&inst.node.unit),
             lx1 = r.x + 8.0,
@@ -1342,7 +1353,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             rx = r.max_x() - 10.0,
             ay = r.max_y() - 10.0,
             alarms = esc(&alarms_txt),
-            tx = esc(tx_str),
+            tx = esc(&tx_txt),
         )
         .ok();
 

@@ -1,7 +1,6 @@
-//! Catalogo de shapes HMI (DDS Honeywell, Secao 10) e tokens visuais (Secao 6.1.1).
+//! Catalogo de shapes HMI (Honeywell Experion PKS / ISA-101) e tokens visuais ASM.
 //!
-//! Fonte: DDS HMI (DOC-DDS-HMI rev AB1).
-//! Dados em data/hmi_catalog.yaml. Nao foi compilado nem testado.
+//! Dados em `data/hmi_catalog.yaml`, validados pelos testes unitarios e de integracao.
 
 use std::io::{Error, ErrorKind};
 use std::path::Path;
