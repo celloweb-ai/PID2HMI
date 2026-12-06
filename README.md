@@ -7,7 +7,7 @@
 **Do P&ID em DXF, DWG ou PDF às telas de SDCD/SCADA, com rastreabilidade de ponta a ponta.**
 
 ![Rust](https://img.shields.io/badge/Rust-edition%202021-orange?logo=rust&logoColor=white)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.5.0-blue)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.6.0-blue)
 ![Referência](https://img.shields.io/badge/refer%C3%AAncia-ISA--5.1%20%7C%20ISA--101-blue)
 ![Desktop](https://img.shields.io/badge/desktop-Tauri%20v2%20%2B%20Iced%200.14-blue)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
@@ -15,7 +15,7 @@
 
 </div>
 
-> ⚠️ Projeto em desenvolvimento ativo (`v0.5.0`). Os três workspaces Rust (`pid2hmi/`, `apps/pid-desktop/src-tauri/` e `apps/pid-iced/`) compilam e passam nos testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas nenhuma exportação foi comissionada em planta operacional real. Não use em ambientes de produção sem validação independente. As referências ISA-5.1/ISA-101 não constituem certificação de conformidade.
+> ⚠️ Projeto em desenvolvimento ativo (`v0.6.0`). Os três workspaces Rust (`pid2hmi/`, `apps/pid-desktop/src-tauri/` e `apps/pid-iced/`) compilam e passam nos testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas nenhuma exportação foi comissionada em planta operacional real. Não use em ambientes de produção sem validação independente. As referências ISA-5.1/ISA-101 não constituem certificação de conformidade.
 
 ## 🎯 Objetivo
 
@@ -56,7 +56,7 @@ Fora do escopo da v1: lógica de controle, alarmes ativos em runtime, SIF e cone
 
 ## 🖥️ Apps Desktop (`pid-desktop` Tauri v2 & `pid-iced`)
 
-### App principal — `pid2hmi/apps/pid-desktop/` (Tauri v2 + React 19 + Rust, `v0.5.0`)
+### App principal — `pid2hmi/apps/pid-desktop/` (Tauri v2 + React 19 + Rust, `v0.6.0`)
 
 Interface moderna em 4 passos (**Importar → Revisar → Prévia → Exportar**) + **Base de Tags Excel** + **Ferramentas / Auditoria UARU**, com instaladores Windows (NSIS `.exe`, WiX `.msi` e ZIP portátil) publicados automaticamente por tag:
 
@@ -154,7 +154,7 @@ O workspace principal `pid2hmi/` tem **20 crates**. A interface principal é o a
 | `hmi-export-svg` | SVG genérico e SVG agrupado para InTouch | — |
 | `hmi-export-jointjs` | JSON JointJS | `serde_json` |
 | `pid-cli` | Comandos `parse`, `convert`, `report` e `experion` | `clap` 4 |
-| `apps/pid-desktop` | App desktop principal (workspace separado, `v0.5.0`) | Tauri v2, React 19, `pdfjs-dist`, `pdf_oxide`, `Windows.Media.Ocr` |
+| `apps/pid-desktop` | App desktop principal (workspace separado, `v0.6.0`) | Tauri v2, React 19, `pdfjs-dist`, `pdf_oxide`, `Windows.Media.Ocr` |
 | `apps/pid-iced` | App desktop nativo alternativo (workspace separado, `v0.1.3`) | `iced` 0.14, `rfd`, `resvg`, `pdf_oxide` |
 
 Detalhes por módulo em [MODULES.md](pid2hmi/MODULES.md).
@@ -308,7 +308,7 @@ Com os arquivos de `pid2hmi/apps/pid-iced/examples/`:
 │   ├── crates/                     20 crates (engenharia, pid-tags, pid_pipeline, exportadores, CLI)
 │   ├── tests/
 │   └── apps/
-│       ├── pid-desktop/            app desktop principal (Tauri v2 + React + Rust, v0.5.0)
+│       ├── pid-desktop/            app desktop principal (Tauri v2 + React + Rust, v0.6.0)
 │       └── pid-iced/               app desktop nativo Iced (workspace separado, v0.1.3)
 ├── integracao/                     ponte com outros projetos
 ├── exemplo_fpso/                   DXF e configurações sintéticas

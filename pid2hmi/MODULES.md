@@ -104,7 +104,7 @@ CLI em `clap` 4 com os subcomandos:
 - `experion`: gera o pacote `.zip` 4K Experion PKS + AVEVA PI Vision via `pid_pipeline`
 
 ### `apps/pid-desktop` — App Desktop Principal (Tauri v2 + React)
-Interface moderna (v0.5.0) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
+Interface moderna (v0.6.0) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
 - Fluxo guiado em 4 passos (Importar → Revisar → Prévia visual CAD/PDF/Imagem/Experion 4K com guias PI Vision → Exportar) + Base de Tags Excel e Ferramentas/Auditoria UARU
 - Ponte vetorial `pdfjs-dist` + OCR offline nativo (`Windows.Media.Ocr` no Windows 10/11, `oar-ocr` opcional ou `tesseract` CLI no Linux/macOS)
 - Desfazer (Undo) de alterações/importações e exportação exclusiva para fundos de tela **AVEVA PI Vision** em **SVG 4K (≤ 2 MB), PNG (`3072×1806` & `3840×2160`), JPG (`3072×1806` & `3840×2160`) e pacote `.zip`**
