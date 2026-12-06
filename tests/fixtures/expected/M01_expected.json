@@ -1,0 +1,37 @@
+{
+  "fixture_id": "M01",
+  "title": "Processo mínimo — bomba centrífuga com entrada, saída e instrumentos",
+  "expected_inventory": {
+    "equipment": ["P-201A"],
+    "valves": ["XV-201"],
+    "instruments_pv": ["PI-201", "TI-201"],
+    "instruments_local_gauge": ["PG-202"],
+    "connectors": ["FROM FEED DRUM V-200", "TO PROCESS HEADER"]
+  },
+  "equipment_nozzles": {
+    "P-201A": ["N1-SUCTION", "N2-DISCHARGE"]
+  },
+  "expected_edges": [
+    { "line_number": "6\"-P-20101-A1", "from": "INLET_HEADER", "to": "P-201A:N1-SUCTION" },
+    { "line_number": "4\"-P-20102-A1", "from": "P-201A:N2-DISCHARGE", "to": "OUTLET_HEADER" }
+  ],
+  "instrument_equipment_relations": [
+    { "instrument": "PI-201", "equipment": "P-201A", "attachment": "main_suction" },
+    { "instrument": "TI-201", "equipment": "P-201A", "attachment": "main_discharge" },
+    { "instrument": "PG-202", "equipment": "P-201A", "attachment": "main_discharge" }
+  ],
+  "expected_control_signals": [],
+  "expected_empty_pi_vision_boxes": {
+    "pv_tags": ["PI-201", "TI-201"],
+    "valve_status_tags": ["XV-201"],
+    "excluded_from_pv_boxes": ["PG-202"]
+  },
+  "allowed_simplifications": [
+    "Flanges, gaskets, and 0.75\" local drain vents omitted per Experion PKS HMI abstraction",
+    "Motor M-201A rendered coupled to centrifugal pump symbol P-201A"
+  ],
+  "deliberately_excluded": [
+    "CAD titleblock grid lines and drawing border stamps",
+    "Live numerical PV values inside reserved PI Vision overlay boxes"
+  ]
+}

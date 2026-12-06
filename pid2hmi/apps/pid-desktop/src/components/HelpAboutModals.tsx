@@ -38,8 +38,8 @@ export function HelpModal({ open, onClose, lang }: HelpModalProps) {
       title: tr(lang, "Prévia Original e Experion 4K", "Original & Experion 4K Preview"),
       body: tr(
         lang,
-        "Inspecione os tags sobre o P&ID original (com OCR nativo para fontes CAD SHX traçadas) e alterne para Experion 4K (PI Vision) para conferir o layout de 9 camadas, guias 3072×1806 e auditoria de 0 colisões.",
-        "Inspect tags over the original P&ID (with native OCR for outlined CAD SHX strokes) and switch to Experion 4K (PI Vision) to verify the 9-layer layout, 3072×1806 overlay guides, and zero-collision audit."
+        "Inspecione os tags sobre o P&ID original (com OCR nativo para fontes CAD SHX traçadas) e alterne para Experion 4K (PI Vision) para conferir o layout de 9 camadas, guias 3072×1806 e auditoria de colisões.",
+        "Inspect tags over the original P&ID (with native OCR for outlined CAD SHX strokes) and switch to Experion 4K (PI Vision) to verify the 9-layer layout, 3072×1806 overlay guides, and collision audit."
       ),
     },
     {
@@ -178,7 +178,7 @@ export function AboutModal({ open, onClose, credits, lang }: AboutModalProps) {
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--hmi-success-bg)] px-3 py-1 text-[11px] font-bold text-[var(--hmi-emerald)]">
               <ShieldCheck className="h-3.5 w-3.5" />
-              100% LOCAL · MIT
+              {tr(lang, "LOCAL (VLM opcional) · MIT", "LOCAL (VLM optional) · MIT")}
             </span>
           </div>
 

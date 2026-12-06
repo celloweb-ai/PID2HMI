@@ -154,8 +154,9 @@ pub fn registry(source: &str, catalog: &Catalog) -> Result<Vec<Mapping>, String>
             .ok_or_else(|| format!("Unknown unit / Unidade desconhecida: {}", m.unit_canonical))?;
         m.status = match m.status.trim().to_lowercase().as_str() {
             "active" | "ativo" => "active",
-            "struck" | "tachado / excluído" => "struck",
-            "future" | "future scope" | "future scope (tachado)" => "future",
+            "inactive" | "inativo" | "desativado" => "inactive",
+            "struck" | "tachado" | "tachado / excluído" | "excluído" | "excluido" => "struck",
+            "future" | "futuro" | "future scope" | "future scope (tachado)" => "future",
             _ => return Err("Unknown status / Status desconhecido".into()),
         }
         .into();
@@ -480,10 +481,12 @@ pub fn auto_assign_hmi_and_units(
             && (active_registry.len() == 1
                 || (options.expand_registry_multiple && !active_registry.is_empty()))
         {
+            let is_multi_expansion = active_registry.len() > 1;
             for m in &active_registry {
                 let mut expanded = inst.clone();
                 expanded.function = m.function_tag_norm.clone();
-                if expanded.unit.is_empty() && !m.unit_canonical.is_empty() {
+                if !m.unit_canonical.is_empty() && (is_multi_expansion || expanded.unit.is_empty())
+                {
                     expanded.unit = m.unit_canonical.clone();
                 }
                 if expanded.description.is_empty() && !m.description.is_empty() {

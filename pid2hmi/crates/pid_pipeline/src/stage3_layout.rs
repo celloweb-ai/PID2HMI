@@ -246,7 +246,7 @@ pub fn text_rect(
     Rect::new(left, y_baseline - font_size * 0.95, w, h)
 }
 
-fn union_rect(a: Rect, b: Rect) -> Rect {
+pub(crate) fn union_rect(a: Rect, b: Rect) -> Rect {
     let min_x = a.min_x().min(b.min_x());
     let min_y = a.min_y().min(b.min_y());
     let max_x = a.max_x().max(b.max_x());
@@ -542,7 +542,12 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 discharge_x: body_rect.max_x(),
             });
         } else {
-            // Secondary equipment (e.g., Seal Oil Vessel V-102, secondary HX/Vessel/Pump) staggered cleanly in zone-top-mid
+            // Secondary equipment (e.g., Seal Oil Vessel, secondary HX/Vessel/Pump) staggered cleanly
+            // without colliding with TopMid nav packages (which occupy [z_top_mid.max_x() - 445, z_top_mid.max_x() - 25]).
+            let has_top_mid_pkg = model
+                .nav_packages
+                .iter()
+                .any(|p| !p.is_motor_panel && p.zone_hint == ZoneHint::TopMid);
             let (bw, bh) = match eq.kind {
                 EquipmentKind::VerticalVessel => (110.0, 200.0),
                 EquipmentKind::HeatExchanger => (180.0, 86.0),
@@ -550,13 +555,48 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 EquipmentKind::DuplexFilter => (136.0, 100.0),
                 EquipmentKind::Generic => (150.0, 96.0),
             };
-            let col_step = 280.0;
-            let bx = (z_top_mid.min_x() + 215.0 + (aux_eq_count as f64) * col_step)
-                .min(z_top_mid.max_x() - bw - 30.0);
-            let by = if eq.kind == EquipmentKind::VerticalVessel {
-                355.0
+            let max_mid_x = if has_top_mid_pkg {
+                z_top_mid.max_x() - 470.0
             } else {
-                410.0 + ((aux_eq_count / 3) as f64) * 165.0
+                z_top_mid.max_x() - 30.0
+            };
+            let (bx, by) = if eq.zone_hint == ZoneHint::TopLeft {
+                let left_start = if model
+                    .nav_packages
+                    .iter()
+                    .any(|p| !p.is_motor_panel && p.zone_hint != ZoneHint::TopMid)
+                {
+                    z_top_left.min_x() + 475.0
+                } else {
+                    z_top_left.min_x() + 90.0
+                };
+                let x = (left_start + (aux_eq_count as f64) * 240.0)
+                    .min(z_top_left.max_x() - bw - 30.0);
+                let y = if eq.kind == EquipmentKind::VerticalVessel {
+                    250.0
+                } else {
+                    310.0
+                };
+                (x, y)
+            } else {
+                let start_x = z_top_mid.min_x() + 180.0;
+                let col_step = 260.0;
+                let raw_x = start_x + (aux_eq_count as f64) * col_step;
+                let fits_mid = raw_x + bw <= max_mid_x;
+                if fits_mid {
+                    let y = if eq.kind == EquipmentKind::VerticalVessel {
+                        355.0
+                    } else {
+                        410.0
+                    };
+                    (raw_x, y)
+                } else {
+                    // Overflow cleanly to the left area of zone-top-mid on a second row or below nav package
+                    let x = (z_top_mid.min_x() + 160.0)
+                        .min((max_mid_x - bw).max(z_top_mid.min_x() + 30.0));
+                    let y = 575.0 + ((aux_eq_count.saturating_sub(1)) as f64) * 140.0;
+                    (x, y)
+                }
             };
             let body_rect = Rect::new(bx, by, bw, bh);
             let tw = estimate_text_width(&eq.tag, 20.0, true)
@@ -1094,8 +1134,9 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         let y = if dr_row == 0 {
             835.0
         } else {
-            // Overflow row neatly below main discharge line in zone-discharge-drains (avoiding drain lanes)
-            1225.0 + ((dr_row - 1) as f64) * (DATA_BOX_H + 20.0)
+            // Overflow row neatly below main discharge line, clamped strictly inside usable canvas
+            (1225.0 + ((dr_row - 1) as f64) * (DATA_BOX_H + 20.0))
+                .min(CANVAS_H - OUTER_MARGIN - DATA_BOX_H)
         };
         let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
         let taps = if inst.linked_to.is_some() || dr_row > 0 {

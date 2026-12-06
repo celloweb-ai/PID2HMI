@@ -1,0 +1,35 @@
+{
+  "fixture_id": "M02",
+  "title": "Ramificações — mesma linha 8\"-HC-30101-B2 com múltiplos segmentos, tees, bypass e retorno",
+  "expected_inventory": {
+    "equipment": ["P-301A", "V-301"],
+    "valves": ["XV-301", "HV-302", "FV-303"],
+    "instruments_pv": ["PI-301", "FIC-303"],
+    "connectors": ["FEED FROM V-300", "TO EXPORT HEADER", "RETURN TO V-301"]
+  },
+  "equipment_nozzles": {
+    "P-301A": ["N1-SUCTION", "N2-DISCHARGE"],
+    "V-301": ["N1-OUTLET", "N2-RETURN"]
+  },
+  "expected_edges": [
+    { "line_number": "8\"-HC-30101-B2", "from": "V-301:N1-OUTLET", "to": "TEE-301-IN", "lane_hint": "main" },
+    { "line_number": "8\"-HC-30101-B2", "from": "TEE-301-IN", "to": "P-301A:N1-SUCTION", "lane_hint": "main" },
+    { "line_number": "8\"-HC-30101-B2", "from": "TEE-301-IN", "to": "TEE-301-OUT", "lane_hint": "main" },
+    { "line_number": "8\"-HC-30101-B2", "from": "P-301A:N2-DISCHARGE", "to": "TEE-301-OUT", "lane_hint": "main" },
+    { "line_number": "8\"-HC-30101-B2", "from": "TEE-301-OUT", "to": "V-301:N2-RETURN", "lane_hint": "recycle" }
+  ],
+  "expected_pipe_count_after_reconcile": 5,
+  "instrument_equipment_relations": [
+    { "instrument": "PI-301", "equipment": "P-301A", "attachment": "main_discharge" },
+    { "instrument": "FIC-303", "equipment": "P-301A", "attachment": "recycle_line" }
+  ],
+  "expected_control_signals": [
+    { "from_tag": "FIC-303", "to_tag": "FV-303", "is_psd": false }
+  ],
+  "allowed_simplifications": [
+    "Intermediate reducer fittings omitted on Experion PKS display"
+  ],
+  "deliberately_excluded": [
+    "Deduplication collapsing distinct (from, to, lane_hint) segments sharing line_number 8\"-HC-30101-B2"
+  ]
+}

@@ -89,13 +89,7 @@ fn collect_signal_segment_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
     out
 }
 
-fn union_rect(a: Rect, b: Rect) -> Rect {
-    let min_x = a.min_x().min(b.min_x());
-    let min_y = a.min_y().min(b.min_y());
-    let max_x = a.max_x().max(b.max_x());
-    let max_y = a.max_y().max(b.max_y());
-    Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
-}
+use crate::stage3_layout::union_rect;
 
 /// Runs deterministic collision resolution on `plan` and returns a structured `LayoutAudit`.
 pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {

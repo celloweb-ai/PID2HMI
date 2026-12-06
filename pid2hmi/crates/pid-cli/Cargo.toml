@@ -10,5 +10,6 @@ pid-dxf = { path = "../pid-dxf" }
 pid-isa = { path = "../pid-isa" }
 pid-model = { path = "../pid-model" }
 pid-report = { path = "../pid-report" }
+pid-tags = { path = "../pid-tags" }
 pid_pipeline = { path = "../pid_pipeline" }
 serde_json = { workspace = true }

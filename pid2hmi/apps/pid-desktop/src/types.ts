@@ -109,6 +109,7 @@ export interface QualityReport {
   rejected: number;
   pending: number;
   mapped: number;
+  structural_pending_count: number;
   registry_loaded: boolean;
   orphans: OrphanTag[];
   orphans_missing_in_registry: number;
@@ -240,6 +241,7 @@ export interface AppSnapshot {
   project: Project;
   can_undo: boolean;
   has_experion_model: boolean;
+  resolved_export_stem: string;
   source_revision: number;
   last_auto_assign: AutoAssignReport | null;
   registry: MappingRow[];
@@ -332,6 +334,7 @@ export interface VlmConfigInput {
   api_key: string;
   model: string;
   timeout_secs?: number;
+  require_complete_tiles?: boolean;
 }
 
 export interface ExportTargetInfo {
@@ -422,6 +425,11 @@ export interface UpdateInstrumentInput {
   unit: string;
   description: string;
   decision: string;
+  update_alarms?: boolean;
+  alarm_ll?: string;
+  alarm_l?: string;
+  alarm_h?: string;
+  alarm_hh?: string;
 }
 
 export interface ExternalPdfWordInput {

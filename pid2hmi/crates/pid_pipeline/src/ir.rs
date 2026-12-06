@@ -6,9 +6,27 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+/// Indicates whether the process connectivity in `HmiModel` was confirmed from an explicit
+/// semantic/graph source, partially extracted (missing tiles), or heuristically inferred offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TopologyConfidence {
+    /// Explicit semantic model (imported `HmiModel` JSON or complete VLM extraction).
+    #[default]
+    Confirmed,
+    /// Partial VLM extraction where one or more tiles failed (incomplete coverage).
+    Partial,
+    /// Heuristically synthesized offline from a flat tag list/coordinates without vector graph recovery.
+    Inferred,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HmiModel {
     pub metadata: DisplayMetadata,
+    #[serde(default)]
+    pub topology_confidence: TopologyConfidence,
+    #[serde(default)]
+    pub topology_notes: Vec<String>,
     #[serde(default)]
     pub equipment: Vec<EquipmentNode>,
     #[serde(default)]
@@ -558,10 +576,19 @@ pub fn model_from_simple_instruments(
             project_name: String::new(),
             equipment_rating: "ISA-101 / EXPERION PKS 4K".to_string(),
         },
+        topology_confidence: TopologyConfidence::Inferred,
+        topology_notes: vec![
+            "Topologia inferida heuristicamente a partir da lista de tags/coordenadas — não recuperada de grafo vetorial do P&ID."
+                .to_string(),
+        ],
         ..Default::default()
     };
 
-    let mut seen_tags: HashSet<String> = HashSet::new();
+    if instruments.is_empty() {
+        return model;
+    }
+
+    let mut seen_keys: HashSet<(String, String)> = HashSet::new();
     let mut valves = Vec::new();
     let mut insts = Vec::new();
     let mut flow_elements = Vec::new();
@@ -570,7 +597,8 @@ pub fn model_from_simple_instruments(
 
     for (idx, item) in instruments.iter().enumerate() {
         let tag = normalize_tag_canonical(&item.tag);
-        if tag.is_empty() || !seen_tags.insert(tag.clone()) {
+        let fn_key = normalize_tag_canonical(&item.function);
+        if tag.is_empty() || !seen_keys.insert((tag.clone(), fn_key)) {
             continue;
         }
         let (area_opt, prefix, _suffix) = extract_isa_parts(&tag);
@@ -920,15 +948,31 @@ pub fn model_from_simple_instruments(
             "PIC" | "PC" => &["PV", "PCV"],
             "LIC" | "LC" => &["LV", "LCV"],
             "TIC" | "TC" => &["TV", "TCV"],
+            "PDIC" | "PDC" => &["PDV", "PDCV"],
             _ => &[],
         };
         if !target_valve_prefixes.is_empty() {
-            if let Some(matched_valve) = valves.iter().find(|v| {
+            let exact = valves.iter().find(|v| {
                 let (v_area, v_pref, v_suf) = extract_isa_parts(&v.tag);
                 target_valve_prefixes.contains(&v_pref.as_str())
                     && (v_area == inst_area || v_area.is_none() || inst_area.is_none())
-                    && (v_suf == suffix || loop_stem(&v_suf) == stem)
-            }) {
+                    && v_suf == suffix
+            });
+            let stem_only = exact.or_else(|| {
+                let inst_has_letter = suffix.chars().any(|c| c.is_ascii_alphabetic());
+                if inst_has_letter {
+                    return None;
+                }
+                valves.iter().find(|v| {
+                    let (v_area, v_pref, v_suf) = extract_isa_parts(&v.tag);
+                    let v_has_letter = v_suf.chars().any(|c| c.is_ascii_alphabetic());
+                    !v_has_letter
+                        && target_valve_prefixes.contains(&v_pref.as_str())
+                        && v_area == inst_area
+                        && loop_stem(&v_suf) == stem
+                })
+            });
+            if let Some(matched_valve) = stem_only {
                 inst.controls_valve = Some(matched_valve.tag.clone());
                 inst.attached_to = AttachmentRef::MainDischarge;
                 model.control_signals.push(SignalEdge {

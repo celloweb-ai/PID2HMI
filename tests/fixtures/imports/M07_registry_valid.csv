@@ -1,0 +1,6 @@
+tag_no_norm,function_tag_norm,unit_canonical,description,status
+PIT-101,PI-101,bar g,Pressão de descarga bomba principal,ativo
+PIT-101,PIC-101,barg,Controlador de pressão descarga,ativo
+TIT-102,TI-102,°C,Temperatura de descarga,ativo
+FIT-103,FIC-103,m³/h,Vazão de reciclo mínimo,ativo
+LIT-104,LI-104,%,Nível vaso separador,inativo

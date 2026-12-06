@@ -1,0 +1,274 @@
+{
+  "metadata": {
+    "doc_number": "PID-QA-M05",
+    "revision": "C",
+    "title": "DENSE GAS COMPRESSION & SEPARATION TRAIN",
+    "primary_tag": "K-601A",
+    "module_code": "UNIT 600",
+    "project_name": "QA VALIDATION PLANT",
+    "equipment_rating": "API 617"
+  },
+  "topology_confidence": "confirmed",
+  "topology_notes": [],
+  "equipment": [
+    {
+      "tag": "K-601A",
+      "label": "MAIN PROCESS COMPRESSOR TRAIN A",
+      "subtitle": "CENTRIFUGAL GAS COMPRESSOR WITH DRY GAS SEAL & AUXILIARY LUBE SYSTEM",
+      "kind": "compressor",
+      "is_primary": true,
+      "motor_tag": "M-601A",
+      "motor_power": "4.2 MW",
+      "nozzles": ["N1-SUCTION", "N2-DISCHARGE"],
+      "zone_hint": "main_process"
+    },
+    {
+      "tag": "V-601",
+      "label": "SUCTION KO DRUM",
+      "subtitle": "VERTICAL GAS-LIQUID SEPARATOR VESSEL",
+      "kind": "vertical_vessel",
+      "is_primary": false,
+      "nozzles": ["N1-IN", "N2-OUT"],
+      "zone_hint": "top_left"
+    },
+    {
+      "tag": "E-601",
+      "label": "DISCHARGE AFTERCOOLER",
+      "subtitle": "SHELL & TUBE HEAT EXCHANGER UNIT",
+      "kind": "heat_exchanger",
+      "is_primary": false,
+      "nozzles": ["N1-IN", "N2-OUT"],
+      "zone_hint": "top_right"
+    }
+  ],
+  "nav_packages": [
+    {
+      "tag": "PK-601-LUBE",
+      "title": "LUBE OIL CONSOLE",
+      "subtitle": "API 614 AUXILIARY SKID",
+      "extra_lines": ["PUMP A/B DUTY", "COOLER + FILTERS", "PRESSURE CONTROL"],
+      "target_sheet": "PID-QA-602",
+      "show_nav_button": true,
+      "zone_hint": "top_mid",
+      "is_motor_panel": false,
+      "is_psd": false,
+      "status_chips": ["LUBE RUN", "STBY RDY"]
+    }
+  ],
+  "valves": [
+    {
+      "tag": "XV-60101A",
+      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "12\"" },
+      "line_ref": "12\"-PG-60101-C1",
+      "lane_hint": "main",
+      "order": 1
+    },
+    {
+      "tag": "XV-60102A",
+      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "10\"" },
+      "line_ref": "10\"-PG-60102-C1",
+      "lane_hint": "main",
+      "order": 2
+    },
+    {
+      "tag": "FV-60103A",
+      "kind": { "type": "control_modulating", "fail_mode": "FO", "size": "8\"" },
+      "line_ref": "8\"-PG-60103-C1",
+      "lane_hint": "recycle",
+      "order": 3
+    },
+    {
+      "tag": "PSV-60104",
+      "kind": { "type": "pressure_safety_angle", "setpoint": "85 barg" },
+      "line_ref": "6\"-FL-60104-A1",
+      "lane_hint": "flare",
+      "order": 4
+    }
+  ],
+  "instruments": [
+    {
+      "tag": "PI-60101-A",
+      "transmitter_tag": "PIT-60101-A",
+      "unit": "barg",
+      "alarms": ["PAHH", "PAH", "PAL", "PALL"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "PRESSÃO SUCÇÃO COMPRESSOR PRINCIPAL",
+      "attached_to": { "kind": "main_suction" }
+    },
+    {
+      "tag": "TI-60102-A",
+      "transmitter_tag": "TIT-60102-A",
+      "unit": "°C",
+      "alarms": ["TAHH", "TAH"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "TEMPERATURA SUCÇÃO GÁS DE PROCESSO",
+      "attached_to": { "kind": "main_suction" }
+    },
+    {
+      "tag": "FI-60103-A",
+      "transmitter_tag": "FIT-60103-A",
+      "unit": "m³/h",
+      "alarms": ["FAL", "FALL"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "VAZÃO DE SUCÇÃO NORMALIZADA",
+      "attached_to": { "kind": "main_suction" }
+    },
+    {
+      "tag": "PI-60104-A",
+      "transmitter_tag": "PIT-60104-A",
+      "unit": "barg",
+      "alarms": ["PAHH", "PAH"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "PRESSÃO DESCARGA ESTÁGIO 1",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "TI-60105-A",
+      "transmitter_tag": "TIT-60105-A",
+      "unit": "°C",
+      "alarms": ["TAHH", "TAH"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "TEMPERATURA DESCARGA ESTÁGIO 1",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "PDI-60106-A",
+      "transmitter_tag": "PDIT-60106-A",
+      "unit": "bar",
+      "alarms": ["PDAH"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "DIFERENCIAL FILTRO SELO SECO",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "VI-60107-VERY-LONG-TAG",
+      "transmitter_tag": "VIT-60107",
+      "unit": "mm/s",
+      "alarms": ["VAHH", "VAH"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "VIBRAÇÃO MANCAL RADIAL LADO ACOPLAMENTO",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "AI-60108-A",
+      "transmitter_tag": "AIT-60108-A",
+      "unit": "µS/cm",
+      "alarms": ["AAH"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "CONDUTIVIDADE ÁGUA RESFRIAMENTO",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "TI-60109-A",
+      "transmitter_tag": "TIT-60109-A",
+      "unit": "°C",
+      "alarms": ["TAH"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "TEMPERATURA MANCAL AXIAL",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "SI-60110-A",
+      "transmitter_tag": "SIT-60110-A",
+      "unit": "rpm",
+      "alarms": ["SAHH"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "VELOCIDADE EIXO COMPRESSOR",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "LI-60111-A",
+      "transmitter_tag": "LIT-60111-A",
+      "unit": "%",
+      "alarms": ["LAHH", "LALL"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "NÍVEL VASO SEPARADOR DE SUCÇÃO",
+      "attached_to": { "kind": "equipment", "tag": "V-601" }
+    },
+    {
+      "tag": "FIC-60103-A",
+      "transmitter_tag": "FIT-60103-R",
+      "unit": "m³/h",
+      "alarms": ["FAL"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "CONTROLE ANTI-SURGE RECICLO",
+      "attached_to": { "kind": "recycle_line" },
+      "controls_valve": "FV-60103A"
+    }
+  ],
+  "flow_elements": [],
+  "connectors": [
+    {
+      "direction": "inbound",
+      "title": "FROM GAS SCRUBBER HEADER",
+      "line_number": "12\"-PG-60101-C1",
+      "sheet_ref": "PID-QA-600",
+      "pipe_class": "main_process",
+      "lane_hint": "main"
+    },
+    {
+      "direction": "outbound",
+      "title": "TO EXPORT GAS HEADER",
+      "line_number": "10\"-PG-60102-C1",
+      "sheet_ref": "PID-QA-603",
+      "pipe_class": "main_process",
+      "lane_hint": "main"
+    },
+    {
+      "direction": "outbound",
+      "title": "TO HP FLARE HEADER",
+      "line_number": "6\"-FL-60104-A1",
+      "sheet_ref": "PID-QA-690",
+      "pipe_class": "aux_relief_lube",
+      "lane_hint": "flare"
+    }
+  ],
+  "pipes": [
+    {
+      "id": "P601-1",
+      "line_number": "12\"-PG-60101-C1",
+      "service_code": "PG",
+      "class": "main_process",
+      "from": "V-601:N2-OUT",
+      "to": "K-601A:N1-SUCTION",
+      "lane_hint": "main"
+    },
+    {
+      "id": "P601-2",
+      "line_number": "10\"-PG-60102-C1",
+      "service_code": "PG",
+      "class": "main_process",
+      "from": "K-601A:N2-DISCHARGE",
+      "to": "E-601:N1-IN",
+      "lane_hint": "main"
+    },
+    {
+      "id": "P601-3",
+      "line_number": "8\"-PG-60103-C1",
+      "service_code": "PG",
+      "class": "aux_relief_lube",
+      "from": "E-601:N2-OUT",
+      "to": "V-601:N1-IN",
+      "lane_hint": "recycle"
+    }
+  ],
+  "control_signals": [
+    { "from_tag": "FIC-60103-A", "to_tag": "FV-60103A", "label": "ANTI-SURGE", "is_psd": false }
+  ],
+  "design_specs": [
+    ["DESIGN PRESS", "90 barg"],
+    ["DESIGN TEMP", "145 °C"]
+  ]
+}

@@ -67,13 +67,13 @@ O app tem quatro passos principais — **1. Importar P&ID**, **2. Revisar tags**
 ### 5.2 Revisar tags
 
 1. Percorra a lista de instrumentos e equipamentos extraídos (tag, função HMI, unidade canônica, origem e status).
-2. Edite inline `Function Tag`, unidade de engenharia (`bar ≠ barg`) e descrição; marque cada item como **Aceitar**, **Pendente** ou **Rejeitar** (ou use aprovação em lote).
+2. Edite inline `Function Tag`, unidade de engenharia (`bar ≠ barg`), descrição e **limites de alarme (`LL`, `L`, `H`, `HH` — incluindo o botão *Limpar alarmes*)**; marque cada item como **Aceitar**, **Pendente** ou **Rejeitar** (ou use aprovação em lote).
 3. Caso algum instrumento de campo não tenha sido lido no desenho original, clique em **+ Adicionar Tag** para incluí-lo manualmente.
 
 ### 5.3 Prévia e Experion 4K
 
 1. Em **Original + Tags** / **Somente Original**, confira o alinhamento espacial dos tags sobre o CAD, PDF ou imagem. Em PDFs híbridos ou com texto AutoCAD SHX traçado em curvas, clique em **Ler via OCR**.
-2. Alterne para **Experion 4K (PI Vision)** para inspecionar o sinótico normalizado (`3840×2160`, fundo `#C0C0C0`, 9 camadas) e o indicador de **0 colisões**.
+2. Alterne para **Experion 4K (PI Vision)** para inspecionar o sinótico normalizado (`3840×2160`, fundo `#C0C0C0`, 9 camadas) e o relatório de **auditoria de colisões residuais** da tela atual.
 3. Ative **Guias PI Vision** para destacar as caixas vazias onde os valores vivos serão inseridos no AVEVA PI Vision.
 4. Abra o painel **Boxes PI Vision** para visualizar a tabela de coordenadas (`PI Vision X, Y, W × H` em `3072×1806`) e copiar em **CSV** ou **JSON** para agilizar a montagem final no PI Vision.
 
@@ -82,21 +82,22 @@ O app tem quatro passos principais — **1. Importar P&ID**, **2. Revisar tags**
 | Saída (Exclusivo AVEVA PI Vision) | Resolução / limite |
 |---|---|
 | Pacote completo `.zip` | SVG 4K + PNG (4K & 3072×1806) + JPG (4K & 3072×1806) + `*_overlay_map.json` |
-| SVG 4K | `3840×2160`, `≤ 2 MB`, 9 camadas, boxes PV/status vazios `#F2F4F6` |
-| PNG Lossless RGB8 | `3072×1806` (escala `0.8`) e `3840×2160` |
+| SVG 4K | `3840×2160`, `≤ 2 MB`, 9 camadas, boxes PV/status vazios `#F2F4F6` (`data-pi-vision-slot`) |
+| PNG Lossless RGB8 | `3072×1806` (escala uniforme `0.8`, ancorada no topo + 78 px de margem inferior) e `3840×2160` |
 | JPG Alta Qualidade RGB8 | `3072×1806` e `3840×2160` (Q=96) |
 
-A exportação roda fora da thread da interface com barra de progresso em tempo real. Ao abrir o fundo no AVEVA PI Vision, posicione os objetos *Value* / *Multistate* sobre as caixas vazias `#F2F4F6` usando o arquivo `*_overlay_map.json` como referência.
+A exportação roda fora da thread da interface com barra de progresso em tempo real e reporta colisões residuais, conflitos de entidade ou extração parcial (quando aplicável). Caso configure um endpoint **VLM** opcional, o aplicativo exige **consentimento explícito** exibindo o URL de destino e os dados transmitidos (recortes PNG e dicas de texto vetorial), aceitando apenas endpoints `https://` remotos ou `localhost`/`127.0.0.1` locais. Ao abrir o fundo no AVEVA PI Vision, posicione os objetos *Value* / *Multistate* sobre as caixas vazias `#F2F4F6` usando o arquivo `*_overlay_map.json` como referência.
 
 ## 6. Base de Tags Excel
 
 - Importação inteligente `.xlsx` com detecção automática ou mapeamento manual de colunas (colunas extras são preservadas).
 - Validação automática de consistência de alarmes (`LL < L < H < HH`) e unidade obrigatória para setpoints numéricos.
-- Criação, edição e exclusão de tags (CRUD), download do modelo Excel oficial (`Modelo`), exportação `.xlsx`, desfazer (Undo) e enriquecimento automático do projeto aberto.
+- Modo `Merge` preserva campos já preenchidos quando a planilha recebida contém células vazias; modo `Replace` exige ao menos um registro válido para evitar limpeza acidental da base.
+- Criação, edição e exclusão de tags (CRUD), download do modelo Excel oficial (`Modelo`), exportação `.xlsx` e enriquecimento automático do projeto aberto (com Desfazer disponível para alterações aplicadas ao projeto).
 
 ## 7. Auditoria de Qualidade (Experion PKS / ISA-101)
 
-A aba **Qualidade** e o resumo da Etapa 4 verificam conflitos de unidade (`bar ≠ barg`), órfãos sem função HMI e limites de densidade/boas práticas de tela definidos em `experion_asm_rules.json` (Honeywell Experion PKS / ASM Silver / ISA-101). Trata-se de verificação de apoio à engenharia e não substitui a revisão formal do projeto.
+A aba **Qualidade** exibe conflitos de unidade (`bar ≠ barg`), órfãos sem função HMI e o painel de **Auditoria de Conformidade HMI / ISA-101** com limites definidos em `experion_asm_rules.json` (Honeywell Experion PKS / ASM Silver / ISA-101). Trata-se de verificação de apoio à engenharia e não substitui a revisão formal do projeto.
 
 ## 8. Uso pela linha de comando (`pid-cli`)
 
@@ -114,8 +115,11 @@ cargo run -p pid-cli -- experion \
   --export-png ../out/P-101A_Experion_3072x1806.png \
   --export-jpg ../out/P-101A_Experion_3072x1806.jpg
 
-# Relatório de conferência e rastreabilidade
-cargo run -p pid-cli -- report -m ../out/model.json -o ../out/relatorio.txt
+# Relatório de conferência e rastreabilidade (.txt ou .csv)
+cargo run -p pid-cli -- report -m ../out/model.json -o ../out/relatorio.csv
+
+# Gerar planilha Excel modelo oficial (.xlsx)
+cargo run -p pid-cli -- template-xlsx -o ../templates/base_tags_modelo.xlsx
 ```
 
 ## 9. Solução de problemas

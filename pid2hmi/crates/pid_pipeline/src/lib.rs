@@ -20,12 +20,14 @@ pub use ir::{
     classify_pipe_class, extract_isa_parts, model_from_simple_instruments, normalize_tag_canonical,
     sample_process_pump_model, DisplayMetadata, EquipmentKind, EquipmentNode, FlowElementNode,
     HmiModel, InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, PipeEdge,
-    SignalEdge, SimpleInstrumentInput, ValveKind, ValveNode, ZoneHint, DEMO_PROCESS_PUMP_JSON,
+    SignalEdge, SimpleInstrumentInput, TopologyConfidence, ValveKind, ValveNode, ZoneHint,
+    DEMO_PROCESS_PUMP_JSON,
 };
 pub use stage1_ingest::{ingest_pid_file, IngestConfig, IngestError, IngestResult, TileKind};
 pub use stage2_extract::{
     extract_from_ingest_with_vlm, extract_offline_from_ingest, reconcile_and_validate_models,
-    ExtractError, ExtractionAudit, VlmConfig,
+    sanitize_error_text, sanitize_url_for_log, validate_vlm_endpoint, ExtractError,
+    ExtractionAudit, VlmConfig,
 };
 pub use stage3_layout::{compute_layout, LayoutPlan, Rect};
 pub use stage4_collision::{resolve_collisions, LayoutAudit, OverlapWarning};

@@ -1,0 +1,98 @@
+{
+  "metadata": {
+    "doc_number": "PID-QA-M06",
+    "revision": "A",
+    "title": "PREFILLED REVIEW SYNC MODEL",
+    "primary_tag": "P-701A",
+    "module_code": "UNIT 700",
+    "project_name": "QA VALIDATION PLANT",
+    "equipment_rating": "API 610"
+  },
+  "topology_confidence": "confirmed",
+  "topology_notes": [],
+  "equipment": [
+    {
+      "tag": "P-701A",
+      "label": "TRANSFER PUMP A",
+      "subtitle": "CENTRIFUGAL PUMP",
+      "kind": "centrifugal_pump",
+      "is_primary": true,
+      "nozzles": ["N1-SUCTION", "N2-DISCHARGE"],
+      "zone_hint": "main_process"
+    }
+  ],
+  "nav_packages": [],
+  "valves": [
+    {
+      "tag": "FV-701",
+      "kind": { "type": "control_modulating", "fail_mode": "FC", "size": "4\"" },
+      "line_ref": "4\"-P-70101-A1",
+      "lane_hint": "main",
+      "order": 1
+    }
+  ],
+  "instruments": [
+    {
+      "tag": "PI-701",
+      "transmitter_tag": "PIT-701",
+      "unit": "barg",
+      "alarms": ["PAHH", "PAH", "PAL", "PALL"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "detail_note": "ORIGINAL DISCHARGE PRESSURE",
+      "linked_to": "P-701A",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "TI-702",
+      "transmitter_tag": "TIT-702",
+      "unit": "degC",
+      "alarms": ["TAH", "TAL"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "ORIGINAL DISCHARGE TEMP",
+      "linked_to": "P-701A",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "FIC-701",
+      "transmitter_tag": "FIT-701",
+      "unit": "m3/h",
+      "alarms": ["FAL"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "FLOW CONTROLLER",
+      "linked_to": "P-701A",
+      "attached_to": { "kind": "main_suction" },
+      "controls_valve": "FV-701"
+    },
+    {
+      "tag": "GI-799",
+      "transmitter_tag": "GIT-799",
+      "unit": "bar",
+      "alarms": ["PAH"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "detail_note": "UNMATCHED SEMANTIC NODE TO PRUNE",
+      "linked_to": "P-701A",
+      "attached_to": { "kind": "main_suction" }
+    }
+  ],
+  "flow_elements": [],
+  "connectors": [],
+  "pipes": [
+    {
+      "id": "P701-1",
+      "line_number": "4\"-P-70101-A1",
+      "service_code": "P",
+      "class": "main_process",
+      "from": "INLET",
+      "to": "P-701A:N1-SUCTION",
+      "lane_hint": "main"
+    }
+  ],
+  "control_signals": [
+    { "from_tag": "FIC-701", "to_tag": "FV-701", "label": "FLOW", "is_psd": false }
+  ],
+  "design_specs": []
+}

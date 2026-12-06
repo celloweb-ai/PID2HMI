@@ -389,7 +389,7 @@ pub fn import_xlsx_bytes(
     }
 
     if options.mode == ImportMode::Replace {
-        if parsed_records.is_empty() && !errors.is_empty() {
+        if parsed_records.is_empty() {
             return Err(TagDbError::Validation(
                 "nenhum registro válido encontrado; substituição completa abortada para proteger a base atual"
                     .to_string(),
@@ -405,10 +405,15 @@ pub fn import_xlsx_bytes(
     let mut updated = 0usize;
     let mut inserted_tags = Vec::new();
     let mut updated_tags = Vec::new();
+    let incoming_has_status = status_col.is_some();
 
     for record in parsed_records {
         let tag_label = record.tag.clone();
-        let was_new = db.upsert_validated(record);
+        let was_new = if options.mode == ImportMode::Merge {
+            db.merge_validated(record, incoming_has_status)
+        } else {
+            db.upsert_validated(record)
+        };
         if was_new {
             inserted += 1;
             inserted_tags.push(tag_label);

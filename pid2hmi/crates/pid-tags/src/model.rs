@@ -508,6 +508,50 @@ impl TagDatabase {
         }
     }
 
+    /// Mescla um registro importado preservando campos não vazios já existentes quando a nova
+    /// entrada traz células vazias ou colunas não mapeadas (`ImportMode::Merge`, IMP-08).
+    pub fn merge_validated(&mut self, mut record: TagRecord, incoming_has_status: bool) -> bool {
+        let key = canonical_tag_key(&record.tag);
+        self.register_extra_columns(record.extra_columns.keys().cloned());
+        if let Some(existing) = self.records.get_mut(&key) {
+            if record.description.trim().is_empty() && !existing.description.trim().is_empty() {
+                record.description = existing.description.clone();
+            }
+            if record.engineering_unit.trim().is_empty()
+                && !existing.engineering_unit.trim().is_empty()
+            {
+                record.engineering_unit = existing.engineering_unit.clone();
+            }
+            if record.alarms.ll.is_none() {
+                record.alarms.ll = existing.alarms.ll.clone();
+            }
+            if record.alarms.l.is_none() {
+                record.alarms.l = existing.alarms.l.clone();
+            }
+            if record.alarms.h.is_none() {
+                record.alarms.h = existing.alarms.h.clone();
+            }
+            if record.alarms.hh.is_none() {
+                record.alarms.hh = existing.alarms.hh.clone();
+            }
+            if !incoming_has_status {
+                record.status = existing.status.clone();
+            }
+            let mut merged_extras = existing.extra_columns.clone();
+            for (k, v) in record.extra_columns {
+                if !v.trim().is_empty() || !merged_extras.contains_key(&k) {
+                    merged_extras.insert(k, v);
+                }
+            }
+            record.extra_columns = merged_extras;
+            *existing = record;
+            false
+        } else {
+            self.records.insert(key, record);
+            true
+        }
+    }
+
     /// Remove um tag existente pela chave única.
     pub fn remove(&mut self, tag: &str) -> Result<TagRecord> {
         let key = canonical_tag_key(tag);

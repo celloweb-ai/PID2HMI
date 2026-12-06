@@ -1,0 +1,6 @@
+{
+  "units": [
+    { "canonical": "barg", "aliases": ["bar_shared"] },
+    { "canonical": "bar", "aliases": ["bar_shared"] }
+  ]
+}

@@ -3,28 +3,39 @@
 
 use crate::ir::{
     classify_pipe_class, model_from_simple_instruments, normalize_tag_canonical, HmiModel,
-    SimpleInstrumentInput,
+    PipeClass, SimpleInstrumentInput, TopologyConfidence,
 };
 use crate::stage1_ingest::{IngestResult, RenderedTile, TileKind, VectorMetadataHints};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::task::JoinSet;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
+    #[error("VLM endpoint blocked by security policy: {0}")]
+    EndpointPolicy(String),
     #[error("HTTP request to VLM provider failed: {0}")]
     Http(String),
     #[error("VLM returned invalid JSON payload: {0}")]
     InvalidJson(String),
+    #[error(
+        "Incomplete VLM extraction ({succeeded}/{expected} tiles succeeded; failed: {failed})"
+    )]
+    IncompleteExtraction {
+        succeeded: usize,
+        expected: usize,
+        failed: String,
+    },
     #[error("Tile worker task failed: {0}")]
     TaskJoin(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct VlmConfig {
     /// OpenAI-compatible chat completions endpoint (e.g. `https://api.openai.com/v1/chat/completions`
     /// or `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`).
@@ -33,6 +44,21 @@ pub struct VlmConfig {
     pub model: String,
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
+    /// When `true`, abort extraction with `ExtractError::IncompleteExtraction` if any tile fails.
+    #[serde(default)]
+    pub require_complete_tiles: bool,
+}
+
+impl fmt::Debug for VlmConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VlmConfig")
+            .field("endpoint_url", &sanitize_url_for_log(&self.endpoint_url))
+            .field("api_key", &"[REDACTED]")
+            .field("model", &self.model)
+            .field("timeout_secs", &self.timeout_secs)
+            .field("require_complete_tiles", &self.require_complete_tiles)
+            .finish()
+    }
 }
 
 fn default_timeout_secs() -> u64 {
@@ -43,8 +69,153 @@ fn default_timeout_secs() -> u64 {
 pub struct ExtractionAudit {
     pub used_vlm: bool,
     pub tiles_processed: usize,
+    #[serde(default)]
+    pub tiles_expected: usize,
+    #[serde(default)]
+    pub failed_tiles: Vec<String>,
+    #[serde(default)]
+    pub is_complete: bool,
     pub deduplicated_entities: usize,
+    #[serde(default)]
+    pub entity_conflicts: Vec<String>,
     pub topology_warnings: Vec<String>,
+}
+
+/// Validates a VLM endpoint URL against transport and SSRF guardrails:
+/// - Must use `https://` for remote endpoints (`http://` allowed only for loopback localhost/127.0.0.1/[::1]).
+/// - Rejects cloud metadata hosts (`169.254.169.254`, `metadata.google.internal`) and invalid schemes.
+pub fn validate_vlm_endpoint(endpoint_url: &str) -> Result<(), ExtractError> {
+    let trimmed = endpoint_url.trim();
+    if trimmed.is_empty() {
+        return Err(ExtractError::EndpointPolicy(
+            "endpoint_url vazio".to_string(),
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let (is_https, rest) = if let Some(r) = lower.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err(ExtractError::EndpointPolicy(
+            "apenas esquemas https:// (ou http:// em localhost) são permitidos".to_string(),
+        ));
+    };
+
+    let authority = rest.split('/').next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('[')
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+
+    if host.is_empty() {
+        return Err(ExtractError::EndpointPolicy(
+            "host ausente no endpoint VLM".to_string(),
+        ));
+    }
+
+    if host == "169.254.169.254"
+        || host == "metadata.google.internal"
+        || host == "metadata.goog"
+        || host.starts_with("169.254.")
+    {
+        return Err(ExtractError::EndpointPolicy(
+            "acesso a endereço de metadados de nuvem bloqueado".to_string(),
+        ));
+    }
+
+    let is_loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
+    if !is_https && !is_loopback {
+        return Err(ExtractError::EndpointPolicy(
+            "endpoint remoto exige HTTPS (http:// permitido apenas para localhost/127.0.0.1)"
+                .to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+/// Strips query strings and credentials from a URL for safe logging.
+pub fn sanitize_url_for_log(url: &str) -> String {
+    let without_query = url.split('?').next().unwrap_or(url);
+    if let Some((scheme, rest)) = without_query.split_once("://") {
+        let cleaned_rest = if let Some((_, after_at)) = rest.split_once('@') {
+            after_at
+        } else {
+            rest
+        };
+        format!("{scheme}://{cleaned_rest}")
+    } else {
+        without_query.to_string()
+    }
+}
+
+/// Sanitizes error strings before returning or logging so API keys, bearer tokens,
+/// query secrets, and raw P&ID/HTTP payloads are never leaked.
+pub fn sanitize_error_text(raw: &str, api_key: &str) -> String {
+    let mut s = raw.to_string();
+    let key = api_key.trim();
+    if !key.is_empty() {
+        s = s.replace(key, "[REDACTED]");
+    }
+    // Redact Bearer tokens and sk-* / ghp_* / AIza* style secrets
+    let mut out = String::with_capacity(s.len());
+    let mut word = String::new();
+    let flush_word = |w: &mut String, dst: &mut String, prev_was_bearer: &mut bool| {
+        if w.is_empty() {
+            return;
+        }
+        let low = w.to_ascii_lowercase();
+        if *prev_was_bearer {
+            dst.push_str("[REDACTED]");
+            *prev_was_bearer = false;
+        } else if low == "bearer" {
+            dst.push_str("Bearer");
+            *prev_was_bearer = true;
+        } else if low.starts_with("sk-")
+            || low.starts_with("aiza")
+            || low.starts_with("ghp_")
+            || low.starts_with("xoxb-")
+            || low.contains("api_key=")
+            || low.contains("apikey=")
+            || low.contains("token=")
+            || low.contains("key=")
+        {
+            if let Some((prefix, _)) = w.split_once('?') {
+                dst.push_str(prefix);
+                dst.push_str("?[REDACTED]");
+            } else {
+                dst.push_str("[REDACTED]");
+            }
+        } else {
+            dst.push_str(w);
+        }
+        w.clear();
+    };
+    let mut prev_bearer = false;
+    for c in s.chars() {
+        if c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | '}' | '{') {
+            flush_word(&mut word, &mut out, &mut prev_bearer);
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    flush_word(&mut word, &mut out, &mut prev_bearer);
+    // Keep error concise so full payloads are never dumped
+    const MAX_LEN: usize = 240;
+    if out.chars().count() > MAX_LEN {
+        let truncated: String = out.chars().take(MAX_LEN).collect();
+        format!("{truncated}… [redacted/truncated]")
+    } else {
+        out
+    }
 }
 
 /// System prompt enforcing strict `HmiModel` JSON output and explicit P&ID noise removal.
@@ -115,26 +286,40 @@ async fn extract_single_tile(
         .json(&payload)
         .send()
         .await
-        .map_err(|e| ExtractError::Http(e.to_string()))?;
+        .map_err(|e| ExtractError::Http(sanitize_error_text(&e.to_string(), &cfg.api_key)))?;
 
     if !resp.status().is_success() {
         let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(ExtractError::Http(format!("HTTP {status}: {body}")));
+        // Do NOT embed raw response body (may echo credentials, headers, or confidential fragments)
+        let _body_len = resp.text().await.map(|b| b.len()).unwrap_or(0);
+        return Err(ExtractError::Http(format!(
+            "HTTP {status} from {} (response body omitted for security)",
+            sanitize_url_for_log(&cfg.endpoint_url)
+        )));
     }
 
-    let raw: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| ExtractError::InvalidJson(e.to_string()))?;
+    let raw: serde_json::Value = resp.json().await.map_err(|e| {
+        ExtractError::InvalidJson(sanitize_error_text(&e.to_string(), &cfg.api_key))
+    })?;
     let content = raw
         .pointer("/choices/0/message/content")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ExtractError::InvalidJson("Missing choices[0].message.content".into()))?;
 
     let cleaned_json = strip_markdown_fences(content);
-    let partial: HmiModel = serde_json::from_str(cleaned_json)
-        .map_err(|e| ExtractError::InvalidJson(format!("{e}: {cleaned_json}")))?;
+    if cleaned_json.is_empty() {
+        return Err(ExtractError::InvalidJson(
+            "Empty JSON content returned by VLM".into(),
+        ));
+    }
+    let partial: HmiModel = serde_json::from_str(cleaned_json).map_err(|e| {
+        // Do NOT include raw cleaned_json (may contain confidential P&ID data)
+        ExtractError::InvalidJson(format!(
+            "JSON schema parse error at line {}, column {} (payload omitted)",
+            e.line(),
+            e.column()
+        ))
+    })?;
     Ok((tile.kind, partial))
 }
 
@@ -150,24 +335,35 @@ fn strip_markdown_fences(s: &str) -> &str {
 }
 
 /// Runs parallel VLM extraction across all tiles via `tokio::task::JoinSet`, then reconciles,
-/// deduplicates by canonical tag, and validates topology. Tolerates partial tile failures as long
-/// as at least one tile succeeds (recording any failed tiles in `topology_warnings`).
+/// deduplicates deterministically, detects conflicts, and validates topology.
 pub async fn extract_from_ingest_with_vlm(
     ingest: &IngestResult,
     cfg: &VlmConfig,
     fallback_title: &str,
 ) -> Result<(HmiModel, ExtractionAudit), ExtractError> {
-    if ingest.tiles.is_empty()
-        || cfg.api_key.trim().is_empty()
-        || cfg.endpoint_url.trim().is_empty()
-    {
+    if cfg.api_key.trim().is_empty() || cfg.endpoint_url.trim().is_empty() {
         return Ok(extract_offline_from_ingest(ingest, fallback_title));
     }
 
+    validate_vlm_endpoint(&cfg.endpoint_url)?;
+
+    if ingest.tiles.is_empty() {
+        let (mut model, mut audit) = extract_offline_from_ingest(ingest, fallback_title);
+        audit.topology_warnings.push(
+            "VLM solicitado, porém nenhum tile raster foi gerado na ingestão (ex.: PDFium indisponível); fallback offline aplicado."
+                .to_string(),
+        );
+        model.topology_notes.push(
+            "Fallback offline aplicado: nenhum tile raster disponível para extração VLM."
+                .to_string(),
+        );
+        return Ok((model, audit));
+    }
+
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(cfg.timeout_secs.max(15)))
+        .timeout(Duration::from_secs(cfg.timeout_secs.max(5)))
         .build()
-        .map_err(|e| ExtractError::Http(e.to_string()))?;
+        .map_err(|e| ExtractError::Http(sanitize_error_text(&e.to_string(), &cfg.api_key)))?;
 
     let hints_summary = format!(
         "doc={:?}, rev={:?}, module={:?}, sample_tags={:?}",
@@ -177,6 +373,7 @@ pub async fn extract_from_ingest_with_vlm(
         &ingest.hints.detected_tags[..ingest.hints.detected_tags.len().min(30)]
     );
 
+    let tiles_expected = ingest.tiles.len();
     let mut set = JoinSet::new();
     for tile in ingest.tiles.iter().cloned() {
         let c = client.clone();
@@ -190,22 +387,32 @@ pub async fn extract_from_ingest_with_vlm(
 
     let mut partials: Vec<(TileKind, HmiModel)> = Vec::new();
     let mut tile_errors: Vec<String> = Vec::new();
+    let mut failed_tiles: Vec<String> = Vec::new();
     let mut last_err: Option<ExtractError> = None;
 
     while let Some(res) = set.join_next().await {
         match res {
             Ok((_kind, Ok(pair))) => partials.push(pair),
             Ok((kind, Err(err))) => {
-                tile_errors.push(format!("Tile {} failed: {err}", kind.name()));
+                failed_tiles.push(kind.name().to_string());
+                tile_errors.push(format!(
+                    "Tile {} failed: {}",
+                    kind.name(),
+                    sanitize_error_text(&err.to_string(), &cfg.api_key)
+                ));
                 last_err = Some(err);
             }
             Err(join_err) => {
                 let err = ExtractError::TaskJoin(join_err.to_string());
+                failed_tiles.push("unknown_task".to_string());
                 tile_errors.push(format!("Tile task failed: {err}"));
                 last_err = Some(err);
             }
         }
     }
+
+    failed_tiles.sort();
+    tile_errors.sort();
 
     if partials.is_empty() {
         return Err(last_err.unwrap_or_else(|| {
@@ -214,10 +421,33 @@ pub async fn extract_from_ingest_with_vlm(
     }
 
     let tiles_ok = partials.len();
-    let (model, mut audit) = reconcile_and_validate_models(partials, &ingest.hints, fallback_title);
+    if cfg.require_complete_tiles && !failed_tiles.is_empty() {
+        return Err(ExtractError::IncompleteExtraction {
+            succeeded: tiles_ok,
+            expected: tiles_expected,
+            failed: failed_tiles.join(", "),
+        });
+    }
+
+    let (mut model, mut audit) =
+        reconcile_and_validate_models(partials, &ingest.hints, fallback_title);
     audit.used_vlm = true;
     audit.tiles_processed = tiles_ok;
+    audit.tiles_expected = tiles_expected;
+    audit.is_complete = failed_tiles.is_empty() && tiles_ok == tiles_expected;
+    audit.failed_tiles = failed_tiles.clone();
     audit.topology_warnings.extend(tile_errors);
+
+    if audit.is_complete {
+        model.topology_confidence = TopologyConfidence::Confirmed;
+    } else {
+        model.topology_confidence = TopologyConfidence::Partial;
+        model.topology_notes.push(format!(
+            "Extração VLM parcial ({tiles_ok}/{tiles_expected} tiles): regiões incompletas em [{}].",
+            failed_tiles.join(", ")
+        ));
+    }
+
     Ok((model, audit))
 }
 
@@ -228,20 +458,37 @@ fn tile_sort_rank(kind: TileKind) -> usize {
         .unwrap_or(usize::MAX)
 }
 
+fn norm_endpoint(s: &str) -> String {
+    normalize_tag_canonical(s)
+}
+
 /// Reconciles partial `HmiModel` outputs from overlapping tiles:
-/// 1. Sorts tiles deterministically by `TileKind::ALL` order.
-/// 2. Deduplicates entities by canonical normalized tag (preferring more complete/central entries).
-/// 3. Validates topology (`controls_valve` -> existing `ValveNode`, auto-classifies `PipeClass`).
-/// 4. Fills missing metadata strictly from native vector PDF text hints (never injecting foreign project data).
+/// 1. Sorts tiles deterministically by `TileKind::ALL` order (with deterministic tie-breaking).
+/// 2. Deduplicates entities by canonical normalized key, detecting and recording attribute conflicts.
+/// 3. Preserves multi-segment pipes with the same line number and distinct unnumbered pipes.
+/// 4. Validates topology (`controls_valve` -> existing `ValveNode`).
+/// 5. Fills missing metadata strictly from native vector PDF text hints (never injecting foreign data).
 pub fn reconcile_and_validate_models(
     mut partials: Vec<(TileKind, HmiModel)>,
     hints: &VectorMetadataHints,
     fallback_title: &str,
 ) -> (HmiModel, ExtractionAudit) {
-    partials.sort_by_key(|(k, _)| tile_sort_rank(*k));
+    partials.sort_by(|(ka, ma), (kb, mb)| {
+        tile_sort_rank(*ka)
+            .cmp(&tile_sort_rank(*kb))
+            .then_with(|| ma.metadata.doc_number.cmp(&mb.metadata.doc_number))
+            .then_with(|| ma.instruments.len().cmp(&mb.instruments.len()))
+            .then_with(|| ma.pipes.len().cmp(&mb.pipes.len()))
+    });
 
-    let mut merged = HmiModel::default();
-    let mut audit = ExtractionAudit::default();
+    let mut merged = HmiModel {
+        topology_confidence: TopologyConfidence::Confirmed,
+        ..Default::default()
+    };
+    let mut audit = ExtractionAudit {
+        is_complete: true,
+        ..Default::default()
+    };
 
     let mut eq_map: HashMap<String, usize> = HashMap::new();
     let mut nav_map: HashMap<String, usize> = HashMap::new();
@@ -251,6 +498,8 @@ pub fn reconcile_and_validate_models(
     let mut conn_seen: HashSet<String> = HashSet::new();
     let mut pipe_seen: HashSet<String> = HashSet::new();
     let mut sig_seen: HashSet<(String, String)> = HashSet::new();
+    let mut anonymous_pipe_seq: usize = 0;
+    let mut anonymous_conn_seq: usize = 0;
 
     for (tile_kind, part) in partials {
         // Prioritize TitleBlock / Header tiles for metadata
@@ -298,8 +547,39 @@ pub fn reconcile_and_validate_models(
             }
             if let Some(&idx) = eq_map.get(&eq.tag) {
                 audit.deduplicated_entities += 1;
-                if merged.equipment[idx].subtitle.is_empty() && !eq.subtitle.is_empty() {
-                    merged.equipment[idx].subtitle = eq.subtitle;
+                let existing = &mut merged.equipment[idx];
+                if existing.subtitle.is_empty() && !eq.subtitle.is_empty() {
+                    existing.subtitle = eq.subtitle.clone();
+                }
+                if existing.kind != eq.kind {
+                    let msg = format!(
+                        "CONFLICT[{}]: equipment.kind '{:?}' vs '{:?}' ({})",
+                        eq.tag,
+                        existing.kind,
+                        eq.kind,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
+                }
+                if !existing.label.is_empty()
+                    && !eq.label.is_empty()
+                    && !existing.label.eq_ignore_ascii_case(&eq.label)
+                {
+                    let msg = format!(
+                        "CONFLICT[{}]: equipment.label '{}' vs '{}' ({})",
+                        eq.tag,
+                        existing.label,
+                        eq.label,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
+                }
+                for n in eq.nozzles {
+                    if !existing.nozzles.iter().any(|en| en == &n) {
+                        existing.nozzles.push(n);
+                    }
                 }
             } else {
                 eq_map.insert(eq.tag.clone(), merged.equipment.len());
@@ -312,8 +592,21 @@ pub fn reconcile_and_validate_models(
             if nav.tag.is_empty() {
                 continue;
             }
-            if nav_map.contains_key(&nav.tag) {
+            if let Some(&idx) = nav_map.get(&nav.tag) {
                 audit.deduplicated_entities += 1;
+                let existing = &mut merged.nav_packages[idx];
+                if existing.is_psd != nav.is_psd {
+                    let msg = format!(
+                        "CONFLICT[{}]: nav_package.is_psd {} vs {} ({})",
+                        nav.tag,
+                        existing.is_psd,
+                        nav.is_psd,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
+                    existing.is_psd |= nav.is_psd;
+                }
             } else {
                 nav_map.insert(nav.tag.clone(), merged.nav_packages.len());
                 merged.nav_packages.push(nav);
@@ -327,8 +620,31 @@ pub fn reconcile_and_validate_models(
             }
             if let Some(&idx) = valve_map.get(&v.tag) {
                 audit.deduplicated_entities += 1;
-                if merged.valves[idx].spec_break.is_none() && v.spec_break.is_some() {
-                    merged.valves[idx].spec_break = v.spec_break;
+                let existing = &mut merged.valves[idx];
+                if existing.spec_break.is_none() && v.spec_break.is_some() {
+                    existing.spec_break = v.spec_break.clone();
+                }
+                if existing.kind != v.kind {
+                    let msg = format!(
+                        "CONFLICT[{}]: valve.kind '{:?}' vs '{:?}' ({})",
+                        v.tag,
+                        existing.kind,
+                        v.kind,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
+                }
+                if existing.lane_hint != v.lane_hint {
+                    let msg = format!(
+                        "CONFLICT[{}]: valve.lane_hint '{:?}' vs '{:?}' ({})",
+                        v.tag,
+                        existing.lane_hint,
+                        v.lane_hint,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
                 }
             } else {
                 valve_map.insert(v.tag.clone(), merged.valves.len());
@@ -346,15 +662,76 @@ pub fn reconcile_and_validate_models(
             }
             if let Some(&idx) = inst_map.get(&inst.tag) {
                 audit.deduplicated_entities += 1;
-                if merged.instruments[idx].unit.is_empty() && !inst.unit.is_empty() {
-                    merged.instruments[idx].unit = inst.unit;
-                }
-                if merged.instruments[idx].alarms.is_empty() && !inst.alarms.is_empty() {
-                    merged.instruments[idx].alarms = inst.alarms;
-                }
-                if merged.instruments[idx].controls_valve.is_none() && inst.controls_valve.is_some()
+                let existing = &mut merged.instruments[idx];
+
+                // Unit: backfill if empty, record conflict if differing non-empty values
+                if existing.unit.is_empty() && !inst.unit.is_empty() {
+                    existing.unit = inst.unit.clone();
+                } else if !existing.unit.is_empty()
+                    && !inst.unit.is_empty()
+                    && existing.unit.trim() != inst.unit.trim()
                 {
-                    merged.instruments[idx].controls_valve = inst.controls_valve;
+                    let msg = format!(
+                        "CONFLICT[{}]: instrument.unit '{}' vs '{}' ({})",
+                        inst.tag,
+                        existing.unit,
+                        inst.unit,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
+                }
+
+                // Alarms: union missing alarms, record difference if non-empty sets diverge
+                if existing.alarms.is_empty() && !inst.alarms.is_empty() {
+                    existing.alarms = inst.alarms.clone();
+                } else if !inst.alarms.is_empty() && existing.alarms != inst.alarms {
+                    let msg = format!(
+                        "CONFLICT[{}]: instrument.alarms {:?} vs {:?} ({})",
+                        inst.tag,
+                        existing.alarms,
+                        inst.alarms,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
+                    for al in inst.alarms {
+                        if !existing.alarms.iter().any(|e| e == &al) {
+                            existing.alarms.push(al);
+                        }
+                    }
+                }
+
+                // Safety PSD flag: conservative OR + explicit conflict record
+                if existing.is_psd != inst.is_psd {
+                    let msg = format!(
+                        "CONFLICT[{}]: instrument.is_psd {} vs {} ({})",
+                        inst.tag,
+                        existing.is_psd,
+                        inst.is_psd,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
+                    existing.is_psd |= inst.is_psd;
+                }
+
+                // Controlled valve: backfill or record conflict
+                if existing.controls_valve.is_none() && inst.controls_valve.is_some() {
+                    existing.controls_valve = inst.controls_valve.clone();
+                } else if let (Some(a), Some(b)) = (&existing.controls_valve, &inst.controls_valve)
+                {
+                    if a != b {
+                        let msg = format!(
+                            "CONFLICT[{}]: instrument.controls_valve '{}' vs '{}' ({})",
+                            inst.tag,
+                            a,
+                            b,
+                            tile_kind.name()
+                        );
+                        audit.entity_conflicts.push(msg.clone());
+                        audit.topology_warnings.push(msg);
+                    }
                 }
             } else {
                 inst_map.insert(inst.tag.clone(), merged.instruments.len());
@@ -367,8 +744,23 @@ pub fn reconcile_and_validate_models(
             if fe.tag.is_empty() {
                 continue;
             }
-            if fe_map.contains_key(&fe.tag) {
+            if let Some(&idx) = fe_map.get(&fe.tag) {
                 audit.deduplicated_entities += 1;
+                let existing = &merged.flow_elements[idx];
+                if existing.line_ref != fe.line_ref
+                    && !existing.line_ref.is_empty()
+                    && !fe.line_ref.is_empty()
+                {
+                    let msg = format!(
+                        "CONFLICT[{}]: flow_element.line_ref '{}' vs '{}' ({})",
+                        fe.tag,
+                        existing.line_ref,
+                        fe.line_ref,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg);
+                }
             } else {
                 fe_map.insert(fe.tag.clone(), merged.flow_elements.len());
                 merged.flow_elements.push(fe);
@@ -376,13 +768,21 @@ pub fn reconcile_and_validate_models(
         }
 
         for mut conn in part.connectors {
-            let key = format!(
-                "{:?}|{}|{}",
-                conn.direction,
-                normalize_tag_canonical(&conn.line_number),
-                conn.sheet_ref.trim()
-            );
-            conn.pipe_class = classify_pipe_class(&conn.line_number, "", &conn.title);
+            let norm_line = normalize_tag_canonical(&conn.line_number);
+            let norm_sheet = conn.sheet_ref.trim().to_ascii_uppercase();
+            let norm_title = conn.title.trim().to_ascii_uppercase();
+            let key = if norm_line.is_empty() && norm_sheet.is_empty() && norm_title.is_empty() {
+                anonymous_conn_seq += 1;
+                format!("ANON_CONN|{anonymous_conn_seq}")
+            } else {
+                format!(
+                    "{:?}|{norm_line}|{norm_sheet}|{norm_title}|{:?}",
+                    conn.direction, conn.lane_hint
+                )
+            };
+            if conn.pipe_class == PipeClass::MainProcess {
+                conn.pipe_class = classify_pipe_class(&conn.line_number, "", &conn.title);
+            }
             if conn_seen.insert(key) {
                 merged.connectors.push(conn);
             } else {
@@ -391,8 +791,44 @@ pub fn reconcile_and_validate_models(
         }
 
         for mut pipe in part.pipes {
-            let key = normalize_tag_canonical(&pipe.line_number);
-            pipe.class = classify_pipe_class(&pipe.line_number, &pipe.service_code, &pipe.to);
+            let norm_line = normalize_tag_canonical(&pipe.line_number);
+            let norm_from = norm_endpoint(&pipe.from);
+            let norm_to = norm_endpoint(&pipe.to);
+            let norm_id = normalize_tag_canonical(&pipe.id);
+
+            // Composite deduplication key:
+            // - Preserves legitimate multi-segment branches sharing a line_number (different from/to/lane).
+            // - Prevents empty-key collisions across unnumbered pipes.
+            // - Still deduplicates identical edges reported by overlapping tiles.
+            let key = if !norm_line.is_empty() {
+                if norm_from.is_empty() && norm_to.is_empty() {
+                    if !norm_id.is_empty() {
+                        format!("LINE_ID|{norm_line}|{norm_id}|{:?}", pipe.lane_hint)
+                    } else {
+                        format!("LINE_ONLY|{norm_line}|{:?}", pipe.lane_hint)
+                    }
+                } else {
+                    format!(
+                        "LINE_EDGE|{norm_line}|{norm_from}|{norm_to}|{:?}",
+                        pipe.lane_hint
+                    )
+                }
+            } else if !norm_from.is_empty() || !norm_to.is_empty() {
+                format!("UNNUM_EDGE|{norm_from}|{norm_to}|{:?}", pipe.lane_hint)
+            } else if !norm_id.is_empty() {
+                format!("UNNUM_ID|{norm_id}|{:?}", pipe.lane_hint)
+            } else {
+                anonymous_pipe_seq += 1;
+                format!("ANON_PIPE|{anonymous_pipe_seq}")
+            };
+
+            if pipe.class == PipeClass::MainProcess
+                && (!pipe.line_number.is_empty()
+                    || !pipe.service_code.is_empty()
+                    || !pipe.to.is_empty())
+            {
+                pipe.class = classify_pipe_class(&pipe.line_number, &pipe.service_code, &pipe.to);
+            }
             if pipe_seen.insert(key) {
                 merged.pipes.push(pipe);
             } else {
@@ -460,6 +896,8 @@ pub fn reconcile_and_validate_models(
 }
 
 /// Deterministic offline extraction fallback when no VLM API key is configured.
+/// Explicitly marks topology as `TopologyConfidence::Inferred` so synthesized connections
+/// are never presented as confirmed P&ID graph connectivity.
 pub fn extract_offline_from_ingest(
     ingest: &IngestResult,
     fallback_title: &str,
@@ -488,12 +926,20 @@ pub fn extract_offline_from_ingest(
     if let Some(mod_code) = &ingest.hints.module_code {
         model.metadata.module_code = mod_code.clone();
     }
+    model.topology_confidence = TopologyConfidence::Inferred;
 
     let audit = ExtractionAudit {
         used_vlm: false,
-        tiles_processed: ingest.tiles.len(),
+        tiles_processed: 0,
+        tiles_expected: ingest.tiles.len(),
+        failed_tiles: Vec::new(),
+        is_complete: false,
         deduplicated_entities: 0,
-        topology_warnings: Vec::new(),
+        entity_conflicts: Vec::new(),
+        topology_warnings: vec![
+            "Modo offline sem grafo de conectividade vetorial: tubulações, conectores e malhas foram inferidos heuristicamente a partir da lista de tags — validação de engenharia obrigatória."
+                .to_string(),
+        ],
     };
     (model, audit)
 }

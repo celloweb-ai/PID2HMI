@@ -21,7 +21,7 @@
 
 ## Visão geral
 
-O PID2HMI lê P&IDs de processo, extrai tags e equipamentos ISA-5.1 preservando coordenadas espaciais, cruza com a base de tags do projeto, permite revisão humana e adição manual de tags, e gera **fundos de tela estáticos Honeywell Experion PKS 4K / ASM Silver (`#C0C0C0`)** 100% compatíveis com **AVEVA PI Vision** — com **boxes internos vazios (`#F2F4F6`)** e mapa de coordenadas (`*_overlay_map.json`) para posicionamento manual das variáveis numéricas vivas no PI Vision.
+O PID2HMI lê P&IDs de processo, extrai tags e equipamentos ISA-5.1 preservando coordenadas espaciais, cruza com a base de tags do projeto, permite revisão humana e adição manual de tags, e gera **fundos de tela estáticos Honeywell Experion PKS 4K / ASM Silver (`#C0C0C0`)** projetados para **AVEVA PI Vision** — com **boxes internos vazios (`#F2F4F6`, `data-pi-vision-slot`)** e mapa de coordenadas (`*_overlay_map.json`) para posicionamento manual das variáveis numéricas e de status no PI Vision.
 
 - **Entradas:** DXF/DWG, PDF vetorial ou híbrido (inclui anotações AutoCAD SHX) e imagens escaneadas (PNG, JPG, TIFF, BMP, WebP com OCR offline).
 - **Dados de apoio:** Base de Tags Excel (`.xlsx`), Registro HMI (`.csv`), Catálogo de Unidades (`.json`), Modelo Semântico (`HmiModel` `.json`) e regras **Experion PKS / ASM Silver / ISA-101** (`experion_asm_rules.json`).
@@ -31,12 +31,12 @@ O PID2HMI lê P&IDs de processo, extrai tags e equipamentos ISA-5.1 preservando 
 ## Principais recursos
 
 - Fluxo guiado em quatro passos: **1. Importar P&ID → 2. Revisar tags → 3. Prévia e Experion 4K → 4. Exportar PI Vision**.
-- Revisão humana obrigatória, com decisão por item (`aceito`, `pendente` ou `rejeitado`), edição inline e botão **+ Adicionar Tag**.
-- Base de Tags Excel (`.xlsx`) com mapeamento de colunas, edição CRUD, desfazer (Undo) e auditoria **Experion PKS / ISA-101**.
+- Revisão humana assistida, com decisão por item (`aceito`, `pendente` ou `rejeitado`), edição inline (função, unidade, descrição e limites de alarme `LL/L/H/HH`) e botão **+ Adicionar Tag**.
+- Base de Tags Excel (`.xlsx`) com mapeamento de colunas, edição CRUD, proteção contra sobrescrita por células vazias (`Merge`) e contra limpeza acidental em `Replace`, e auditoria **Experion PKS / ISA-101**.
 - OCR offline: `Windows.Media.Ocr` (Windows 10/11), `oar-ocr` (PP-OCRv5, opcional) e `tesseract` (Linux/macOS).
-- Prévia sobreposta ao documento original + prévia **Experion 4K** ao vivo com guias PI Vision (`3072×1806`), painel copiável **Boxes PI Vision** (CSV/JSON) e auditor de 0 colisões.
+- Prévia sobreposta ao documento original + prévia **Experion 4K** ao vivo com guias PI Vision (`3072×1806`), painel copiável **Boxes PI Vision** (CSV/JSON) e auditoria de colisões residuais por exportação.
 - Interface bilíngue (**pt-BR** e **en-US**) e temas claro e escuro.
-- Processamento fora da thread da interface; tudo roda 100% localmente, sem servidor de upload.
+- Processamento local por padrão (com Desfazer de importação de projeto); extração VLM externa é estritamente opcional e requer consentimento explícito mostrando o endpoint de destino e os dados transmitidos.
 
 ## Modelos prontos para importação (`templates/`)
 
@@ -46,7 +46,7 @@ Consulte [`templates/README.md`](templates/README.md) para detalhes e regras de 
 - [`templates/catalogo_unidades_modelo.json`](templates/catalogo_unidades_modelo.json) — Catálogo canônico de unidades e aliases (`bar ≠ barg`)
 - [`templates/modelo_sinotico_experion.json`](templates/modelo_sinotico_experion.json) — Modelo semântico `HmiModel` completo (`P-101A`)
 - [`templates/base_tags_modelo.json`](templates/base_tags_modelo.json) — Snapshot JSON da Base de Tags (`TagDatabase`)
-- [`templates/base_tags_modelo.xlsx`](templates/base_tags_modelo.xlsx) — Planilha Excel oficial (abas `Lista de Tags` e `Instruções`)
+- [`templates/base_tags_modelo.xlsx`](templates/base_tags_modelo.xlsx) — Planilha Excel oficial (abas `Lista de Tags` e `Instruções`, regenerável via `templates/generate_excel_template.sh`)
 - [`templates/pid_processo_modelo.dxf`](templates/pid_processo_modelo.dxf) — P&ID vetorial de processo em AutoCAD DXF
 
 ## Aplicações
@@ -54,19 +54,19 @@ Consulte [`templates/README.md`](templates/README.md) para detalhes e regras de 
 | Componente | Tecnologia | Versão | Uso |
 |---|---|---|---|
 | `apps/pid-desktop` | Tauri v2 + React 19 + Rust | `v0.8.0` | App desktop principal, instaladores Windows (NSIS `.exe`, WiX `.msi`, ZIP portátil) |
-| `pid-cli` | Rust + `clap` | `v0.2.0` | Automação em linha de comando: `parse`, `experion`, `report` |
+| `pid-cli` | Rust + `clap` | `v0.2.0` | Automação em linha de comando: `parse`, `experion`, `report`, `template-xlsx` |
 
 ## Formatos de saída (Exclusivo AVEVA PI Vision)
 
 | Saída | Especificação | Disponível em |
 |---|---|---|
 | Pacote completo `.zip` | SVG 4K (`≤ 2 MB`, 9 camadas) + PNG & JPG (`3840×2160` e `3072×1806`) + `*_overlay_map.json` | `pid-desktop`, `pid-cli` |
-| SVG 4K vetorial | `3840×2160`, fundo `#C0C0C0`, `≤ 2 MB`, caixas PV/status vazias `#F2F4F6`, 0 colisões | `pid-desktop`, `pid-cli` |
-| PNG Lossless RGB8 | `3072×1806` (escala `0.8` PI Vision) e `3840×2160` via `resvg`/`tiny-skia` | `pid-desktop`, `pid-cli` |
+| SVG 4K vetorial | `3840×2160`, fundo `#C0C0C0`, `≤ 2 MB`, caixas PV/status vazias `#F2F4F6`, auditoria de colisões | `pid-desktop`, `pid-cli` |
+| PNG Lossless RGB8 | `3072×1806` (escala `0.8` ancorada no topo + 78 px margem inferior) e `3840×2160` via `resvg`/`tiny-skia` | `pid-desktop`, `pid-cli` |
 | JPG Alta Qualidade RGB8 | `3072×1806` e `3840×2160` (Q=96, sRGB sem canal alfa) | `pid-desktop`, `pid-cli` |
 | Relatório de conferência | `CSV` + `TXT` (cobertura e rastreabilidade) | `pid-cli` |
 
-Gerar o arquivo não significa que ele foi importado, validado ou comissionado na plataforma de destino.
+Gerar o arquivo não significa que ele foi importado, validado ou comissionado na plataforma de destino. Consulte os relatórios rastreáveis de QA em [`docs/qa/`](docs/qa/TEST_PLAN.md).
 
 ## Pipeline
 
@@ -79,7 +79,7 @@ flowchart LR
   B --> C[Tags ISA-5.1 + Coordenadas]
   C --> D[Base Excel / Registro CSV / ISA-5.1]
   D --> E[Revisão humana]
-  E --> F[Layout 4K Experion PKS + 0 Colisões]
+  E --> F[Layout 4K Experion PKS + Auditoria de Colisões]
   F --> H1[SVG 4K ≤ 2 MB]
   F --> H2[PNG 3072×1806 & 4K]
   F --> H3[JPG 3072×1806 & 4K]

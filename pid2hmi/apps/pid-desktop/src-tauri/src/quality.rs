@@ -50,6 +50,7 @@ pub struct QualityReport {
     pub accepted: usize,
     pub rejected: usize,
     pub pending: usize,
+    pub structural_pending_count: usize,
     pub mapped: usize,
     pub registry_loaded: bool,
     pub orphans: Vec<OrphanTag>,
@@ -64,6 +65,7 @@ impl QualityReport {
     pub fn compute(project: &Project, registry: &[Mapping], catalog: &Catalog) -> Self {
         let mut report = Self {
             total: project.instruments.len(),
+            structural_pending_count: crate::export::count_structural_pending_inclusions(project),
             registry_loaded: !registry.is_empty(),
             ..Self::default()
         };

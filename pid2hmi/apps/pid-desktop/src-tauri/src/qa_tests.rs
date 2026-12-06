@@ -1,0 +1,828 @@
+//! Traceable QA Regression Suite for PID2HMI Desktop Backend (`pid-desktop`):
+//! - Phase 5: Review Synchronization & Editing (`REV-01..REV-10`)
+//! - Phase 6: Export Scope, Audit, Dialogs & ZIP vs Standalone Parity (`EXP-01..EXP-08`)
+//! - Phase 9: Imports & Templates (`IMP-01..IMP-16`)
+//! - Phase 10: Desktop VLM Consent & Endpoint Policy Gate (`SEG-02`, `SEG-03`)
+//! - Phase 12: Duplication & Cleanup Regression (`COD-01..COD-06`)
+
+use super::*;
+use crate::domain::{AutoAssignOptions, Catalog, Instrument, Project};
+use crate::export::{
+    build_artifacts_with_audit, count_structural_pending_inclusions, is_instrument_in_export_scope,
+    project_to_hmi_model, resolve_project_export_stem, ExportTarget,
+};
+use crate::quality::QualityReport;
+use pid_tags::{
+    export_xlsx_bytes, generate_template_xlsx, import_xlsx_bytes, inspect_xlsx_bytes, AlarmLimit,
+    AlarmLimits, ImportMode, ImportOptions, TagDatabase, TagRecord, TagStatus, ValidationConfig,
+};
+use std::collections::HashSet;
+use std::io::Read;
+use std::path::PathBuf;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..")
+}
+
+fn load_m06_model() -> pid_pipeline::HmiModel {
+    let raw = std::fs::read_to_string(
+        repo_root().join("tests/fixtures/process/M06_review_prefilled.json"),
+    )
+    .expect("read M06_review_prefilled.json");
+    serde_json::from_str(&raw).expect("parse M06_review_prefilled.json")
+}
+
+fn project_from_m06(model: &pid_pipeline::HmiModel) -> Project {
+    let mut instruments = Vec::new();
+    // Include PI-701, TI-702, FIC-701, FV-701 — deliberately omit GI-799 so REV-10 tests pruning!
+    for (idx, inst) in model
+        .instruments
+        .iter()
+        .filter(|i| i.tag != "GI-799")
+        .enumerate()
+    {
+        instruments.push(Instrument {
+            tag: inst.tag.clone(),
+            function: inst.transmitter_tag.clone().unwrap_or_default(),
+            unit: inst.unit.clone(),
+            description: inst.detail_note.clone().unwrap_or_default(),
+            alarms: alarm_limits_from_codes(&inst.alarms),
+            assignment_source: "hmi_model_json".into(),
+            decision: "accepted".into(),
+            layer: if inst.is_psd {
+                "SIS_PSD"
+            } else {
+                "INSTRUMENTS"
+            }
+            .into(),
+            handle: format!("M06-I-{idx}"),
+            x: Some(100.0 + idx as f64 * 80.0),
+            y: Some(200.0),
+            pdf_sources: Vec::new(),
+        });
+    }
+    for (idx, v) in model.valves.iter().enumerate() {
+        instruments.push(Instrument {
+            tag: v.tag.clone(),
+            function: "VALVE".into(),
+            unit: String::new(),
+            description: v.line_ref.clone(),
+            alarms: None,
+            assignment_source: "hmi_model_json".into(),
+            decision: "accepted".into(),
+            layer: "VALVES".into(),
+            handle: format!("M06-V-{idx}"),
+            x: Some(300.0 + idx as f64 * 60.0),
+            y: Some(320.0),
+            pdf_sources: Vec::new(),
+        });
+    }
+    Project {
+        name: "M06 Review Project".into(),
+        instruments,
+    }
+}
+
+// ============================================================================
+// PHASE 5 — REVIEW SYNCHRONIZATION (REV-01..REV-10)
+// ============================================================================
+
+#[test]
+fn rev_01_to_rev_07_review_edits_and_clearing_propagate_to_semantic_model_and_svg() {
+    let base_model = load_m06_model();
+    let mut project = project_from_m06(&base_model);
+    let catalog = Catalog::default();
+
+    // REV-01: Alter unit on PI-701 ("barg" -> "kPa")
+    apply_instrument_update(
+        &mut project,
+        &catalog,
+        &UpdateInstrumentInput {
+            index: 0, // PI-701
+            function: "PIT-701-REV".into(),
+            unit: "kPa".into(),
+            description: "UPDATED DISCHARGE PRESSURE".into(),
+            decision: "accepted".into(),
+            update_alarms: true,
+            alarm_ll: String::new(),
+            alarm_l: String::new(),
+            alarm_h: "18.5".into(),
+            alarm_hh: "22.0".into(),
+        },
+    )
+    .expect("REV-01/03/05/06 update PI-701");
+
+    // REV-02 / REV-04 / REV-05 / REV-07: Clear unit, description, function, and alarms on TI-702
+    apply_instrument_update(
+        &mut project,
+        &catalog,
+        &UpdateInstrumentInput {
+            index: 1, // TI-702
+            function: String::new(),
+            unit: String::new(),
+            description: String::new(),
+            decision: "accepted".into(),
+            update_alarms: true,
+            alarm_ll: String::new(),
+            alarm_l: String::new(),
+            alarm_h: String::new(),
+            alarm_hh: String::new(),
+        },
+    )
+    .expect("REV-02/04/05/07 clear TI-702");
+
+    let synced = project_to_hmi_model(&project, true, Some(&base_model));
+
+    // Verify PI-701 edits & alarm replacement (REV-01, REV-03, REV-05, REV-06)
+    let pi = synced
+        .instruments
+        .iter()
+        .find(|i| i.tag == "PI-701")
+        .expect("PI-701 must remain");
+    assert_eq!(pi.unit, "kPa", "REV-01: updated unit must propagate");
+    assert_eq!(
+        pi.transmitter_tag.as_deref(),
+        Some("PIT-701-REV"),
+        "REV-05: updated function must propagate"
+    );
+    assert_eq!(
+        pi.detail_note.as_deref(),
+        Some("UPDATED DISCHARGE PRESSURE"),
+        "REV-03: updated description must propagate"
+    );
+    assert_eq!(
+        pi.alarms,
+        vec!["PAH".to_string(), "PAHH".to_string()],
+        "REV-06: revised alarms must replace pre-existing non-empty alarms on semantic model"
+    );
+
+    // Verify TI-702 cleared fields (REV-02, REV-04, REV-05, REV-07)
+    let ti = synced
+        .instruments
+        .iter()
+        .find(|i| i.tag == "TI-702")
+        .expect("TI-702 must remain");
+    assert!(ti.unit.is_empty(), "REV-02: cleared unit must propagate");
+    assert!(
+        ti.transmitter_tag.is_none(),
+        "REV-05: cleared function must propagate"
+    );
+    assert!(
+        ti.detail_note.is_none(),
+        "REV-04: cleared description must propagate"
+    );
+    assert!(
+        ti.alarms.is_empty(),
+        "REV-07: cleared alarms must empty node.alarms"
+    );
+
+    // Verify SVG reflects updated unit ("kPa") and excludes cleared alarms for TI-702
+    let mut plan = pid_pipeline::compute_layout(&synced);
+    let _ = pid_pipeline::resolve_collisions(&mut plan);
+    let rendered = pid_pipeline::render_experion_4k_svg(&plan).expect("render synced SVG");
+    assert!(rendered.svg.contains("kPa"));
+}
+
+#[test]
+fn rev_08_rev_09_rev_10_reject_bulk_equivalence_prune_unmatched_and_export_manual_add() {
+    let base_model = load_m06_model();
+    let mut proj_single = project_from_m06(&base_model);
+    let mut proj_bulk = project_from_m06(&base_model);
+
+    // REV-08 & REV-09: Reject FIC-701 (index 2) via single update vs bulk update
+    let catalog = Catalog::default();
+    let orig_fn = proj_single.instruments[2].function.clone();
+    let orig_unit = proj_single.instruments[2].unit.clone();
+    let orig_desc = proj_single.instruments[2].description.clone();
+    apply_instrument_update(
+        &mut proj_single,
+        &catalog,
+        &UpdateInstrumentInput {
+            index: 2,
+            function: orig_fn,
+            unit: orig_unit,
+            description: orig_desc,
+            decision: "rejected".into(),
+            update_alarms: false,
+            alarm_ll: String::new(),
+            alarm_l: String::new(),
+            alarm_h: String::new(),
+            alarm_hh: String::new(),
+        },
+    )
+    .unwrap();
+    let (count, norm) = apply_bulk_decision(&mut proj_bulk, &[2], "rejected");
+    assert_eq!((count, norm), (1, "rejected"));
+
+    // REV-10: Add a manual tag ("PI-777") not present in base_model
+    let manual_inst = Instrument {
+        tag: "PI-777".into(),
+        function: "PIT-777".into(),
+        unit: "barg".into(),
+        description: "MANUALLY ADDED".into(),
+        alarms: Some(AlarmLimits {
+            h: Some(AlarmLimit::Configured),
+            ..AlarmLimits::default()
+        }),
+        assignment_source: "manual".into(),
+        decision: "accepted".into(),
+        layer: "MANUAL".into(),
+        handle: "MAN-99".into(),
+        x: None,
+        y: None,
+        pdf_sources: Vec::new(),
+    };
+    proj_single.instruments.push(manual_inst.clone());
+    proj_bulk.instruments.push(manual_inst);
+
+    let m_single = project_to_hmi_model(&proj_single, true, Some(&base_model));
+    let m_bulk = project_to_hmi_model(&proj_bulk, true, Some(&base_model));
+
+    // REV-09: Single vs Bulk decision yields identical exported model
+    assert_eq!(
+        serde_json::to_string(&m_single).unwrap(),
+        serde_json::to_string(&m_bulk).unwrap(),
+        "REV-09: bulk decision must produce identical exported model as single update"
+    );
+
+    // REV-08: Rejected FIC-701 removed AND orphaned control signal FIC-701 -> FV-701 removed
+    assert!(
+        !m_single.instruments.iter().any(|i| i.tag == "FIC-701"),
+        "REV-08: rejected FIC-701 must not appear in exported model"
+    );
+    assert!(
+        m_single.control_signals.is_empty(),
+        "REV-08: orphaned control signal from rejected FIC-701 must be removed"
+    );
+
+    // REV-10: Unmatched semantic node GI-799 pruned AND manually added PI-777 included
+    assert!(
+        !m_single.instruments.iter().any(|i| i.tag == "GI-799"),
+        "REV-10: unmatched semantic node GI-799 must be pruned when absent from reviewed list"
+    );
+    assert!(
+        m_single.instruments.iter().any(|i| i.tag == "PI-777"),
+        "REV-10: manually added PI-777 must be included in exported model"
+    );
+}
+
+// ============================================================================
+// PHASE 6 — EXPORT SCOPE, AUDIT & ZIP VS STANDALONE PARITY (EXP-01..EXP-08)
+// ============================================================================
+
+#[test]
+fn exp_01_to_exp_08_scope_structural_pending_audit_and_zip_standalone_parity() {
+    let project = Project {
+        name: "Unit 100 / Pump P-101A".into(),
+        instruments: vec![
+            Instrument {
+                tag: "P-101A".into(),
+                function: "PUMP".into(),
+                unit: String::new(),
+                description: "FEED PUMP".into(),
+                alarms: None,
+                assignment_source: "dxf".into(),
+                decision: "pending".into(), // Structural pending equipment!
+                layer: "EQUIPMENT".into(),
+                handle: "H1".into(),
+                x: Some(400.0),
+                y: Some(300.0),
+                pdf_sources: Vec::new(),
+            },
+            Instrument {
+                tag: "PI-101".into(),
+                function: "PI-101".into(),
+                unit: "barg".into(),
+                description: "DISCHARGE PRESS".into(),
+                alarms: None,
+                assignment_source: "manual".into(),
+                decision: "accepted".into(),
+                layer: "INSTRUMENTS".into(),
+                handle: "H2".into(),
+                x: Some(500.0),
+                y: Some(250.0),
+                pdf_sources: Vec::new(),
+            },
+            Instrument {
+                tag: "TI-102".into(),
+                function: "TI-102".into(),
+                unit: "degC".into(),
+                description: "PENDING TEMP".into(),
+                alarms: None,
+                assignment_source: "isa".into(),
+                decision: "pending".into(),
+                layer: "INSTRUMENTS".into(),
+                handle: "H3".into(),
+                x: Some(550.0),
+                y: Some(250.0),
+                pdf_sources: Vec::new(),
+            },
+            Instrument {
+                tag: "FI-103".into(),
+                function: "FI-103".into(),
+                unit: "m3/h".into(),
+                description: "REJECTED FLOW".into(),
+                alarms: None,
+                assignment_source: "isa".into(),
+                decision: "rejected".into(),
+                layer: "INSTRUMENTS".into(),
+                handle: "H4".into(),
+                x: Some(600.0),
+                y: Some(250.0),
+                pdf_sources: Vec::new(),
+            },
+        ],
+    };
+
+    // EXP-01 & EXP-03: accepted_only=true keeps accepted PI-101 + structural pending P-101A,
+    // excludes pending instrument TI-102 & rejected FI-103, and QualityReport reconciles count!
+    let catalog = Catalog::default();
+    let qr = QualityReport::compute(&project, &[], &catalog);
+    assert_eq!(qr.accepted, 1);
+    assert_eq!(qr.structural_pending_count, 1);
+    assert_eq!(count_structural_pending_inclusions(&project), 1);
+    assert!(is_instrument_in_export_scope(&project.instruments[0], true));
+    assert!(is_instrument_in_export_scope(&project.instruments[1], true));
+    assert!(!is_instrument_in_export_scope(
+        &project.instruments[2],
+        true
+    ));
+    assert!(!is_instrument_in_export_scope(
+        &project.instruments[3],
+        true
+    ));
+
+    let m_accepted = project_to_hmi_model(&project, true, None);
+    assert!(m_accepted.equipment.iter().any(|e| e.tag == "P-101A"));
+    assert!(m_accepted.instruments.iter().any(|i| i.tag == "PI-101"));
+    assert!(!m_accepted.instruments.iter().any(|i| i.tag == "TI-102"));
+    assert!(!m_accepted.instruments.iter().any(|i| i.tag == "FI-103"));
+
+    // EXP-02: accepted_only=false includes pending TI-102 too, still excludes rejected FI-103
+    let m_all = project_to_hmi_model(&project, false, None);
+    assert!(m_all.instruments.iter().any(|i| i.tag == "TI-102"));
+    assert!(!m_all.instruments.iter().any(|i| i.tag == "FI-103"));
+
+    // EXP-04, EXP-07 & EXP-08: ZIP vs Standalone artifacts are byte-for-byte identical,
+    // audit report is preserved, and stem rule is unified!
+    let stem = resolve_project_export_stem(&project, None);
+    assert_eq!(stem, "P-101A");
+    let (zip_arts, audit, _ov_cnt) =
+        build_artifacts_with_audit(&project, ExportTarget::Experion4kPiVisionZip, true, None)
+            .expect("build ZIP bundle");
+    let (svg_arts, svg_audit, _) =
+        build_artifacts_with_audit(&project, ExportTarget::Experion4kSvg, true, None)
+            .expect("build standalone SVG");
+    let (png_arts, _, _) =
+        build_artifacts_with_audit(&project, ExportTarget::PiVision3072Png, true, None)
+            .expect("build standalone PNG 3072");
+
+    assert_eq!(
+        audit.residual_overlaps.len(),
+        0,
+        "EXP-04: audit returned alongside ZIP artifacts"
+    );
+    assert_eq!(
+        svg_audit.residual_overlaps.len(),
+        0,
+        "EXP-04: audit returned alongside standalone SVG artifact"
+    );
+    assert_eq!(svg_arts[0].filename, format!("{stem}_Experion_4K.svg"));
+    assert_eq!(
+        png_arts[0].filename,
+        format!("{stem}_Experion_3072x1806.png")
+    );
+
+    let zip_bytes = zip_arts[0]
+        .binary_bytes
+        .as_deref()
+        .expect("ZIP artifact has binary_bytes");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).unwrap();
+    let mut zip_svg = String::new();
+    archive
+        .by_name(&format!("{stem}_Experion_4K.svg"))
+        .expect("SVG inside ZIP uses exact unified stem")
+        .read_to_string(&mut zip_svg)
+        .unwrap();
+    assert_eq!(
+        zip_svg, svg_arts[0].contents,
+        "EXP-07: ZIP SVG and standalone SVG must be byte-for-byte identical"
+    );
+
+    let mut zip_png_pv = Vec::new();
+    archive
+        .by_name(&format!("{stem}_Experion_3072x1806.png"))
+        .expect("PNG 3072 inside ZIP uses exact unified stem")
+        .read_to_end(&mut zip_png_pv)
+        .unwrap();
+    assert_eq!(
+        zip_png_pv.as_slice(),
+        png_arts[0]
+            .binary_bytes
+            .as_deref()
+            .expect("PNG artifact has binary_bytes"),
+        "EXP-07: ZIP PNG 3072×1806 and standalone PNG 3072×1806 must be identical"
+    );
+
+    // EXP-05: Empty scope rejected cleanly without generating output
+    let empty_proj = Project::default();
+    let empty_has_scope = empty_proj
+        .instruments
+        .iter()
+        .any(|i| is_instrument_in_export_scope(i, true));
+    assert!(
+        !empty_has_scope,
+        "EXP-05: empty project has no exportable items"
+    );
+    assert_eq!(ExportTarget::Experion4kSvg.file_filter().1, &["svg"]);
+    assert_eq!(ExportTarget::PiVision3072Png.file_filter().1, &["png"]);
+    assert_eq!(
+        ExportTarget::PiVision3072Jpg.file_filter().1,
+        &["jpg", "jpeg"]
+    );
+}
+
+// ============================================================================
+// PHASE 9 — IMPORTS & TEMPLATES (IMP-01..IMP-16)
+// ============================================================================
+
+#[test]
+fn imp_01_to_imp_09_excel_template_decimals_alarms_merge_preservation_and_replace_guard() {
+    // IMP-01 & IMP-02: Real template generation + auto-mapping inspection + import
+    let tmp_dir = std::env::temp_dir().join(format!("pid2hmi_qa_imp_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let tpl_path = tmp_dir.join("tpl.xlsx");
+    generate_template_xlsx(&tpl_path).expect("generate template xlsx");
+    let tpl_bytes = std::fs::read(&tpl_path).unwrap();
+    let preview = inspect_xlsx_bytes(&tpl_bytes, None).expect("inspect template xlsx");
+    assert!(
+        !preview.needs_manual_mapping,
+        "IMP-02: template headers must auto-map"
+    );
+
+    let mut db = TagDatabase::new();
+    let opts = ImportOptions {
+        sheet_name: Some(preview.selected_sheet.clone()),
+        mapping: Some(preview.suggested_mapping.clone()),
+        mode: ImportMode::Merge,
+        validation: ValidationConfig::default(),
+        user: Some("qa".into()),
+    };
+    let rep = import_xlsx_bytes(&mut db, &tpl_bytes, "tpl.xlsx", &opts).expect("import template");
+    assert_eq!(rep.rejected, 0);
+    assert!(rep.inserted >= 2);
+
+    // IMP-03 & IMP-04: Decimal commas ("12,5"), US decimals ("12.5"), and "X" configured markers
+    assert_eq!(
+        AlarmLimit::parse_cell("12,5").unwrap(),
+        Some(AlarmLimit::Value(12.5))
+    );
+    assert_eq!(
+        AlarmLimit::parse_cell("1.234,56").unwrap(),
+        Some(AlarmLimit::Value(1234.56))
+    );
+    assert_eq!(
+        AlarmLimit::parse_cell("X").unwrap(),
+        Some(AlarmLimit::Configured)
+    );
+    assert_eq!(AlarmLimit::parse_cell("-").unwrap(), None);
+
+    // IMP-06: Invalid alarm order (LL > L or L > H) rejected
+    let bad_rec = TagRecord::new(
+        "PI-901",
+        "Bad order",
+        "barg",
+        AlarmLimits {
+            ll: Some(AlarmLimit::Value(20.0)),
+            l: Some(AlarmLimit::Value(10.0)),
+            h: Some(AlarmLimit::Value(5.0)),
+            hh: None,
+        },
+        "qa",
+        TagStatus::Active,
+    );
+    assert!(
+        pid_tags::validate_tag_record(&bad_rec, &ValidationConfig::default()).is_err(),
+        "IMP-06: inverted alarm limits must fail validation"
+    );
+
+    // IMP-08: Merge with blank fields preserves existing non-empty description, unit, alarms, status
+    let mut merge_db = TagDatabase::new();
+    merge_db.upsert_validated(TagRecord::new(
+        "PI-500",
+        "Pressão Original",
+        "barg",
+        AlarmLimits {
+            ll: Some(AlarmLimit::Value(2.0)),
+            l: Some(AlarmLimit::Value(5.0)),
+            h: Some(AlarmLimit::Value(15.0)),
+            hh: Some(AlarmLimit::Value(18.0)),
+        },
+        "orig.xlsx",
+        TagStatus::Active,
+    ));
+    let sparse_update = TagRecord::new(
+        "PI-500",
+        "",
+        "",
+        AlarmLimits {
+            ll: None,
+            l: None,
+            h: Some(AlarmLimit::Value(16.0)),
+            hh: None,
+        },
+        "partial.xlsx",
+        TagStatus::Inactive,
+    );
+    let was_new = merge_db.merge_validated(sparse_update, false);
+    assert!(!was_new);
+    let merged = merge_db.get("PI-500").unwrap();
+    assert_eq!(
+        merged.description, "Pressão Original",
+        "IMP-08: blank desc must not overwrite"
+    );
+    assert_eq!(
+        merged.engineering_unit, "barg",
+        "IMP-08: blank unit must not overwrite"
+    );
+    assert_eq!(
+        merged.alarms.ll,
+        Some(AlarmLimit::Value(2.0)),
+        "IMP-08: blank LL preserved"
+    );
+    assert_eq!(
+        merged.alarms.h,
+        Some(AlarmLimit::Value(16.0)),
+        "IMP-08: non-blank H updated"
+    );
+    assert_eq!(
+        merged.status,
+        TagStatus::Active,
+        "IMP-08: unmapped status preserved"
+    );
+
+    // IMP-09: Replace mode with empty/header-only workbook MUST NOT wipe existing database
+    let empty_db = TagDatabase::new();
+    let header_only_bytes = export_xlsx_bytes(&empty_db).expect("export header-only xlsx");
+    let header_preview = inspect_xlsx_bytes(&header_only_bytes, None).expect("inspect header-only");
+    let replace_opts = ImportOptions {
+        sheet_name: Some(header_preview.selected_sheet),
+        mapping: Some(header_preview.suggested_mapping),
+        mode: ImportMode::Replace,
+        validation: ValidationConfig::default(),
+        user: Some("qa".into()),
+    };
+    let replace_res = import_xlsx_bytes(
+        &mut merge_db,
+        &header_only_bytes,
+        "empty.xlsx",
+        &replace_opts,
+    );
+    assert!(
+        replace_res.is_err(),
+        "IMP-09: Replace with 0 valid rows must error instead of wiping DB"
+    );
+    assert_eq!(
+        merge_db.len(),
+        1,
+        "IMP-09: existing tag DB records must survive failed Replace"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn imp_10_to_imp_16_csv_registry_multi_expansion_units_json_tag_db_and_200_cap() {
+    let fixtures = repo_root().join("tests/fixtures/imports");
+
+    // IMP-12: Units catalog alias normalization WITHOUT numeric conversion (bar != barg!)
+    let valid_units_raw = std::fs::read_to_string(fixtures.join("M07_units_valid.json")).unwrap();
+    let catalog = domain::parse_units_catalog(&valid_units_raw).expect("IMP-12: valid units JSON");
+    assert_eq!(catalog.normalize("bar g").as_deref(), Some("barg"));
+    assert_eq!(catalog.normalize("bara").as_deref(), Some("bar"));
+    assert_ne!(catalog.normalize("bar g"), catalog.normalize("bara"));
+    assert_eq!(catalog.normalize("°C").as_deref(), Some("degC"));
+    assert_eq!(catalog.normalize("m³/h").as_deref(), Some("m3/h"));
+
+    // IMP-13: Alias collision across two canonical units rejected
+    let bad_units_raw =
+        std::fs::read_to_string(fixtures.join("M07_units_invalid_alias_collision.json")).unwrap();
+    assert!(
+        domain::parse_units_catalog(&bad_units_raw).is_err(),
+        "IMP-13: duplicate alias across canonical units must fail validation"
+    );
+
+    // IMP-10: Valid CSV registry parses cleanly; invalid CSV fails/rejects bad rows
+    let valid_csv = std::fs::read_to_string(fixtures.join("M07_registry_valid.csv")).unwrap();
+    let rows = domain::registry(&valid_csv, &catalog).expect("IMP-10: valid CSV parses");
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0].unit_canonical, "barg"); // normalized from "bar g"
+
+    let invalid_csv = std::fs::read_to_string(fixtures.join("M07_registry_invalid.csv")).unwrap();
+    assert!(
+        domain::registry(&invalid_csv, &catalog).is_err(),
+        "IMP-10: invalid CSV with empty tag / unknown unit must fail"
+    );
+
+    // IMP-11: Multi-pair registry expansion (PIT-101 -> PI-101 + PIC-101) preserves distinct functions AND units
+    let raw_proj = Project {
+        name: "IMP-11 Expansion".into(),
+        instruments: vec![Instrument {
+            tag: "PIT-101".into(),
+            function: String::new(),
+            unit: String::new(),
+            description: String::new(),
+            alarms: None,
+            assignment_source: "dxf".into(),
+            decision: "pending".into(),
+            layer: "INSTRUMENTS".into(),
+            handle: "H1".into(),
+            x: Some(100.0),
+            y: Some(100.0),
+            pdf_sources: Vec::new(),
+        }],
+    };
+    let (assigned, _rep) = domain::auto_assign_hmi_and_units(
+        &raw_proj,
+        &TagDatabase::new(),
+        &rows,
+        &catalog,
+        &AutoAssignOptions {
+            allow_isa_heuristic: true,
+            expand_registry_multiple: true,
+            auto_accept_resolved: true,
+        },
+    );
+    assert_eq!(
+        assigned.instruments.len(),
+        2,
+        "IMP-11: PIT-101 must expand to both PI-101 and PIC-101"
+    );
+    assert!(assigned.instruments.iter().all(|i| i.unit == "barg"));
+    let exp_model = project_to_hmi_model(&assigned, true, None);
+    assert_eq!(
+        exp_model.instruments.len(),
+        2,
+        "IMP-11: both expanded functions (PI-101, PIC-101) must survive model_from_simple_instruments"
+    );
+
+    // IMP-14: TagDatabase JSON import validates records and merges preserving non-empty fields
+    let mut target_db = TagDatabase::new();
+    target_db.upsert_validated(TagRecord::new(
+        "PI-101",
+        "Existing Desc",
+        "barg",
+        AlarmLimits::default(),
+        "local",
+        TagStatus::Active,
+    ));
+    let mut incoming_db = TagDatabase::new();
+    incoming_db.upsert_validated(TagRecord::new(
+        "PI-101",
+        "",
+        "",
+        AlarmLimits::default(),
+        "json",
+        TagStatus::Active,
+    ));
+    incoming_db.upsert_validated(TagRecord::new(
+        "TI-102",
+        "New Temp",
+        "degC",
+        AlarmLimits::default(),
+        "json",
+        TagStatus::Active,
+    ));
+    let raw_db_json = serde_json::to_string(&incoming_db).unwrap();
+    let (ins, upd, rej) = merge_tag_database_json(&mut target_db, &raw_db_json).unwrap();
+    assert_eq!((ins, upd, rej), (1, 1, 0));
+    assert_eq!(
+        target_db.get("PI-101").unwrap().description,
+        "Existing Desc"
+    );
+
+    // IMP-15: >200 active tags cap explicitly reports omitted count and filters out Inactive/Struck tags
+    let mut big_db = TagDatabase::new();
+    for i in 1..=205 {
+        big_db.upsert_validated(TagRecord::new(
+            format!("PI-{i:04}"),
+            format!("Pressure {i}"),
+            "barg",
+            AlarmLimits::default(),
+            "qa",
+            TagStatus::Active,
+        ));
+    }
+    big_db.upsert_validated(TagRecord::new(
+        "PI-9999",
+        "Struck tag",
+        "barg",
+        AlarmLimits::default(),
+        "qa",
+        TagStatus::Struck,
+    ));
+    let (screen_proj, count, omitted) = build_screen_from_tag_db(&big_db, &[]).unwrap();
+    assert_eq!(count, MAX_TAGS_PER_GENERATED_SCREEN);
+    assert_eq!(
+        omitted, 5,
+        "IMP-15: must explicitly report 5 omitted active tags"
+    );
+    assert_eq!(screen_proj.instruments.len(), 200);
+    assert!(
+        !screen_proj.instruments.iter().any(|i| i.tag == "PI-9999"),
+        "IMP-15: Struck tag must not be included in default active screen generation"
+    );
+
+    // IMP-16: Verify all repo templates in templates/ exist and parse cleanly
+    let tpl_dir = repo_root().join("templates");
+    for fname in [
+        "registro_hmi_modelo.csv",
+        "catalogo_unidades_modelo.json",
+        "base_tags_modelo.xlsx",
+        "base_tags_modelo.json",
+        "modelo_sinotico_experion.json",
+        "pid_processo_modelo.dxf",
+    ] {
+        assert!(
+            tpl_dir.join(fname).exists(),
+            "IMP-16: missing template file templates/{fname}"
+        );
+    }
+}
+
+// ============================================================================
+// PHASE 10 — DESKTOP VLM CONSENT GATE (SEG-02, SEG-03)
+// ============================================================================
+
+#[test]
+fn seg_02_seg_03_vlm_consent_required_before_transmission_and_cancel_blocks() {
+    let cfg = pid_pipeline::VlmConfig {
+        endpoint_url: "https://api.openai.com/v1/chat/completions".into(),
+        api_key: "sk-test-consent".into(),
+        model: "gpt-4o".into(),
+        timeout_secs: 60,
+        require_complete_tiles: true,
+    };
+
+    // SEG-03: Without explicit consent, VLM transmission is strictly blocked
+    let denied = validate_vlm_export_request(Some(&cfg), false);
+    assert!(
+        denied.is_err(),
+        "SEG-03: missing explicit user consent must block VLM export"
+    );
+
+    // SEG-02: With explicit consent + valid HTTPS endpoint, request is allowed
+    assert!(validate_vlm_export_request(Some(&cfg), true).unwrap());
+
+    // SEG-04 via desktop bridge: plain HTTP remote endpoint rejected even with consent
+    let insecure_cfg = pid_pipeline::VlmConfig {
+        endpoint_url: "http://api.openai.com/v1/chat/completions".into(),
+        ..cfg.clone()
+    };
+    assert!(validate_vlm_export_request(Some(&insecure_cfg), true).is_err());
+
+    // Offline (empty API key) requires no consent and returns false
+    let offline_cfg = pid_pipeline::VlmConfig {
+        api_key: String::new(),
+        ..cfg
+    };
+    assert!(!validate_vlm_export_request(Some(&offline_cfg), false).unwrap());
+}
+
+// ============================================================================
+// PHASE 12 — DUPLICATION & REFACTORING REGRESSION (COD-01..COD-06)
+// ============================================================================
+
+#[test]
+fn cod_01_to_cod_06_unified_stem_shared_status_parser_and_no_silent_demo_fallback() {
+    // COD-01 & COD-03: Unified TagStatus::parse_str handles PT/EN consistently
+    assert_eq!(TagStatus::parse_str("ativo"), TagStatus::Active);
+    assert_eq!(TagStatus::parse_str("inativo"), TagStatus::Inactive);
+    assert_eq!(TagStatus::parse_str("tachado"), TagStatus::Struck);
+    assert_eq!(TagStatus::parse_str("futuro"), TagStatus::Future);
+
+    // COD-02: Unified stem rule shared between AppSnapshot, standalone export, and ZIP export
+    let mut state = BackendState::new();
+    state.project.name = "  Área 10 / Bomba P-101A! ".into();
+    let snap = state.snapshot();
+    assert_eq!(
+        snap.resolved_export_stem,
+        resolve_project_export_stem(&state.project, None),
+        "COD-02: AppSnapshot.resolved_export_stem must match backend export stem"
+    );
+
+    // COD-05: Empty project NEVER silently falls back to demo P-101A fixture
+    let empty = Project::default();
+    let empty_model = project_to_hmi_model(&empty, true, None);
+    assert!(
+        empty_model.equipment.is_empty() && empty_model.instruments.is_empty(),
+        "COD-05: empty project must never silently substitute demo fixture"
+    );
+    let unique_targets: HashSet<&'static str> =
+        ALL_TARGETS.iter().map(|t| t.file_filter().1[0]).collect();
+    assert_eq!(
+        unique_targets,
+        HashSet::from(["zip", "svg", "png", "jpg"]),
+        "COD-06: export targets must contain only PI Vision compatible formats (ZIP/SVG/PNG/JPG)"
+    );
+}

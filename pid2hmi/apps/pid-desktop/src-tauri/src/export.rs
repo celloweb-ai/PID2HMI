@@ -73,10 +73,10 @@ impl ExportTarget {
         match self {
             Self::Experion4kPiVisionZip => {
                 if pt {
-                    "Pipeline 100% Rust (resvg/tiny-skia): empacota em um único .zip o SVG 4K Experion PKS (3840×2160, 9 camadas, zero colisões), PNGs Lossless RGB8 (4K e 3072×1806), JPGs Alta Qualidade RGB8 (4K e 3072×1806) e *_overlay_map.json para posicionamento exato no AVEVA PI Vision."
+                    "Pipeline em Rust (resvg/tiny-skia): empacota em um único .zip o SVG 4K Experion PKS (3840×2160, 9 camadas, com solver e auditoria de colisões), PNGs Lossless RGB8 (4K e 3072×1806), JPGs Alta Qualidade RGB8 (4K e 3072×1806) e *_overlay_map.json para posicionamento no AVEVA PI Vision."
                         .to_string()
                 } else {
-                    "Pure-Rust pipeline (resvg/tiny-skia): packages in one .zip the 4K Experion PKS SVG (3840×2160, 9 layers, collision-solved), Lossless RGB8 PNGs (4K & 3072×1806), High-Quality RGB8 JPGs (4K & 3072×1806), and *_overlay_map.json for exact AVEVA PI Vision placement."
+                    "Pure-Rust pipeline (resvg/tiny-skia): packages in one .zip the 4K Experion PKS SVG (3840×2160, 9 layers, with collision solver & audit), Lossless RGB8 PNGs (4K & 3072×1806), High-Quality RGB8 JPGs (4K & 3072×1806), and *_overlay_map.json for AVEVA PI Vision placement."
                         .to_string()
                 }
             }
@@ -295,6 +295,23 @@ fn project_coord_bounds(project: &Project) -> Option<(f64, f64, f64, f64)> {
         .then_some((min_x, max_x, min_y, max_y))
 }
 
+/// Regra única de escopo de exportação: inclui tags aprovados (ou não rejeitados se
+/// `only_accepted == false`) e equipamentos/elementos primários estruturais pendentes.
+pub fn is_instrument_in_export_scope(inst: &Instrument, only_accepted: bool) -> bool {
+    is_included(&inst.decision, only_accepted)
+        || (inst.decision != "rejected" && is_structural_process_tag(&inst.tag))
+}
+
+/// Conta quantos tags estruturais (`P-*`, `V-*`, `FE-*`, etc.) com decisão `"pending"`
+/// entram por exceção estrutural quando `only_accepted == true`.
+pub fn count_structural_pending_inclusions(project: &Project) -> usize {
+    project
+        .instruments
+        .iter()
+        .filter(|i| i.decision == "pending" && is_structural_process_tag(&i.tag))
+        .count()
+}
+
 /// Converte o `Project` desktop (ou sincroniza edições do usuário sobre um `HmiModel` semântico
 /// carregado/demo) para `pid_pipeline::HmiModel`.
 pub fn project_to_hmi_model(
@@ -319,36 +336,94 @@ pub fn project_to_hmi_model(
                 .map(|i| (pid_pipeline::normalize_tag_canonical(&i.tag), i))
                 .collect();
 
-            // Filtra e aplica edições feitas na etapa de Revisão (unidade, função, descrição, decisão)
+            // 1. Filtra e aplica TODAS as edições da Revisão (incluindo limpeza de campos e alarmes)
+            //    e remove nós sem correspondente na lista revisada (B1, B2, B3).
+            let mut matched_keys: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
             model.instruments.retain_mut(|node| {
                 let key = pid_pipeline::normalize_tag_canonical(&node.tag);
                 if let Some(edited) = by_tag.get(&key) {
+                    matched_keys.insert(key);
                     if !is_included(&edited.decision, only_accepted) {
                         return false;
                     }
-                    if !edited.unit.trim().is_empty() {
-                        node.unit = edited.unit.trim().to_string();
-                    }
-                    if !edited.function.trim().is_empty() {
-                        node.transmitter_tag = Some(edited.function.trim().to_ascii_uppercase());
-                    }
-                    if !edited.description.trim().is_empty() {
-                        node.detail_note = Some(edited.description.trim().to_string());
-                    }
-                    let edited_alarms = instrument_alarm_codes(edited);
-                    if node.alarms.is_empty() && !edited_alarms.is_empty() {
-                        node.alarms = edited_alarms;
-                    }
+                    // Propaga unidade inclusive quando limpa pelo revisor (B2)
+                    node.unit = edited.unit.trim().to_string();
+                    // Propaga função HMI inclusive quando limpa pelo revisor (B2)
+                    let fn_clean = edited.function.trim().to_ascii_uppercase();
+                    node.transmitter_tag = if fn_clean.is_empty() {
+                        None
+                    } else {
+                        Some(fn_clean)
+                    };
+                    // Propaga descrição inclusive quando limpa pelo revisor (B2)
+                    let desc_clean = edited.description.trim().to_string();
+                    node.detail_note = if desc_clean.is_empty() {
+                        None
+                    } else {
+                        Some(desc_clean)
+                    };
+                    // Substitui alarmes sempre que revisados, inclusive limpeza total (B1, B2)
+                    node.alarms = instrument_alarm_codes(edited);
+                    true
+                } else {
+                    // Nó sem correspondente na lista de revisão não é preservado silenciosamente (B3)
+                    false
                 }
-                true
             });
 
             model.valves.retain(|v| {
                 let key = pid_pipeline::normalize_tag_canonical(&v.tag);
-                match by_tag.get(&key) {
-                    Some(edited) => is_included(&edited.decision, only_accepted),
-                    None => true,
+                if let Some(edited) = by_tag.get(&key) {
+                    matched_keys.insert(key);
+                    is_included(&edited.decision, only_accepted)
+                } else {
+                    false
                 }
+            });
+
+            // 2. Inclui tags adicionados manualmente pelo revisor que não existiam no modelo base
+            for inst in &project.instruments {
+                let key = pid_pipeline::normalize_tag_canonical(&inst.tag);
+                if matched_keys.contains(&key) || !is_included(&inst.decision, only_accepted) {
+                    continue;
+                }
+                let fn_clean = inst.function.trim().to_ascii_uppercase();
+                let desc_clean = inst.description.trim().to_string();
+                let alarms = instrument_alarm_codes(inst);
+                let is_psd = alarms
+                    .iter()
+                    .any(|a| a.ends_with("HH") || a.ends_with("LL"));
+                model.instruments.push(pid_pipeline::InstrumentNode {
+                    tag: key,
+                    transmitter_tag: (!fn_clean.is_empty()).then_some(fn_clean),
+                    unit: inst.unit.trim().to_string(),
+                    alarms,
+                    is_psd,
+                    is_local_gauge: false,
+                    detail_note: (!desc_clean.is_empty()).then_some(desc_clean),
+                    linked_to: None,
+                    attached_to: pid_pipeline::ir::AttachmentRef::MainDischarge,
+                    controls_valve: None,
+                });
+            }
+
+            // 3. Remove sinais de controle órfãos cujas extremidades foram removidas na revisão
+            let active_insts: std::collections::HashSet<String> = model
+                .instruments
+                .iter()
+                .map(|i| pid_pipeline::normalize_tag_canonical(&i.tag))
+                .collect();
+            let active_valves: std::collections::HashSet<String> = model
+                .valves
+                .iter()
+                .map(|v| pid_pipeline::normalize_tag_canonical(&v.tag))
+                .collect();
+            model.control_signals.retain(|sig| {
+                let f = pid_pipeline::normalize_tag_canonical(&sig.from_tag);
+                let t = pid_pipeline::normalize_tag_canonical(&sig.to_tag);
+                (active_insts.contains(&f) || active_valves.contains(&f))
+                    && (active_insts.contains(&t) || active_valves.contains(&t))
             });
         }
         return model;
@@ -358,10 +433,7 @@ pub fn project_to_hmi_model(
     let inputs: Vec<pid_pipeline::SimpleInstrumentInput> = project
         .instruments
         .iter()
-        .filter(|i| {
-            is_included(&i.decision, only_accepted)
-                || (i.decision != "rejected" && is_structural_process_tag(&i.tag))
-        })
+        .filter(|i| is_instrument_in_export_scope(i, only_accepted))
         .map(|i| {
             let (x_norm, y_norm) = match (bounds, i.x, i.y) {
                 (Some((min_x, max_x, min_y, max_y)), Some(x), Some(y)) => (
@@ -396,19 +468,34 @@ pub fn resolve_export_stem(project: &Project, model: &pid_pipeline::HmiModel) ->
     }
 }
 
-/// Gera os artefatos de exportação AVEVA PI Vision (SVG / PNG / JPG / ZIP) em memória.
-pub fn build_artifacts_with_model(
+/// Regra única e determinística de stem usada simultaneamente por frontend (`AppSnapshot`),
+/// diálogos de salvamento, exportações avulsas e pacote ZIP (C1 / COD-02).
+pub fn resolve_project_export_stem(
+    project: &Project,
+    override_model: Option<&pid_pipeline::HmiModel>,
+) -> String {
+    if let Some(m) = override_model {
+        return resolve_export_stem(project, m);
+    }
+    let model = project_to_hmi_model(project, false, None);
+    resolve_export_stem(project, &model)
+}
+
+/// Gera os artefatos de exportação AVEVA PI Vision (SVG / PNG / JPG / ZIP) junto ao `LayoutAudit`
+/// e contagem de boxes de overlay, garantindo que avisos de colisão nunca sejam descartados (B5).
+pub fn build_artifacts_with_audit(
     project: &Project,
     target: ExportTarget,
     only_accepted: bool,
     override_model: Option<&pid_pipeline::HmiModel>,
-) -> Result<Vec<ExportArtifact>, String> {
+) -> Result<(Vec<ExportArtifact>, pid_pipeline::LayoutAudit, usize), String> {
     let hmi_model = project_to_hmi_model(project, only_accepted, override_model);
     let stem = resolve_export_stem(project, &hmi_model);
-    let (_plan, _audit, rendered) =
+    let (_plan, audit, rendered) =
         pid_pipeline::render_model_preview_sync(&hmi_model).map_err(|e| e.to_string())?;
+    let overlay_count = rendered.overlay_manifest.overlays.len();
 
-    match target {
+    let artifacts = match target {
         ExportTarget::Experion4kPiVisionZip => {
             let bundle = pid_pipeline::export_all_artifacts(
                 &stem,
@@ -416,50 +503,51 @@ pub fn build_artifacts_with_model(
                 &rendered.overlay_manifest,
             )
             .map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact::binary(
+            vec![ExportArtifact::binary(
                 bundle.zip_filename,
                 bundle.zip_bytes,
-            )])
+            )]
         }
-        ExportTarget::Experion4kSvg => Ok(vec![ExportArtifact::text(
+        ExportTarget::Experion4kSvg => vec![ExportArtifact::text(
             target.filename_for_stem(&stem),
             rendered.svg,
-        )]),
+        )],
         ExportTarget::PiVision3072Png => {
             let tree = pid_pipeline::parse_svg_tree(&rendered.svg).map_err(|e| e.to_string())?;
             let png =
                 pid_pipeline::rasterize_pivision_3072_png(&tree).map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact::binary(
-                target.filename_for_stem(&stem),
-                png,
-            )])
+            vec![ExportArtifact::binary(target.filename_for_stem(&stem), png)]
         }
         ExportTarget::Experion4kPng => {
             let tree = pid_pipeline::parse_svg_tree(&rendered.svg).map_err(|e| e.to_string())?;
             let png = pid_pipeline::rasterize_4k_png(&tree).map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact::binary(
-                target.filename_for_stem(&stem),
-                png,
-            )])
+            vec![ExportArtifact::binary(target.filename_for_stem(&stem), png)]
         }
         ExportTarget::PiVision3072Jpg => {
             let tree = pid_pipeline::parse_svg_tree(&rendered.svg).map_err(|e| e.to_string())?;
             let jpg =
                 pid_pipeline::rasterize_pivision_3072_jpg(&tree).map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact::binary(
-                target.filename_for_stem(&stem),
-                jpg,
-            )])
+            vec![ExportArtifact::binary(target.filename_for_stem(&stem), jpg)]
         }
         ExportTarget::Experion4kJpg => {
             let tree = pid_pipeline::parse_svg_tree(&rendered.svg).map_err(|e| e.to_string())?;
             let jpg = pid_pipeline::rasterize_4k_jpg(&tree).map_err(|e| e.to_string())?;
-            Ok(vec![ExportArtifact::binary(
-                target.filename_for_stem(&stem),
-                jpg,
-            )])
+            vec![ExportArtifact::binary(target.filename_for_stem(&stem), jpg)]
         }
-    }
+    };
+    Ok((artifacts, audit, overlay_count))
+}
+
+/// Gera os artefatos de exportação AVEVA PI Vision (SVG / PNG / JPG / ZIP) em memória.
+pub fn build_artifacts_with_model(
+    project: &Project,
+    target: ExportTarget,
+    only_accepted: bool,
+    override_model: Option<&pid_pipeline::HmiModel>,
+) -> Result<Vec<ExportArtifact>, String> {
+    let (artifacts, _audit, _overlays) =
+        build_artifacts_with_audit(project, target, only_accepted, override_model)?;
+    Ok(artifacts)
 }
 
 /// Abre o diálogo nativo de salvamento e executa geração + gravação em background.
@@ -473,7 +561,7 @@ pub async fn export_via_dialog(
         && !project
             .instruments
             .iter()
-            .any(|i| is_included(&i.decision, only_accepted))
+            .any(|i| is_instrument_in_export_scope(i, only_accepted))
     {
         return Err(
             "Nenhum instrumento elegível para exportar. Carregue um P&ID (ou o modelo demo P-101A) e aprove os tags desejados."
@@ -481,16 +569,7 @@ pub async fn export_via_dialog(
         );
     }
 
-    let preview_stem = override_model
-        .as_ref()
-        .map(|m| resolve_export_stem(&project, m))
-        .unwrap_or_else(|| {
-            if project.name.trim().is_empty() {
-                "PID2HMI".to_string()
-            } else {
-                pid_pipeline::sanitize_stem(&project.name)
-            }
-        });
+    let preview_stem = resolve_project_export_stem(&project, override_model.as_ref());
     let default_name = target.filename_for_stem(&preview_stem);
     let (filter_name, exts) = target.file_filter();
     let Some(file) = rfd::AsyncFileDialog::new()
@@ -501,19 +580,31 @@ pub async fn export_via_dialog(
     else {
         return Ok(None);
     };
-    let bytes = tokio::task::spawn_blocking(move || {
-        let mut artifacts =
-            build_artifacts_with_model(&project, target, only_accepted, override_model.as_ref())?;
+    let (bytes, audit, overlay_count) = tokio::task::spawn_blocking(move || {
+        let (mut artifacts, audit, overlay_count) =
+            build_artifacts_with_audit(&project, target, only_accepted, override_model.as_ref())?;
         let art = artifacts
             .pop()
             .ok_or_else(|| "Nenhum artefato de exportação gerado.".to_string())?;
-        Ok::<Vec<u8>, String>(art.into_bytes())
+        Ok::<(Vec<u8>, pid_pipeline::LayoutAudit, usize), String>((
+            art.into_bytes(),
+            audit,
+            overlay_count,
+        ))
     })
     .await
     .map_err(|e| format!("Export worker failed: {e}"))??;
     file.write(&bytes).await.map_err(|e| e.to_string())?;
+    let overlap_note = if audit.residual_overlaps.is_empty() {
+        "0 colisões residuais".to_string()
+    } else {
+        format!(
+            "ATENÇÃO: {} colisão(ões) residual(is) no layout",
+            audit.residual_overlaps.len()
+        )
+    };
     Ok(Some(format!(
-        "{} -> {}",
+        "{} -> {} ({overlay_count} boxes PI Vision · {overlap_note})",
         target.label_pt(),
         file.file_name()
     )))

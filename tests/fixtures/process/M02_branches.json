@@ -1,0 +1,160 @@
+{
+  "metadata": {
+    "doc_number": "PID-QA-M02",
+    "revision": "B",
+    "title": "BRANCHED PUMP WITH BYPASS AND RETURN",
+    "primary_tag": "P-301A",
+    "module_code": "UNIT 300",
+    "project_name": "QA VALIDATION PLANT",
+    "equipment_rating": "API 610"
+  },
+  "topology_confidence": "confirmed",
+  "topology_notes": [],
+  "equipment": [
+    {
+      "tag": "P-301A",
+      "label": "BOOSTER PUMP A",
+      "subtitle": "MULTI-BRANCH SERVICE",
+      "kind": "centrifugal_pump",
+      "is_primary": true,
+      "motor_tag": "M-301A",
+      "nozzles": ["N1-SUCTION", "N2-DISCHARGE"],
+      "zone_hint": "main_process"
+    },
+    {
+      "tag": "V-301",
+      "label": "SUCTION SCRUBBER",
+      "subtitle": "FEED VESSEL",
+      "kind": "vertical_vessel",
+      "is_primary": false,
+      "nozzles": ["N1-OUTLET", "N2-RETURN"],
+      "zone_hint": "top_left"
+    }
+  ],
+  "nav_packages": [],
+  "valves": [
+    {
+      "tag": "XV-301",
+      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "8\"" },
+      "line_ref": "8\"-HC-30101-B2",
+      "lane_hint": "main",
+      "order": 1
+    },
+    {
+      "tag": "HV-302",
+      "kind": { "type": "manual_isolation" },
+      "line_ref": "8\"-HC-30101-B2",
+      "lane_hint": "main",
+      "order": 2,
+      "normal_state": "NC"
+    },
+    {
+      "tag": "FV-303",
+      "kind": { "type": "control_modulating", "fail_mode": "FO", "size": "4\"" },
+      "line_ref": "8\"-HC-30101-B2",
+      "lane_hint": "recycle",
+      "order": 3
+    }
+  ],
+  "instruments": [
+    {
+      "tag": "PI-301",
+      "transmitter_tag": "PIT-301",
+      "unit": "barg",
+      "alarms": ["PAHH", "PAH", "PAL"],
+      "is_psd": true,
+      "is_local_gauge": false,
+      "linked_to": "P-301A",
+      "attached_to": { "kind": "main_discharge" }
+    },
+    {
+      "tag": "FIC-303",
+      "transmitter_tag": "FIT-303",
+      "unit": "m3/h",
+      "alarms": ["FAL"],
+      "is_psd": false,
+      "is_local_gauge": false,
+      "linked_to": "P-301A",
+      "attached_to": { "kind": "recycle_line" },
+      "controls_valve": "FV-303"
+    }
+  ],
+  "flow_elements": [],
+  "connectors": [
+    {
+      "direction": "inbound",
+      "title": "FEED FROM V-300",
+      "line_number": "8\"-HC-30101-B2",
+      "sheet_ref": "PID-QA-300",
+      "pipe_class": "main_process",
+      "lane_hint": "main"
+    },
+    {
+      "direction": "outbound",
+      "title": "TO EXPORT HEADER",
+      "line_number": "8\"-HC-30101-B2",
+      "sheet_ref": "PID-QA-302",
+      "pipe_class": "main_process",
+      "lane_hint": "main"
+    },
+    {
+      "direction": "outbound",
+      "title": "RETURN TO V-301",
+      "line_number": "8\"-HC-30101-B2",
+      "sheet_ref": "PID-QA-300",
+      "pipe_class": "aux_relief_lube",
+      "lane_hint": "recycle"
+    }
+  ],
+  "pipes": [
+    {
+      "id": "SEG-MAIN-1",
+      "line_number": "8\"-HC-30101-B2",
+      "service_code": "HC",
+      "class": "main_process",
+      "from": "V-301:N1-OUTLET",
+      "to": "TEE-301-IN",
+      "lane_hint": "main"
+    },
+    {
+      "id": "SEG-MAIN-2",
+      "line_number": "8\"-HC-30101-B2",
+      "service_code": "HC",
+      "class": "main_process",
+      "from": "TEE-301-IN",
+      "to": "P-301A:N1-SUCTION",
+      "lane_hint": "main"
+    },
+    {
+      "id": "SEG-BYPASS",
+      "line_number": "8\"-HC-30101-B2",
+      "service_code": "HC",
+      "class": "main_process",
+      "from": "TEE-301-IN",
+      "to": "TEE-301-OUT",
+      "lane_hint": "main"
+    },
+    {
+      "id": "SEG-DISCH",
+      "line_number": "8\"-HC-30101-B2",
+      "service_code": "HC",
+      "class": "main_process",
+      "from": "P-301A:N2-DISCHARGE",
+      "to": "TEE-301-OUT",
+      "lane_hint": "main"
+    },
+    {
+      "id": "SEG-RETURN",
+      "line_number": "8\"-HC-30101-B2",
+      "service_code": "HC",
+      "class": "aux_relief_lube",
+      "from": "TEE-301-OUT",
+      "to": "V-301:N2-RETURN",
+      "lane_hint": "recycle"
+    }
+  ],
+  "control_signals": [
+    { "from_tag": "FIC-303", "to_tag": "FV-303", "label": "MIN FLOW", "is_psd": false }
+  ],
+  "design_specs": []
+}
