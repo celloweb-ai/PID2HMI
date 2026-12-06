@@ -7,7 +7,7 @@
 **Do P&ID (DXF, DWG, PDF ou imagem) à tela estática Honeywell Experion PKS / ISA-101 pronta como fundo de tela no AVEVA PI Vision (SVG, PNG e JPG), com revisão humana e rastreabilidade de ponta a ponta.**
 
 ![Rust](https://img.shields.io/badge/Rust-edition%202021-orange?logo=rust&logoColor=white)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.7.0-blue)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.8.0-blue)
 ![Referência](https://img.shields.io/badge/refer%C3%AAncia-ISA--5.1%20%7C%20ISA--101-blue)
 ![Desktop](https://img.shields.io/badge/desktop-Tauri%20v2%20%2B%20React%2019-blue)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
@@ -17,7 +17,7 @@
 
 </div>
 
-> ⚠️ **Projeto em desenvolvimento ativo (`v0.7.0`).** Os dois workspaces Rust (`pid2hmi/` e `pid2hmi/apps/pid-desktop/src-tauri/`) compilam e passam em testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas **nenhuma exportação foi comissionada em planta operacional real**. Não use em produção sem validação independente. As referências ISA-5.1, ISA-101 e ASM não constituem certificação de conformidade.
+> ⚠️ **Projeto em desenvolvimento ativo (`v0.8.0`).** Os dois workspaces Rust (`pid2hmi/` e `pid2hmi/apps/pid-desktop/src-tauri/`) compilam e passam em testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas **nenhuma exportação foi comissionada em planta operacional real**. Não use em produção sem validação independente. As referências ISA-5.1, ISA-101 e ASM não constituem certificação de conformidade.
 
 ## Visão geral
 
@@ -53,7 +53,7 @@ Consulte [`templates/README.md`](templates/README.md) para detalhes e regras de 
 
 | Componente | Tecnologia | Versão | Uso |
 |---|---|---|---|
-| `apps/pid-desktop` | Tauri v2 + React 19 + Rust | `v0.7.0` | App desktop principal, instaladores Windows (NSIS `.exe`, WiX `.msi`, ZIP portátil) |
+| `apps/pid-desktop` | Tauri v2 + React 19 + Rust | `v0.8.0` | App desktop principal, instaladores Windows (NSIS `.exe`, WiX `.msi`, ZIP portátil) |
 | `pid-cli` | Rust + `clap` | `v0.2.0` | Automação em linha de comando: `parse`, `experion`, `report` |
 
 ## Formatos de saída (Exclusivo AVEVA PI Vision)
