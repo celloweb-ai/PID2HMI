@@ -22,7 +22,7 @@ import {
   type UpsertTagInput,
   type XlsxInspectDto,
 } from "../types";
-import { tr, type Lang } from "../i18n";
+import { tagStatusLabel, tr, type Lang } from "../i18n";
 
 interface TagDatabaseViewProps {
   snapshot: AppSnapshot;
@@ -420,7 +420,7 @@ export function TagDatabaseView({
                     </td>
                     <td className="px-3 py-2">
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        {formatTagStatus(r.status)}
+                        {tagStatusLabel(lang, formatTagStatus(r.status))}
                       </span>
                     </td>
                     <td className="px-4 py-2 text-right">
@@ -614,7 +614,7 @@ export function TagDatabaseView({
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !activeMapping.tag}
                 onClick={() =>
                   void onCommitXlsx(
                     pendingXlsx.preview.selected_sheet,
@@ -710,10 +710,10 @@ export function TagDatabaseView({
                     onChange={(e) => setForm({ ...form, status: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-900"
                   >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                    <option value="Struck">Struck</option>
-                    <option value="Future">Future</option>
+                    <option value="Active">{tagStatusLabel(lang, "Active")}</option>
+                    <option value="Inactive">{tagStatusLabel(lang, "Inactive")}</option>
+                    <option value="Struck">{tagStatusLabel(lang, "Struck")}</option>
+                    <option value="Future">{tagStatusLabel(lang, "Future")}</option>
                   </select>
                 </div>
               </div>

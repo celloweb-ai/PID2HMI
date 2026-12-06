@@ -342,8 +342,133 @@ pub fn classify_pipe_class(line_number: &str, service_code: &str, dest_hint: &st
     PipeClass::MainProcess
 }
 
+/// Extracts `(area_prefix, isa_letters, loop_suffix)` from a canonicalized engineering tag.
+/// Handles standard tags (`PI-1211-05`, `FIC-101A`), area-prefixed tags (`10-PAHH-1150A1-01`,
+/// `10-XV-1001`), and unhyphenated tags (`PI101`, `XV1001`).
+pub fn extract_isa_parts(tag: &str) -> (Option<String>, String, String) {
+    let norm = normalize_tag_canonical(tag);
+    if norm.is_empty() {
+        return (None, String::new(), String::new());
+    }
+    let parts: Vec<&str> = norm.split('-').filter(|s| !s.is_empty()).collect();
+    if parts.len() >= 2 {
+        // Skip leading purely-numeric area/unit code (e.g., "10" in "10-PAHH-1150A1-01")
+        if parts[0].chars().all(|c| c.is_ascii_digit()) {
+            let area = Some(parts[0].to_string());
+            if parts[1].chars().all(|c| c.is_ascii_alphabetic()) {
+                return (area, parts[1].to_string(), parts[2..].join("-"));
+            }
+            let split_at = parts[1]
+                .find(|c: char| !c.is_ascii_alphabetic())
+                .unwrap_or(parts[1].len());
+            let letters = parts[1][..split_at].to_string();
+            let tail = &parts[1][split_at..];
+            let mut rem = Vec::new();
+            if !tail.is_empty() {
+                rem.push(tail);
+            }
+            rem.extend_from_slice(&parts[2..]);
+            return (area, letters, rem.join("-"));
+        }
+        if parts[0].chars().all(|c| c.is_ascii_alphabetic()) {
+            return (None, parts[0].to_string(), parts[1..].join("-"));
+        }
+        let split_at = parts[0]
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(parts[0].len());
+        let letters = parts[0][..split_at].to_string();
+        let tail = &parts[0][split_at..];
+        let mut rem = Vec::new();
+        if !tail.is_empty() {
+            rem.push(tail);
+        }
+        rem.extend_from_slice(&parts[1..]);
+        return (None, letters, rem.join("-"));
+    }
+
+    // Single segment (e.g., "PI101")
+    let split_at = norm
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(norm.len());
+    (
+        None,
+        norm[..split_at].to_string(),
+        norm[split_at..].to_string(),
+    )
+}
+
+fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind> {
+    if matches!(prefix, "PBE" | "P" | "PMP" | "PU")
+        || (prefix.len() <= 3 && desc_up.contains("PUMP"))
+    {
+        return Some(EquipmentKind::CentrifugalPump);
+    }
+    if matches!(prefix, "K" | "C" | "CMP" | "COMP" | "GB")
+        || desc_up.contains("COMPRESSOR")
+        || desc_up.contains("BLOWER")
+    {
+        return Some(EquipmentKind::Compressor);
+    }
+    if matches!(prefix, "E" | "HX" | "HE" | "EX" | "AC")
+        || desc_up.contains("EXCHANGER")
+        || desc_up.contains("COOLER")
+        || desc_up.contains("HEATER")
+    {
+        return Some(EquipmentKind::HeatExchanger);
+    }
+    if matches!(prefix, "SPS" | "FLT" | "STR" | "FIL")
+        || (matches!(prefix, "F" | "FL")
+            && (desc_up.contains("FILTER") || desc_up.contains("STRAINER")))
+    {
+        return Some(EquipmentKind::DuplexFilter);
+    }
+    if matches!(
+        prefix,
+        "V" | "D" | "T" | "TK" | "VES" | "SEP" | "DRUM" | "ZZZ"
+    ) || desc_up.contains("VESSEL")
+        || desc_up.contains("SEPARATOR")
+        || desc_up.contains("DRUM")
+        || desc_up.contains("TANK")
+    {
+        return Some(EquipmentKind::VerticalVessel);
+    }
+    if matches!(prefix, "R" | "RX" | "B" | "M" | "EQ") {
+        return Some(EquipmentKind::Generic);
+    }
+    None
+}
+
+fn equipment_subtitle(kind: EquipmentKind, desc: &str) -> String {
+    let trimmed = desc.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_ascii_uppercase();
+    }
+    match kind {
+        EquipmentKind::CentrifugalPump => "CENTRIFUGAL PUMP".to_string(),
+        EquipmentKind::Compressor => "PROCESS COMPRESSOR".to_string(),
+        EquipmentKind::HeatExchanger => "SHELL & TUBE EXCHANGER".to_string(),
+        EquipmentKind::VerticalVessel => "PROCESS VESSEL".to_string(),
+        EquipmentKind::DuplexFilter => "DUPLEX STRAINER / FILTER".to_string(),
+        EquipmentKind::Generic => "PROCESS EQUIPMENT".to_string(),
+    }
+}
+
+fn loop_stem(suffix: &str) -> String {
+    // Strip trailing single letter suffix (e.g. "1211-11A" -> "1211-11") for flexible loop matching
+    let bytes = suffix.as_bytes();
+    if bytes.len() >= 2
+        && bytes[bytes.len() - 1].is_ascii_alphabetic()
+        && bytes[bytes.len() - 2].is_ascii_digit()
+    {
+        suffix[..bytes.len() - 1].to_string()
+    } else {
+        suffix.to_string()
+    }
+}
+
 /// Builds a deterministic, ISA-101 compliant `HmiModel` from a flat list of P&ID instruments/tags.
 /// Used when running offline directly from a desktop project (without VLM tiles).
+/// Never injects hardcoded MODEC/PBE-1210B metadata, synthetic valves, or fabricated line numbers.
 pub fn model_from_simple_instruments(
     project_name: &str,
     doc_number: Option<&str>,
@@ -355,19 +480,20 @@ pub fn model_from_simple_instruments(
         project_name.trim().to_ascii_uppercase()
     };
     let doc_no = doc_number
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("4103-MI20-00DP-0001-001")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
         .to_string();
 
     let mut model = HmiModel {
         metadata: DisplayMetadata {
             doc_number: doc_no,
-            revision: "AB1".to_string(),
+            revision: String::new(),
             title: clean_title,
-            primary_tag: "EQ-1001".to_string(),
-            module_code: "MODULE TOPSIDES".to_string(),
-            project_name: "MODEC / EXXONMOBIL UARU PROJECT".to_string(),
-            equipment_rating: "ISA-101 / ASM HIGH-PERFORMANCE HMI".to_string(),
+            primary_tag: String::new(),
+            module_code: String::new(),
+            project_name: String::new(),
+            equipment_rating: "ISA-101 / EXPERION PKS 4K".to_string(),
         },
         ..Default::default()
     };
@@ -376,81 +502,204 @@ pub fn model_from_simple_instruments(
     let mut valves = Vec::new();
     let mut insts = Vec::new();
     let mut flow_elements = Vec::new();
-    let mut detected_equip_tag: Option<String> = None;
+    let mut detected_equipment: Vec<EquipmentNode> = Vec::new();
+    let mut area_codes: HashSet<String> = HashSet::new();
 
     for (idx, item) in instruments.iter().enumerate() {
         let tag = normalize_tag_canonical(&item.tag);
         if tag.is_empty() || !seen_tags.insert(tag.clone()) {
             continue;
         }
-        let prefix = tag.split('-').next().unwrap_or("").to_ascii_uppercase();
+        let (area_opt, prefix, _suffix) = extract_isa_parts(&tag);
+        if let Some(area) = area_opt {
+            area_codes.insert(area);
+        }
+        let fn_up = item.function.trim().to_ascii_uppercase();
+        let eff_prefix = if prefix.is_empty() {
+            fn_up.clone()
+        } else {
+            prefix.clone()
+        };
         let desc_up = item.description.to_ascii_uppercase();
-        let is_psd = prefix.starts_with("XV")
-            || prefix.starts_with("SDV")
-            || prefix.starts_with("BDV")
-            || prefix.starts_with("ESD")
-            || prefix.starts_with("PSD")
-            || prefix.starts_with("UZ")
-            || prefix.starts_with("ZS")
-            || prefix.ends_with("Z")
+        let layer_up = item.layer.to_ascii_uppercase();
+        let has_safety_alarm = item.alarms.iter().any(|a| {
+            let au = a.to_ascii_uppercase();
+            au.ends_with("HH")
+                || au.ends_with("LL")
+                || au.contains("PSD")
+                || au.contains("ESD")
+                || au.contains("TRIP")
+                || au.contains("SIS")
+        });
+        let is_psd = matches!(
+            eff_prefix.as_str(),
+            "XV" | "SDV"
+                | "BDV"
+                | "ESDV"
+                | "SSV"
+                | "PAHH"
+                | "PALL"
+                | "TAHH"
+                | "TALL"
+                | "LAHH"
+                | "LALL"
+                | "FAHH"
+                | "FALL"
+                | "VAHH"
+                | "XAHH"
+                | "UZ"
+                | "XY"
+                | "UY"
+                | "ZS"
+                | "ZSC"
+                | "ZSO"
+                | "SHH"
+                | "SLL"
+        ) || eff_prefix.starts_with("ESD")
+            || eff_prefix.starts_with("PSD")
+            || eff_prefix.starts_with("SIS")
+            || eff_prefix.ends_with("HH")
+            || eff_prefix.ends_with("LL")
+            || eff_prefix.ends_with('Z')
+            || has_safety_alarm
             || desc_up.contains("ESD")
             || desc_up.contains("PSD")
-            || desc_up.contains("SHUTDOWN");
+            || desc_up.contains("SIS")
+            || desc_up.contains("SHUTDOWN")
+            || desc_up.contains("TRIP")
+            || layer_up.contains("SIS")
+            || layer_up.contains("PSD")
+            || layer_up.contains("ESD");
 
-        if matches!(prefix.as_str(), "XV" | "SDV" | "BDV" | "ESDV" | "SSV") {
+        // 1. Shutdown / ESD / Blowdown actuated valves
+        if matches!(
+            eff_prefix.as_str(),
+            "XV" | "SDV" | "BDV" | "ESDV" | "SSV" | "MOV" | "SOV"
+        ) {
+            let lane_hint = if eff_prefix == "BDV" || layer_up.contains("FLARE") {
+                LaneHint::Flare
+            } else if layer_up.contains("RECYC") || desc_up.contains("RECYCLE") {
+                LaneHint::Recycle
+            } else {
+                LaneHint::Main
+            };
             valves.push(ValveNode {
-                tag: tag.clone(),
+                tag,
                 kind: ValveKind::ShutdownActuated {
-                    fail_mode: if prefix == "BDV" { "FO" } else { "FC" }.to_string(),
-                    size: "10\"".to_string(),
+                    fail_mode: if eff_prefix == "BDV" { "FO" } else { "FC" }.to_string(),
+                    size: String::new(),
                     solenoid_tag: None,
                 },
-                line_ref: "MAIN PROCESS".to_string(),
-                lane_hint: if valves.len() % 4 == 3 {
-                    LaneHint::Recycle
+                line_ref: if layer_up.contains("DISCH") || desc_up.contains("DISCHARGE") {
+                    "DISCHARGE".to_string()
                 } else {
-                    LaneHint::Main
+                    "MAIN PROCESS".to_string()
                 },
+                lane_hint,
                 order: (idx as u32) + 1,
                 normal_state: None,
                 spec_break: None,
             });
             continue;
         }
+
+        // 2. Modulating control valves
         if matches!(
-            prefix.as_str(),
-            "FV" | "PV" | "LV" | "TV" | "CV" | "PCV" | "FCV" | "LCV"
+            eff_prefix.as_str(),
+            "FV" | "PV" | "LV" | "TV" | "CV" | "PCV" | "FCV" | "LCV" | "TCV"
         ) {
+            let lane_hint = if layer_up.contains("RECYC")
+                || desc_up.contains("RECYCLE")
+                || desc_up.contains("MIN FLOW")
+                || matches!(eff_prefix.as_str(), "FV" | "FCV")
+            {
+                LaneHint::Recycle
+            } else {
+                LaneHint::Main
+            };
             valves.push(ValveNode {
-                tag: tag.clone(),
+                tag,
                 kind: ValveKind::ControlModulating {
                     fail_mode: "FO".to_string(),
-                    size: "8\"".to_string(),
+                    size: String::new(),
                 },
                 line_ref: "CONTROL LOOP".to_string(),
-                lane_hint: if prefix == "FV" || prefix == "FCV" {
-                    LaneHint::Recycle
-                } else {
-                    LaneHint::Main
-                },
+                lane_hint,
                 order: (idx as u32) + 1,
                 normal_state: None,
                 spec_break: None,
             });
             continue;
         }
-        if matches!(prefix.as_str(), "PSV" | "PRV" | "TSV") {
+
+        // 3. Check / Non-Return valves
+        if matches!(eff_prefix.as_str(), "NRV" | "CKV" | "CHV" | "CVK")
+            || desc_up.contains("CHECK VALVE")
+            || desc_up.contains("NON-RETURN")
+        {
             valves.push(ValveNode {
-                tag: tag.clone(),
+                tag,
+                kind: ValveKind::CheckNonReturn,
+                line_ref: "DISCHARGE".to_string(),
+                lane_hint: LaneHint::Main,
+                order: (idx as u32) + 1,
+                normal_state: None,
+                spec_break: None,
+            });
+            continue;
+        }
+
+        // 4. Manual isolation valves
+        if matches!(
+            eff_prefix.as_str(),
+            "HV" | "BV" | "GV" | "MV" | "VLV" | "GLV"
+        ) {
+            let lane_hint = if layer_up.contains("DRAIN") || desc_up.contains("DRAIN") {
+                LaneHint::Drain1
+            } else if layer_up.contains("FLARE") || desc_up.contains("FLARE") {
+                LaneHint::Flare
+            } else if layer_up.contains("RECYC") || desc_up.contains("RECYCLE") {
+                LaneHint::Recycle
+            } else {
+                LaneHint::Main
+            };
+            let normal_state = if desc_up.contains("LOCKED OPEN") || desc_up.contains(" LO") {
+                Some("LO".to_string())
+            } else if desc_up.contains("NORMALLY CLOSED") || desc_up.contains(" NC") {
+                Some("NC".to_string())
+            } else {
+                None
+            };
+            valves.push(ValveNode {
+                tag,
+                kind: ValveKind::ManualIsolation,
+                line_ref: if layer_up.contains("DISCH") || desc_up.contains("DISCHARGE") {
+                    "DISCHARGE".to_string()
+                } else {
+                    "MAIN PROCESS".to_string()
+                },
+                lane_hint,
+                order: (idx as u32) + 1,
+                normal_state,
+                spec_break: None,
+            });
+            continue;
+        }
+
+        // 5. Pressure / Thermal safety relief valves
+        if matches!(eff_prefix.as_str(), "PSV" | "PRV" | "TSV" | "RV") {
+            let sp = if !item.unit.trim().is_empty() {
+                item.unit.trim().to_string()
+            } else {
+                "RELIEF".to_string()
+            };
+            valves.push(ValveNode {
+                tag,
                 kind: ValveKind::PressureSafetyAngle {
-                    setpoint: if item.unit.is_empty() {
-                        "SETPOINT".to_string()
-                    } else {
-                        item.unit.clone()
-                    },
+                    setpoint: sp,
                     note: None,
                 },
-                line_ref: "FLARE RELIEF".to_string(),
+                line_ref: "RELIEF HEADER".to_string(),
                 lane_hint: LaneHint::Flare,
                 order: (idx as u32) + 1,
                 normal_state: None,
@@ -458,42 +707,93 @@ pub fn model_from_simple_instruments(
             });
             continue;
         }
-        if prefix == "FE" || prefix == "FO" || prefix == "RO" {
+
+        // 6. Primary flow elements
+        if matches!(eff_prefix.as_str(), "FE" | "FO" | "RO") {
             flow_elements.push(FlowElementNode {
-                tag: tag.clone(),
-                element_type: prefix,
+                tag,
+                element_type: eff_prefix,
                 line_ref: "MAIN PROCESS".to_string(),
-                lane_hint: LaneHint::Main,
+                lane_hint: if layer_up.contains("RECYC") {
+                    LaneHint::Recycle
+                } else {
+                    LaneHint::Main
+                },
                 order: (idx as u32) + 1,
             });
             continue;
         }
-        if matches!(
-            prefix.as_str(),
-            "PBE" | "P" | "C" | "K" | "V" | "E" | "T" | "M"
-        ) && detected_equip_tag.is_none()
-        {
-            detected_equip_tag = Some(tag.clone());
+
+        // 7. Process equipment (capture ALL detected equipment items, not just the 1st)
+        if let Some(eq_kind) = classify_equipment_kind(&eff_prefix, &desc_up) {
+            let has_motor = matches!(
+                eq_kind,
+                EquipmentKind::CentrifugalPump | EquipmentKind::Compressor
+            );
+            let zone_hint = match eq_kind {
+                EquipmentKind::VerticalVessel if !detected_equipment.is_empty() => ZoneHint::TopMid,
+                _ => ZoneHint::MainProcess,
+            };
+            detected_equipment.push(EquipmentNode {
+                tag: tag.clone(),
+                label: if item.description.trim().is_empty() {
+                    tag.clone()
+                } else {
+                    item.description.trim().to_ascii_uppercase()
+                },
+                subtitle: equipment_subtitle(eq_kind, &item.description),
+                ref_doc: None,
+                kind: eq_kind,
+                is_primary: false, // promoted below
+                motor_tag: has_motor.then(|| format!("M-{tag}")),
+                motor_power: None,
+                nozzles: vec!["N1".to_string(), "N2".to_string()],
+                zone_hint,
+            });
             continue;
         }
 
-        let is_local_gauge = matches!(prefix.as_str(), "PG" | "TG" | "LG");
-        let attached_to = if prefix.starts_with('F')
-            || prefix.starts_with('T')
-            || prefix.starts_with('V')
-            || prefix.starts_with('X')
+        // 8. Field gauges & DCS/SIS instrument data boxes
+        let is_local_gauge = matches!(eff_prefix.as_str(), "PG" | "TG" | "LG" | "FG");
+        let attached_to = if layer_up.contains("AUX")
+            || layer_up.contains("VMS")
+            || layer_up.contains("VIB")
+            || eff_prefix.starts_with('V')
+            || eff_prefix.starts_with("XI")
+            || eff_prefix.starts_with("XA")
+        {
+            AttachmentRef::AuxZone {
+                zone: ZoneHint::TopLeft,
+            }
+        } else if layer_up.contains("FLARE") || layer_up.contains("LUBE") {
+            AttachmentRef::AuxZone {
+                zone: ZoneHint::TopMid,
+            }
+        } else if layer_up.contains("SUCT")
+            || desc_up.contains("SUCTION")
+            || desc_up.contains("INLET")
+            || eff_prefix.starts_with("PD")
+            || eff_prefix.starts_with("DP")
+        {
+            AttachmentRef::MainSuction
+        } else if layer_up.contains("DISCH")
+            || desc_up.contains("DISCHARGE")
+            || desc_up.contains("OUTLET")
+            || eff_prefix.starts_with('F')
         {
             AttachmentRef::MainDischarge
-        } else if prefix.starts_with("PD") || prefix.starts_with("DP") || insts.len() % 2 == 0 {
+        } else if insts.len() % 3 == 0 {
             AttachmentRef::MainSuction
         } else {
             AttachmentRef::MainDischarge
         };
 
-        let tx_code = if item.function.trim().is_empty() {
-            Some(prefix.clone())
+        let tx_code = if !fn_up.is_empty() {
+            Some(fn_up)
+        } else if !eff_prefix.is_empty() {
+            Some(eff_prefix.clone())
         } else {
-            Some(item.function.trim().to_ascii_uppercase())
+            None
         };
 
         insts.push(InstrumentNode {
@@ -503,110 +803,126 @@ pub fn model_from_simple_instruments(
             alarms: item.alarms.clone(),
             is_psd,
             is_local_gauge,
-            detail_note: None,
+            detail_note: if item.description.trim().is_empty() {
+                None
+            } else {
+                Some(item.description.trim().to_string())
+            },
             linked_to: None,
             attached_to,
             controls_valve: None,
         });
     }
 
+    // Match controllers (FIC/PIC/LIC/TIC/FC/PC/LC/TC) -> modulating valves (FV/FCV/PV/PCV/LV/LCV/TV/TCV)
+    // and flow transmitters/indicators (FI/FIC/FT/FIT/FQ/FQI) -> primary flow elements (FE/FO/RO)
     for inst in &mut insts {
-        if let Some((pref, rest)) = inst.tag.split_once('-') {
-            let target_valve_prefix = match pref {
-                "FIC" | "FC" => Some("FV"),
-                "PIC" | "PC" => Some("PV"),
-                "LIC" | "LC" => Some("LV"),
-                "TIC" | "TC" => Some("TV"),
-                _ => None,
-            };
-            if let Some(vp) = target_valve_prefix {
-                let candidate = format!("{vp}-{rest}");
-                if valves.iter().any(|v| v.tag == candidate) {
-                    inst.controls_valve = Some(candidate.clone());
-                    model.control_signals.push(SignalEdge {
-                        from_tag: inst.tag.clone(),
-                        to_tag: candidate,
-                        label: "4-20mA".to_string(),
-                        is_psd: inst.is_psd,
-                    });
-                }
+        let (inst_area, pref, suffix) = extract_isa_parts(&inst.tag);
+        if suffix.is_empty() {
+            continue;
+        }
+        let stem = loop_stem(&suffix);
+
+        let target_valve_prefixes: &[&str] = match pref.as_str() {
+            "FIC" | "FC" => &["FV", "FCV"],
+            "PIC" | "PC" => &["PV", "PCV"],
+            "LIC" | "LC" => &["LV", "LCV"],
+            "TIC" | "TC" => &["TV", "TCV"],
+            _ => &[],
+        };
+        if !target_valve_prefixes.is_empty() {
+            if let Some(matched_valve) = valves.iter().find(|v| {
+                let (v_area, v_pref, v_suf) = extract_isa_parts(&v.tag);
+                target_valve_prefixes.contains(&v_pref.as_str())
+                    && (v_area == inst_area || v_area.is_none() || inst_area.is_none())
+                    && (v_suf == suffix || loop_stem(&v_suf) == stem)
+            }) {
+                inst.controls_valve = Some(matched_valve.tag.clone());
+                inst.attached_to = AttachmentRef::MainDischarge;
+                model.control_signals.push(SignalEdge {
+                    from_tag: inst.tag.clone(),
+                    to_tag: matched_valve.tag.clone(),
+                    label: "4-20mA".to_string(),
+                    is_psd: inst.is_psd,
+                });
+            }
+        }
+
+        if matches!(
+            pref.as_str(),
+            "FI" | "FIC" | "FT" | "FIT" | "FQ" | "FQI" | "FC" | "FAL" | "FALL" | "FAH" | "FAHH"
+        ) {
+            if let Some(matched_fe) = flow_elements.iter().find(|fe| {
+                let (fe_area, _, fe_suf) = extract_isa_parts(&fe.tag);
+                (fe_area == inst_area || fe_area.is_none() || inst_area.is_none())
+                    && (fe_suf == suffix || loop_stem(&fe_suf) == stem)
+            }) {
+                inst.linked_to = Some(matched_fe.tag.clone());
+                inst.attached_to = AttachmentRef::MainDischarge;
             }
         }
     }
 
-    let primary_tag = detected_equip_tag.unwrap_or_else(|| "P-1001".to_string());
-    model.metadata.primary_tag = primary_tag.clone();
+    // Set module_code only if all area-prefixed tags share one real area code
+    if area_codes.len() == 1 {
+        if let Some(area) = area_codes.into_iter().next() {
+            model.metadata.module_code = format!("AREA {area}");
+        }
+    }
 
-    model.equipment.push(EquipmentNode {
-        tag: primary_tag.clone(),
-        label: model.metadata.title.clone(),
-        subtitle: "PROCESS EQUIPMENT".to_string(),
-        ref_doc: None,
-        kind: EquipmentKind::CentrifugalPump,
-        is_primary: true,
-        motor_tag: Some(format!("M-{primary_tag}")),
-        motor_power: None,
-        nozzles: vec!["N1".to_string(), "N2".to_string()],
-        zone_hint: ZoneHint::MainProcess,
-    });
-
-    if valves.is_empty() {
-        valves.push(ValveNode {
-            tag: "XV-IN".to_string(),
-            kind: ValveKind::ShutdownActuated {
-                fail_mode: "FC".to_string(),
-                size: "12\"".to_string(),
-                solenoid_tag: None,
-            },
-            line_ref: "MAIN PROCESS".to_string(),
-            lane_hint: LaneHint::Main,
-            order: 1,
-            normal_state: None,
-            spec_break: None,
-        });
-        valves.push(ValveNode {
-            tag: "NRV-OUT".to_string(),
-            kind: ValveKind::CheckNonReturn,
-            line_ref: "MAIN PROCESS".to_string(),
-            lane_hint: LaneHint::Main,
-            order: 2,
-            normal_state: None,
-            spec_break: None,
+    // Promote first non-filter equipment as primary; synthesize a neutral process unit only if none detected
+    if let Some(prim_idx) = detected_equipment
+        .iter()
+        .position(|e| e.kind != EquipmentKind::DuplexFilter)
+        .or_else(|| (!detected_equipment.is_empty()).then_some(0))
+    {
+        detected_equipment[prim_idx].is_primary = true;
+        detected_equipment[prim_idx].zone_hint = ZoneHint::MainProcess;
+        model.metadata.primary_tag = detected_equipment[prim_idx].tag.clone();
+        model.equipment = detected_equipment;
+    } else {
+        let fallback_tag = "PROCESS".to_string();
+        model.metadata.primary_tag = fallback_tag.clone();
+        model.equipment.push(EquipmentNode {
+            tag: fallback_tag,
+            label: model.metadata.title.clone(),
+            subtitle: "PROCESS UNIT".to_string(),
+            ref_doc: None,
+            kind: EquipmentKind::Generic,
+            is_primary: true,
+            motor_tag: None,
+            motor_power: None,
+            nozzles: vec!["IN".to_string(), "OUT".to_string()],
+            zone_hint: ZoneHint::MainProcess,
         });
     }
 
-    model.connectors = vec![
+    let primary_tag = model.metadata.primary_tag.clone();
+
+    // Clean, neutral off-page connectors — never fabricate foreign line numbers or sheet numbers
+    let mut connectors = vec![
         OffPageConnector {
             direction: ConnectorDirection::Inbound,
-            title: "PROCESS SUCTION HEADER".to_string(),
-            line_number: "12-PO-A2-0001".to_string(),
-            sheet_ref: "1201".to_string(),
+            title: "PROCESS INLET".to_string(),
+            line_number: String::new(),
+            sheet_ref: String::new(),
             pipe_class: PipeClass::MainProcess,
             lane_hint: LaneHint::Main,
         },
         OffPageConnector {
             direction: ConnectorDirection::Outbound,
-            title: "PROCESS DISCHARGE HEADER".to_string(),
-            line_number: "10-PO-G2-0002".to_string(),
-            sheet_ref: "1201".to_string(),
+            title: "PROCESS OUTLET".to_string(),
+            line_number: String::new(),
+            sheet_ref: String::new(),
             pipe_class: PipeClass::MainProcess,
             lane_hint: LaneHint::Main,
-        },
-        OffPageConnector {
-            direction: ConnectorDirection::Outbound,
-            title: "TO CLOSED DRAIN HDR (2500#)".to_string(),
-            line_number: "02-DC-G2N-0003".to_string(),
-            sheet_ref: "3403".to_string(),
-            pipe_class: PipeClass::Drain,
-            lane_hint: LaneHint::Drain1,
         },
     ];
-
-    model.pipes = vec![
+    let mut pipes = vec![
         PipeEdge {
             id: "pipe-main-suction".to_string(),
-            line_number: "12-PO-A2-0001".to_string(),
-            service_code: "PO".to_string(),
+            line_number: String::new(),
+            service_code: String::new(),
             class: PipeClass::MainProcess,
             from: "IN-MAIN".to_string(),
             to: primary_tag.clone(),
@@ -615,43 +931,77 @@ pub fn model_from_simple_instruments(
         },
         PipeEdge {
             id: "pipe-main-discharge".to_string(),
-            line_number: "10-PO-G2-0002".to_string(),
-            service_code: "PO".to_string(),
+            line_number: String::new(),
+            service_code: String::new(),
             class: PipeClass::MainProcess,
             from: primary_tag,
             to: "OUT-MAIN".to_string(),
             lane_hint: LaneHint::Main,
             spec_break: None,
         },
-        PipeEdge {
+    ];
+
+    if valves.iter().any(|v| v.lane_hint == LaneHint::Flare) {
+        connectors.push(OffPageConnector {
+            direction: ConnectorDirection::Outbound,
+            title: "RELIEF / FLARE HEADER".to_string(),
+            line_number: String::new(),
+            sheet_ref: String::new(),
+            pipe_class: PipeClass::AuxReliefLube,
+            lane_hint: LaneHint::Flare,
+        });
+    }
+    if valves.iter().any(|v| v.lane_hint == LaneHint::Recycle) {
+        connectors.push(OffPageConnector {
+            direction: ConnectorDirection::Outbound,
+            title: "RECYCLE / CONTROL RETURN".to_string(),
+            line_number: String::new(),
+            sheet_ref: String::new(),
+            pipe_class: PipeClass::MainProcess,
+            lane_hint: LaneHint::Recycle,
+        });
+    }
+    if valves.iter().any(|v| v.lane_hint == LaneHint::Drain1) {
+        connectors.push(OffPageConnector {
+            direction: ConnectorDirection::Outbound,
+            title: "DRAIN HEADER".to_string(),
+            line_number: String::new(),
+            sheet_ref: String::new(),
+            pipe_class: PipeClass::Drain,
+            lane_hint: LaneHint::Drain1,
+        });
+        pipes.push(PipeEdge {
             id: "pipe-drain-1".to_string(),
-            line_number: "02-DC-G2N-0003".to_string(),
-            service_code: "DC".to_string(),
+            line_number: String::new(),
+            service_code: String::new(),
             class: PipeClass::Drain,
-            from: "EQUIP-DRAIN".to_string(),
+            from: "DISCH-TEE".to_string(),
             to: "OUT-DRAIN1".to_string(),
             lane_hint: LaneHint::Drain1,
             spec_break: None,
-        },
-    ];
+        });
+    }
 
+    model.connectors = connectors;
+    model.pipes = pipes;
     model.valves = valves;
     model.instruments = insts;
     model.flow_elements = flow_elements;
     model.design_specs = vec![
         (
             "DISPLAY STANDARD".to_string(),
-            "EXPERION PKS / ISA-101".to_string(),
+            "HONEYWELL EXPERION PKS / ISA-101".to_string(),
         ),
         (
-            "CANVAS".to_string(),
-            "3840x2160 (4K) / 3072x1806 PI VISION".to_string(),
+            "AVEVA PI VISION".to_string(),
+            "3840x2160 (4K) / 3072x1806 STATIC BG".to_string(),
         ),
         (
             "INSTRUMENTS".to_string(),
             model.instruments.len().to_string(),
         ),
         ("VALVES".to_string(), model.valves.len().to_string()),
+        ("EQUIPMENT".to_string(), model.equipment.len().to_string()),
     ];
     model
 }
@@ -1221,7 +1571,7 @@ pub const PBE_1210B_FIXTURE_JSON: &str = r##"{
     },
     {
       "id": "p-drain-2",
-      "line_number": "03-DO-A2-121126",
+      "line_number": "03-DO-A2-121126 → 04-DO-A2-121102",
       "service_code": "DO",
       "class": "drain",
       "from": "PBE-1210B-BASE",

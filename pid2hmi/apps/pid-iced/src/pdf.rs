@@ -96,7 +96,7 @@ const KNOWN_INDUSTRIAL_PREFIXES: &[&str] = &[
     // Variáveis definidas pelo usuário amplamente usadas (densidade, condutividade, umidade)
     "DT", "DIT", "DI", "DIC", "DS", "DA", "GT", "GIT", "GI", "MT", "MIT", "MI",
     // Equipamentos / pacotes industriais frequentes em P&IDs
-    "PBE", "PBA", "PBC", "PBD", "CBA", "CBB", "ZZZ", "VSL", "KOD", "HEX", "SEP", "SCR", "FLR",
+    "PBE", "PBA", "PBC", "PBD", "CBA", "CBB", "ZZZ", "KOD", "HEX", "SEP", "SCR", "FLR",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -780,7 +780,9 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
         if !x0.is_finite() || !w.is_finite() || !h.is_finite() || !y_pdf.is_finite() {
             continue;
         }
-        let is_rot = (span.rotation_degrees.abs() - 90.0).abs() <= 20.0;
+        let rot_norm = span.rotation_degrees.rem_euclid(360.0);
+        let is_rot = (rot_norm.rem_euclid(180.0) - 90.0).abs() <= 20.0;
+        let going_up = (rot_norm - 90.0).abs() <= 20.0;
         let y_top = (page_h - (y_pdf + h)).clamp(0.0, page_h);
         let y_bot = (page_h - y_pdf).clamp(y_top, page_h);
         let effective_h = (y_bot - y_top).max(f64::from(span.font_size).max(1.0));
@@ -819,24 +821,44 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
                 continue;
             }
 
-            // Subdivide spans multi-palavra proporcionalmente à posição de caractere.
+            // Subdivide spans multi-palavra proporcionalmente à posição de caractere
+            // (ao longo de Y quando vertical, ou ao longo de X quando horizontal).
             let span_w = if w > 0.0 {
                 w
             } else {
                 total_chars * line_h * 0.5
             };
+            let span_h = (ly1 - ly0).max(1.0);
             let mut cursor_chars = 0usize;
             for token in parts {
                 let token_chars = token.chars().count();
                 let start_frac = cursor_chars as f64 / total_chars;
                 let end_frac = ((cursor_chars + token_chars) as f64 / total_chars).min(1.0);
-                let tx0 = x0 + span_w * start_frac;
-                let tx1 = (x0 + span_w * end_frac).max(tx0 + 1.0);
-                words.push(Word {
-                    text: token.to_string(),
-                    b: [tx0, ly0, tx1, ly1],
-                    rotated: Some(is_rot),
-                });
+                if is_rot {
+                    let x1 = (x0 + span_w).max(x0 + 1.0);
+                    let (ty0, ty1) = if going_up {
+                        let b1 = ly1 - span_h * start_frac;
+                        let b0 = (ly1 - span_h * end_frac).clamp(ly0, (b1 - 1.0).max(ly0));
+                        (b0, b1.max(b0 + 1.0))
+                    } else {
+                        let b0 = ly0 + span_h * start_frac;
+                        let b1 = (ly0 + span_h * end_frac).max(b0 + 1.0).min(ly1);
+                        (b0, b1.max(b0 + 1.0))
+                    };
+                    words.push(Word {
+                        text: token.to_string(),
+                        b: [x0, ty0, x1, ty1],
+                        rotated: Some(true),
+                    });
+                } else {
+                    let tx0 = x0 + span_w * start_frac;
+                    let tx1 = (x0 + span_w * end_frac).max(tx0 + 1.0);
+                    words.push(Word {
+                        text: token.to_string(),
+                        b: [tx0, ly0, tx1, ly1],
+                        rotated: Some(false),
+                    });
+                }
                 cursor_chars += token_chars + 1;
             }
         }

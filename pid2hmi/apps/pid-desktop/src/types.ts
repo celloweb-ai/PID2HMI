@@ -239,6 +239,7 @@ export interface ImportReport {
 export interface AppSnapshot {
   project: Project;
   can_undo: boolean;
+  has_experion_model: boolean;
   source_revision: number;
   last_auto_assign: AutoAssignReport | null;
   registry: MappingRow[];
@@ -267,16 +268,10 @@ export type SmartImportResult =
 export type ExportTarget =
   | "experion_4k_pivision_zip"
   | "experion_4k_svg"
-  | "fuxa_svg"
-  | "normalized_hmi_svg"
-  | "pi_vision_static"
-  | "pi_vision_custom_symbol"
-  | "in_touch_svg"
-  | "rapid_scada_scheme"
-  | "dexpi_xml"
-  | "joint_js_json"
-  | "conference_report"
-  | "project_json";
+  | "pi_vision_3072_png"
+  | "experion_4k_png"
+  | "pi_vision_3072_jpg"
+  | "experion_4k_jpg";
 
 export interface OverlapWarning {
   a_id: string;
@@ -345,7 +340,6 @@ export interface ExportTargetInfo {
   label_pt: string;
   note_en: string;
   note_pt: string;
-  is_directory: boolean;
 }
 
 export interface SymbolItemDto {

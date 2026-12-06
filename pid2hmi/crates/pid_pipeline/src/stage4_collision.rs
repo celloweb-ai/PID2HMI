@@ -30,7 +30,8 @@ pub struct LayoutAudit {
     pub residual_overlaps: Vec<OverlapWarning>,
 }
 
-/// Abbreviates verbose off-page connector titles deterministically until they fit `max_w`.
+/// Abbreviates verbose off-page connector titles deterministically until they fit `max_w`,
+/// falling back to clean ellipsis truncation so text never overflows the connector chamfer.
 pub fn abbreviate_connector_title(title: &str, max_w: f64) -> String {
     let mut current = title.trim().to_string();
     let replacements = [
@@ -46,18 +47,29 @@ pub fn abbreviate_connector_title(title: &str, max_w: f64) -> String {
         ("FLOWLINE", "FLWLN"),
     ];
     for (from, to) in replacements {
-        if estimate_text_width(&current, 16.5, true) <= max_w {
+        if estimate_text_width(&current, 16.0, true) <= max_w {
             break;
         }
         if current.contains(from) {
             current = current.replace(from, to);
         }
     }
+    if estimate_text_width(&current, 16.0, true) > max_w {
+        let mut chars: Vec<char> = current.chars().collect();
+        while chars.len() > 4 {
+            chars.pop();
+            let candidate = format!("{}...", chars.iter().collect::<String>().trim_end());
+            if estimate_text_width(&candidate, 16.0, true) <= max_w {
+                return candidate;
+            }
+        }
+    }
     current
 }
 
-/// Collects thin bounding rectangles for every dashed `SignalEdge` segment (Bug 3 fix: prevents
-/// pipe line labels and `LO`/`NC` state labels from colliding with control/impulse signal traces).
+/// Collects thin bounding rectangles for every dashed `SignalEdge` segment.
+/// Encodes both `from_tag` and `to_tag` so `audit_overlaps` can ignore legitimate attachments
+/// while catching signals cutting through foreign valves, chips, tags, or instruments.
 fn collect_signal_segment_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
     let mut out = Vec::new();
     for (s_idx, sig) in plan.signals.iter().enumerate() {
@@ -69,7 +81,7 @@ fn collect_signal_segment_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
             let w = (x1 - x2).abs().max(2.0) + 8.0;
             let h = (y1 - y2).abs().max(2.0) + 8.0;
             out.push((
-                format!("signal-seg:{}-{s_idx}-{p_idx}", sig.from_tag),
+                format!("signal-seg:{}:{}:{s_idx}:{p_idx}", sig.from_tag, sig.to_tag),
                 Rect::new(min_x, min_y, w, h),
             ));
         }
@@ -77,27 +89,41 @@ fn collect_signal_segment_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
     out
 }
 
+fn union_rect(a: Rect, b: Rect) -> Rect {
+    let min_x = a.min_x().min(b.min_x());
+    let min_y = a.min_y().min(b.min_y());
+    let max_x = a.max_x().max(b.max_x());
+    let max_y = a.max_y().max(b.max_y());
+    Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
+}
+
 /// Runs deterministic collision resolution on `plan` and returns a structured `LayoutAudit`.
 pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
     let mut resolved_count = 0usize;
     let mut iterations = 0usize;
 
-    // 1. Off-page connectors: bottom-right sheet badge + title auto-abbreviation
+    // 1. Off-page connectors: dynamic bottom-right sheet badge (clear of chamfer tip) + title abbreviation/truncation
     for conn in &mut plan.connectors {
-        let max_title_w = conn.rect.w - 46.0;
+        let sheet_trimmed = conn.node.sheet_ref.trim();
+        let badge_w = if sheet_trimmed.is_empty() {
+            0.0
+        } else {
+            let sheet_txt = format!("SH {sheet_trimmed}");
+            (estimate_text_width(&sheet_txt, 14.0, true) + 18.0).clamp(76.0, 148.0)
+        };
+        let badge_h = 26.0;
+        conn.badge_rect = Rect::new(
+            conn.rect.max_x() - badge_w - 22.0,
+            conn.rect.max_y() - badge_h - 8.0,
+            badge_w,
+            badge_h,
+        );
+        let max_title_w = (conn.rect.w - 48.0).max(120.0);
         let abbr = abbreviate_connector_title(&conn.display_title, max_title_w);
         if abbr != conn.display_title {
             conn.display_title = abbr;
             resolved_count += 1;
         }
-        let badge_w = 82.0;
-        let badge_h = 26.0;
-        conn.badge_rect = Rect::new(
-            conn.rect.max_x() - badge_w - 14.0,
-            conn.rect.max_y() - badge_h - 8.0,
-            badge_w,
-            badge_h,
-        );
     }
 
     // 2. Equipment vs Lateral Boxes (e.g. Motor vs MCC/PSD >= motor.max_x + 35 px)
@@ -118,7 +144,7 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         }
     }
 
-    // 3. PSV text placement: if any equipment/instrument/nav/zone sits to the left of PSV, force right side (`cx + 28`, `start`)
+    // 3. PSV text placement: if any equipment/instrument/nav sits to the left of PSV, force right side (`cx + 28`, `start`)
     let left_obstacles: Vec<Rect> = plan
         .equipment
         .iter()
@@ -127,14 +153,20 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         .chain(plan.nav_packages.iter().map(|p| p.rect))
         .collect();
     for v in &mut plan.valves {
-        if matches!(v.node.kind, ValveKind::PressureSafetyAngle { .. }) {
+        if let ValveKind::PressureSafetyAngle { setpoint, note } = &v.node.kind {
             let has_left = left_obstacles
                 .iter()
                 .any(|r| r.max_x() < v.cx && (r.cy() - v.cy).abs() < 420.0);
             if has_left && v.label_anchor != "start" {
                 v.label_x = v.cx + 28.0;
                 v.label_anchor = "start".to_string();
-                v.label_rect = text_rect(v.label_x, v.label_y, &v.node.tag, 20.0, true, "start");
+                let tag_r = text_rect(v.label_x, v.label_y, &v.node.tag, 20.0, true, "start");
+                let sp_line = match note {
+                    Some(n) if !n.is_empty() => format!("SET {setpoint} | {n}"),
+                    _ => format!("SET {setpoint}"),
+                };
+                let sp_r = text_rect(v.label_x, v.label_y + 18.0, &sp_line, 14.0, false, "start");
+                v.label_rect = union_rect(tag_r, sp_r);
                 resolved_count += 1;
             }
         }
@@ -149,41 +181,124 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
 
         // 4a. Separate instrument data_boxes from each other & from pinned rects (staying within zone_bounds)
         for i in 0..plan.instruments.len() {
-            if plan.instruments[i].node.is_local_gauge {
-                continue;
-            }
+            let is_gauge_i = plan.instruments[i].node.is_local_gauge;
             let (zmin, zmax) = plan.instruments[i].zone_bounds;
             for j in 0..i {
-                if plan.instruments[j].node.is_local_gauge {
-                    continue;
-                }
+                let is_gauge_j = plan.instruments[j].node.is_local_gauge;
                 let a = plan.instruments[i].rect;
                 let b = plan.instruments[j].rect;
+                if is_gauge_i && is_gauge_j {
+                    if a.expanded(4.0).intersects(&b) {
+                        let try_left = b.min_x() - a.w - 14.0;
+                        let try_right = b.max_x() + 14.0;
+                        if try_left >= zmin {
+                            plan.instruments[i].rect.x = try_left;
+                            let new_cx = plan.instruments[i].rect.cx();
+                            if let Some(tp) = plan.instruments[i].tap_points.first_mut() {
+                                tp.0 = new_cx;
+                            }
+                            changed_in_pass = true;
+                            resolved_count += 1;
+                        } else if try_right + a.w <= zmax {
+                            plan.instruments[i].rect.x = try_right;
+                            let new_cx = plan.instruments[i].rect.cx();
+                            if let Some(tp) = plan.instruments[i].tap_points.first_mut() {
+                                tp.0 = new_cx;
+                            }
+                            changed_in_pass = true;
+                            resolved_count += 1;
+                        }
+                    }
+                    continue;
+                }
+                if is_gauge_i || is_gauge_j {
+                    continue;
+                }
                 if a.expanded(MIN_DATA_BOX_GAP * 0.5).intersects(&b) {
                     let next_x = b.max_x() + MIN_DATA_BOX_GAP;
                     if next_x + a.w <= zmax {
                         plan.instruments[i].rect.x = next_x;
                     } else {
                         plan.instruments[i].rect.x = zmin;
-                        plan.instruments[i].rect.y = b.max_y() + MIN_DATA_BOX_GAP;
+                        // Avoid pushing an instrument right onto Y_MAIN (1120)
+                        let next_y = b.max_y() + MIN_DATA_BOX_GAP;
+                        plan.instruments[i].rect.y = if (next_y..next_y + a.h).contains(&1120.0) {
+                            1225.0
+                        } else {
+                            next_y.min(2040.0 - a.h)
+                        };
                     }
                     changed_in_pass = true;
                     resolved_count += 1;
                 }
             }
+            if is_gauge_i {
+                continue;
+            }
             for (_, p_rect) in &pinned {
                 if plan.instruments[i].rect.intersects(p_rect) {
-                    let try_up = p_rect.min_y() - plan.instruments[i].rect.h - 16.0;
-                    if try_up > 136.0 {
+                    let cur = plan.instruments[i].rect;
+                    let try_up = p_rect.min_y() - cur.h - 16.0;
+                    let try_right = p_rect.max_x() + 18.0;
+                    let try_down = p_rect.max_y() + 16.0;
+                    let try_left = p_rect.min_x() - cur.w - 18.0;
+                    let mut moved = false;
+                    if try_up > 172.0 {
                         plan.instruments[i].rect.y = try_up;
-                    } else {
-                        let try_right = p_rect.max_x() + 18.0;
-                        if try_right + plan.instruments[i].rect.w <= zmax {
-                            plan.instruments[i].rect.x = try_right;
-                        }
+                        moved = true;
+                    } else if try_right + cur.w <= zmax {
+                        plan.instruments[i].rect.x = try_right;
+                        moved = true;
+                    } else if try_down + cur.h < 2040.0 {
+                        plan.instruments[i].rect.y = try_down;
+                        moved = true;
+                    } else if try_left >= zmin {
+                        plan.instruments[i].rect.x = try_left;
+                        moved = true;
                     }
-                    changed_in_pass = true;
-                    resolved_count += 1;
+                    if moved {
+                        changed_in_pass = true;
+                        resolved_count += 1;
+                    }
+                }
+            }
+        }
+
+        // Re-anchor dashed signal endpoints ONLY if their attached box actually moved off the endpoint
+        reanchor_moved_signals(plan);
+
+        // 4a-gauges. Ensure local gauges do not sit on top of another transmitter's vertical impulse line
+        let sig_rects_for_gauges = collect_signal_segment_rects(plan);
+        for inst in &mut plan.instruments {
+            if !inst.node.is_local_gauge {
+                continue;
+            }
+            let inst_id = format!("inst:{}", inst.node.tag);
+            let (zmin, zmax) = inst.zone_bounds;
+            for (sid, srect) in &sig_rects_for_gauges {
+                if same_owned_entity(sid, &inst_id) {
+                    continue;
+                }
+                if inst.rect.expanded(4.0).intersects(srect) {
+                    let try_left = srect.min_x() - inst.rect.w - 14.0;
+                    let try_right = srect.max_x() + 14.0;
+                    if try_left >= zmin {
+                        inst.rect.x = try_left;
+                        let new_cx = inst.rect.cx();
+                        if let Some(tp) = inst.tap_points.first_mut() {
+                            tp.0 = new_cx;
+                        }
+                        changed_in_pass = true;
+                        resolved_count += 1;
+                    } else if try_right + inst.rect.w <= zmax {
+                        inst.rect.x = try_right;
+                        let new_cx = inst.rect.cx();
+                        if let Some(tp) = inst.tap_points.first_mut() {
+                            tp.0 = new_cx;
+                        }
+                        changed_in_pass = true;
+                        resolved_count += 1;
+                    }
                 }
             }
         }
@@ -198,6 +313,51 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
             occupied.push((format!("valve-tag:{}", v.node.tag), v.label_rect));
             if let Some((_, _, sr)) = &v.state_label_pos {
                 occupied.push((format!("valve-state:{}", v.node.tag), *sr));
+            }
+        }
+
+        // 4a-valves. Separate colliding valve tags (e.g., adjacent valves with long unit-prefixed tags)
+        for v in &mut plan.valves {
+            let tag_id = format!("valve-tag:{}", v.node.tag);
+            let collides = occupied.iter().any(|(id, r)| {
+                id != &tag_id && !same_owned_entity(id, &tag_id) && v.label_rect.intersects(r)
+            });
+            if collides {
+                let is_vertical = v.body_rect.h > v.body_rect.w;
+                let cands: Vec<(f64, f64)> = if is_vertical {
+                    vec![
+                        (v.cx - 38.0, v.cy - 24.0),
+                        (v.cx + 38.0, v.cy + 24.0),
+                        (v.cx - 38.0, v.cy + 24.0),
+                        (v.cx + 38.0, v.cy - 24.0),
+                    ]
+                } else {
+                    vec![
+                        (v.cx, v.cy + 62.0),
+                        (v.cx, v.cy - 44.0),
+                        (v.cx + 24.0, v.cy + 40.0),
+                        (v.cx - 24.0, v.cy + 40.0),
+                        (v.cx, v.cy + 84.0),
+                    ]
+                };
+                if let Some((nx, ny, nr)) = pick_zero_overlap_candidate(
+                    &v.node.tag,
+                    18.0,
+                    true,
+                    &v.label_anchor,
+                    &cands,
+                    &occupied,
+                    &tag_id,
+                ) {
+                    v.label_x = nx;
+                    v.label_y = ny;
+                    v.label_rect = nr;
+                    if let Some(entry) = occupied.iter_mut().find(|(id, _)| id == &tag_id) {
+                        entry.1 = nr;
+                    }
+                    changed_in_pass = true;
+                    resolved_count += 1;
+                }
             }
         }
 
@@ -222,6 +382,10 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                         *sx = nx;
                         *sy = ny;
                         *sr = nr;
+                        // Keep occupied table in sync so later labels see the new state-label rect
+                        if let Some(entry) = occupied.iter_mut().find(|(id, _)| id == &state_id) {
+                            entry.1 = nr;
+                        }
                         changed_in_pass = true;
                         resolved_count += 1;
                     }
@@ -233,18 +397,18 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         let valve_xs: Vec<(f64, f64)> = plan.valves.iter().map(|v| (v.cx, v.cy)).collect();
         for (idx, v) in plan.valves.iter_mut().enumerate() {
             if let Some(sb) = &mut v.spec_break_label {
-                let collides = occupied
-                    .iter()
-                    .any(|(id, r)| id != &sb.id && sb.rect.intersects(r));
+                let collides = occupied.iter().any(|(id, r)| {
+                    id != &sb.id && !same_owned_entity(id, &sb.id) && sb.rect.intersects(r)
+                });
                 if collides {
                     let mut cands = sb.candidates.clone();
                     if idx + 1 < valve_xs.len() && (valve_xs[idx + 1].1 - v.cy).abs() < 10.0 {
-                        cands.insert(0, ((valve_xs[idx + 1].0 + v.cx) * 0.5, v.cy - 86.0));
+                        cands.insert(0, ((valve_xs[idx + 1].0 + v.cx) * 0.5, v.cy - 98.0));
                     }
                     if idx > 0 && (valve_xs[idx - 1].1 - v.cy).abs() < 10.0 {
-                        cands.insert(0, ((valve_xs[idx - 1].0 + v.cx) * 0.5, v.cy - 86.0));
+                        cands.insert(0, ((valve_xs[idx - 1].0 + v.cx) * 0.5, v.cy - 98.0));
                     }
-                    cands.push((v.cx, v.cy - 104.0));
+                    cands.push((v.cx, v.cy - 114.0));
                     if let Some((nx, ny, nr)) = pick_zero_overlap_candidate(
                         &sb.text,
                         sb.font_size,
@@ -303,11 +467,120 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         }
     }
 
+    reanchor_moved_signals(plan);
     let residual_overlaps = audit_overlaps(plan);
     LayoutAudit {
         iterations,
         resolved_count,
         residual_overlaps,
+    }
+}
+
+fn point_on_rect_border(pt: (f64, f64), r: Rect, tol: f64) -> bool {
+    let in_x = pt.0 >= r.min_x() - tol && pt.0 <= r.max_x() + tol;
+    let in_y = pt.1 >= r.min_y() - tol && pt.1 <= r.max_y() + tol;
+    if !in_x || !in_y {
+        return false;
+    }
+    (pt.0 - r.min_x()).abs() <= tol
+        || (pt.0 - r.max_x()).abs() <= tol
+        || (pt.1 - r.min_y()).abs() <= tol
+        || (pt.1 - r.max_y()).abs() <= tol
+}
+
+fn base_signal_tag(tag: &str) -> &str {
+    tag.strip_suffix("-UP")
+        .or_else(|| tag.strip_suffix("-DN"))
+        .unwrap_or(tag)
+}
+
+/// Keeps dashed signal start/end anchors attached ONLY when an instrument or nav panel was actually
+/// shifted away from its original anchor point in Stage 4 — preserving intentional lateral offsets
+/// (e.g., `FIC-1211-11A -> FV-1211-11A`) and maintaining strict 90° Manhattan orthogonality.
+fn reanchor_moved_signals(plan: &mut LayoutPlan) {
+    let inst_rects: std::collections::HashMap<String, Rect> = plan
+        .instruments
+        .iter()
+        .map(|i| (i.node.tag.clone(), i.rect))
+        .collect();
+    let nav_rects: std::collections::HashMap<String, Rect> = plan
+        .nav_packages
+        .iter()
+        .map(|p| (p.node.tag.clone(), p.rect))
+        .collect();
+
+    for sig in &mut plan.signals {
+        if sig.points.len() < 2 {
+            continue;
+        }
+
+        // Start point attached to an instrument (including dual-tap -UP / -DN)
+        let from_base = base_signal_tag(&sig.from_tag);
+        if let Some(&src) = inst_rects.get(from_base) {
+            let old_start = sig.points[0];
+            if !point_on_rect_border(old_start, src, 2.0) {
+                let last = *sig.points.last().unwrap_or(&old_start);
+                let anchor_y = if last.1 < src.min_y() {
+                    src.min_y()
+                } else {
+                    src.max_y()
+                };
+                let anchor_x = if sig.from_tag.ends_with("-UP") {
+                    src.min_x() + 38.0
+                } else if sig.from_tag.ends_with("-DN") {
+                    src.max_x() - 38.0
+                } else {
+                    old_start.0.clamp(src.min_x() + 18.0, src.max_x() - 18.0)
+                };
+                let new_start = (anchor_x, anchor_y);
+                if sig.points.len() == 2 {
+                    let end = sig.points[1];
+                    if (new_start.0 - end.0).abs() > 1.0 && (new_start.1 - end.1).abs() > 1.0 {
+                        let mid_y = (new_start.1 + end.1) * 0.5;
+                        sig.points = vec![new_start, (new_start.0, mid_y), (end.0, mid_y), end];
+                    } else {
+                        sig.points[0] = new_start;
+                    }
+                } else {
+                    sig.points[0] = new_start;
+                    if (sig.points[1].0 - old_start.0).abs() < 1.0 {
+                        sig.points[1].0 = new_start.0;
+                    } else if (sig.points[1].1 - old_start.1).abs() < 1.0 {
+                        sig.points[1].1 = new_start.1;
+                    }
+                }
+            }
+        }
+
+        // End point attached to a nav package or an instrument (e.g. VMS UCP -> VAHH/TAHH)
+        let target_rect = nav_rects
+            .get(&sig.to_tag)
+            .or_else(|| inst_rects.get(&sig.to_tag))
+            .copied();
+        if let Some(dst) = target_rect {
+            let last_idx = sig.points.len() - 1;
+            let old_end = sig.points[last_idx];
+            if !point_on_rect_border(old_end, dst, 2.0) {
+                let first = sig.points[0];
+                let new_end = if first.1 > dst.max_y() {
+                    (dst.cx(), dst.max_y())
+                } else if first.1 < dst.min_y() {
+                    (dst.cx(), dst.min_y())
+                } else if first.0 <= dst.min_x() {
+                    (dst.min_x(), dst.cy())
+                } else {
+                    (dst.max_x(), dst.cy())
+                };
+                sig.points[last_idx] = new_end;
+                if last_idx >= 2 {
+                    if (sig.points[last_idx - 1].0 - old_end.0).abs() < 1.0 {
+                        sig.points[last_idx - 1].0 = new_end.0;
+                    } else if (sig.points[last_idx - 1].1 - old_end.1).abs() < 1.0 {
+                        sig.points[last_idx - 1].1 = new_end.1;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -361,31 +634,51 @@ fn collect_pinned_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
     for fe in &plan.flow_elements {
         out.push((format!("fe:{}", fe.node.tag), fe.rect));
     }
-    for conn in &plan.connectors {
-        out.push((format!("conn:{}", conn.node.line_number), conn.rect));
+    for (idx, conn) in plan.connectors.iter().enumerate() {
+        let key = if conn.node.line_number.trim().is_empty() {
+            format!("conn:{idx}")
+        } else {
+            format!("conn:{}:{idx}", conn.node.line_number)
+        };
+        out.push((key, conn.rect));
     }
     out.push(("specs-panel".to_string(), plan.specs_panel.rect));
     out
 }
 
-/// Checks all placed bounding boxes (including floating labels vs dashed signals) for any residual visual overlap.
+/// Checks all placed bounding boxes AND dashed signals vs floating labels, valve bodies/chips/tags,
+/// and non-owner instrument boxes for any residual visual overlap.
 pub fn audit_overlaps(plan: &LayoutPlan) -> Vec<OverlapWarning> {
     let mut items = collect_pinned_rects(plan);
+    let mut signal_checked: Vec<(String, Rect)> = Vec::new();
+
     for inst in &plan.instruments {
-        items.push((format!("inst:{}", inst.node.tag), inst.rect));
+        let id = format!("inst:{}", inst.node.tag);
+        items.push((id.clone(), inst.rect));
+        signal_checked.push((id, inst.rect));
     }
     for v in &plan.valves {
-        items.push((format!("valve-tag:{}", v.node.tag), v.label_rect));
+        let tag_id = format!("valve-tag:{}", v.node.tag);
+        items.push((tag_id.clone(), v.label_rect));
+        signal_checked.push((tag_id, v.label_rect));
+        signal_checked.push((format!("valve-body:{}", v.node.tag), v.body_rect));
+        if let Some(chip) = v.chip_rect {
+            signal_checked.push((format!("valve-chip:{}", v.node.tag), chip));
+        }
         if let Some((_, _, sr)) = &v.state_label_pos {
-            items.push((format!("valve-state:{}", v.node.tag), *sr));
+            let id = format!("valve-state:{}", v.node.tag);
+            items.push((id.clone(), *sr));
+            signal_checked.push((id, *sr));
         }
         if let Some(sb) = &v.spec_break_label {
             items.push((sb.id.clone(), sb.rect));
+            signal_checked.push((sb.id.clone(), sb.rect));
         }
     }
     for pipe in &plan.pipes {
         if let Some(lbl) = &pipe.label {
             items.push((lbl.id.clone(), lbl.rect));
+            signal_checked.push((lbl.id.clone(), lbl.rect));
         }
     }
 
@@ -407,15 +700,56 @@ pub fn audit_overlaps(plan: &LayoutPlan) -> Vec<OverlapWarning> {
             }
         }
     }
+
+    let signal_rects = collect_signal_segment_rects(plan);
+    for (target_id, target_rect) in &signal_checked {
+        for (sig_id, sig_rect) in &signal_rects {
+            if same_owned_entity(target_id, sig_id) {
+                continue;
+            }
+            // Allow an instrument's own start/end impulse line to touch its border by shrinking target slightly for non-label boxes
+            let check_rect = if target_id.starts_with("inst:")
+                || target_id.starts_with("valve-body:")
+                || target_id.starts_with("valve-chip:")
+            {
+                target_rect.expanded(-4.0)
+            } else {
+                *target_rect
+            };
+            let area = check_rect.intersection_area(sig_rect);
+            if area > 1.0 {
+                warnings.push(OverlapWarning {
+                    a_id: target_id.clone(),
+                    b_id: sig_id.clone(),
+                    area_px2: (area * 10.0).round() / 10.0,
+                });
+            }
+        }
+    }
     warnings
 }
 
 fn same_owned_entity(a: &str, b: &str) -> bool {
-    fn tag_of(s: &str) -> Option<&str> {
-        s.split_once(':').map(|(_, t)| t)
+    fn owners_of(s: &str) -> Vec<&str> {
+        if let Some(rest) = s.strip_prefix("signal-seg:") {
+            let mut parts = rest.split(':');
+            let mut out = Vec::new();
+            if let Some(from) = parts.next().filter(|t| !t.is_empty()) {
+                out.push(base_signal_tag(from));
+            }
+            if let Some(to) = parts.next().filter(|t| !t.is_empty()) {
+                out.push(base_signal_tag(to));
+            }
+            return out;
+        }
+        if let Some((_kind, tag)) = s.split_once(':') {
+            if !tag.is_empty() {
+                return vec![base_signal_tag(tag)];
+            }
+        }
+        Vec::new()
     }
-    match (tag_of(a), tag_of(b)) {
-        (Some(ta), Some(tb)) => ta == tb,
-        _ => false,
-    }
+    let oa = owners_of(a);
+    let ob = owners_of(b);
+    oa.iter().any(|ta| ob.contains(ta))
 }

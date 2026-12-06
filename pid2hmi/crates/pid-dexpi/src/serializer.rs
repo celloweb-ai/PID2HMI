@@ -138,7 +138,7 @@ pub fn export_dexpi_xml(
     plant_info.push_attribute(("Application", ORIGINATING_SYSTEM));
     plant_info.push_attribute(("ApplicationVersion", model.version.as_str()));
     plant_info.push_attribute(("Discipline", "Process"));
-    plant_info.push_attribute(("UnitsOfMeasure", "Metre"));
+    plant_info.push_attribute(("UnitsOfMeasure", "Millimetre"));
     writer.write_event(Event::Start(plant_info))?;
     write_empty_tag(&mut writer, "UnitsOfMeasure", &[("Distance", "Millimetre")])?;
     writer.write_event(Event::End(BytesEnd::new("PlantInformation")))?;
@@ -207,7 +207,7 @@ pub fn export_dexpi_xml(
             ("Layer", inst.layer.as_str(), "string"),
             ("ReviewDecision", decision_str.as_str(), "string"),
         ];
-        if options.include_metadata || !inst.symbol.is_empty() {
+        if options.include_metadata {
             attrs.push(("SymbolId", inst.symbol.as_str(), "string"));
             attrs.push(("Confidence", confidence_str.as_str(), "double"));
             attrs.push(("Origin", inst.origin.as_str(), "string"));

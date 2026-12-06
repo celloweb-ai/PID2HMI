@@ -63,8 +63,8 @@ export const api = {
     call<AppSnapshot>("bulk_set_decision", { indices, decision }),
   pickAndLoadRegistry: () => call<AppSnapshot | null>("pick_and_load_registry"),
   pickAndLoadUnits: () => call<AppSnapshot | null>("pick_and_load_units"),
-  exportProject: (target: ExportTarget, acceptedOnly: boolean, includeMetadata: boolean) =>
-    call<string | null>("export_project", { target, acceptedOnly, includeMetadata }),
+  exportProject: (target: ExportTarget, acceptedOnly: boolean) =>
+    call<string | null>("export_project", { target, acceptedOnly }),
   renderExperion4kPreview: (useGoldenDemo = false, acceptedOnly = true) =>
     call<ExperionPreviewDto>("render_experion_4k_preview", { useGoldenDemo, acceptedOnly }),
   loadPbe1210bDemo: () => call<AppSnapshot>("load_pbe_1210b_demo"),

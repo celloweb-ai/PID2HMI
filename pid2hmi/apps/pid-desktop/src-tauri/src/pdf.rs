@@ -96,7 +96,7 @@ const KNOWN_INDUSTRIAL_PREFIXES: &[&str] = &[
     // Variáveis definidas pelo usuário amplamente usadas (densidade, condutividade, umidade)
     "DT", "DIT", "DI", "DIC", "DS", "DA", "GT", "GIT", "GI", "MT", "MIT", "MI",
     // Equipamentos / pacotes industriais frequentes em P&IDs
-    "PBE", "PBA", "PBC", "PBD", "CBA", "CBB", "ZZZ", "VSL", "KOD", "HEX", "SEP", "SCR", "FLR",
+    "PBE", "PBA", "PBC", "PBD", "CBA", "CBB", "ZZZ", "KOD", "HEX", "SEP", "SCR", "FLR",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,7 +122,6 @@ pub struct PdfDiagnostics {
     pub scanned_pages: Vec<usize>,
 }
 
-#[allow(dead_code)]
 impl PdfDiagnostics {
     /// Retorna `true` se o PDF possui páginas escaneadas ou com texto CAD SHX traçado em curvas.
     pub fn has_ocr_warning(&self) -> bool {
@@ -780,7 +779,9 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
         if !x0.is_finite() || !w.is_finite() || !h.is_finite() || !y_pdf.is_finite() {
             continue;
         }
-        let is_rot = (span.rotation_degrees.abs() - 90.0).abs() <= 20.0;
+        let rot_norm = span.rotation_degrees.rem_euclid(360.0);
+        let is_rot = (rot_norm.rem_euclid(180.0) - 90.0).abs() <= 20.0;
+        let going_up = (rot_norm - 90.0).abs() <= 20.0;
         let y_top = (page_h - (y_pdf + h)).clamp(0.0, page_h);
         let y_bot = (page_h - y_pdf).clamp(y_top, page_h);
         let effective_h = (y_bot - y_top).max(f64::from(span.font_size).max(1.0));
@@ -819,24 +820,44 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
                 continue;
             }
 
-            // Subdivide spans multi-palavra proporcionalmente à posição de caractere.
+            // Subdivide spans multi-palavra proporcionalmente à posição de caractere
+            // (ao longo de Y quando vertical, ou ao longo de X quando horizontal).
             let span_w = if w > 0.0 {
                 w
             } else {
                 total_chars * line_h * 0.5
             };
+            let span_h = (ly1 - ly0).max(1.0);
             let mut cursor_chars = 0usize;
             for token in parts {
                 let token_chars = token.chars().count();
                 let start_frac = cursor_chars as f64 / total_chars;
                 let end_frac = ((cursor_chars + token_chars) as f64 / total_chars).min(1.0);
-                let tx0 = x0 + span_w * start_frac;
-                let tx1 = (x0 + span_w * end_frac).max(tx0 + 1.0);
-                words.push(Word {
-                    text: token.to_string(),
-                    b: [tx0, ly0, tx1, ly1],
-                    rotated: Some(is_rot),
-                });
+                if is_rot {
+                    let x1 = (x0 + span_w).max(x0 + 1.0);
+                    let (ty0, ty1) = if going_up {
+                        let b1 = ly1 - span_h * start_frac;
+                        let b0 = (ly1 - span_h * end_frac).clamp(ly0, (b1 - 1.0).max(ly0));
+                        (b0, b1.max(b0 + 1.0))
+                    } else {
+                        let b0 = ly0 + span_h * start_frac;
+                        let b1 = (ly0 + span_h * end_frac).max(b0 + 1.0).min(ly1);
+                        (b0, b1.max(b0 + 1.0))
+                    };
+                    words.push(Word {
+                        text: token.to_string(),
+                        b: [x0, ty0, x1, ty1],
+                        rotated: Some(true),
+                    });
+                } else {
+                    let tx0 = x0 + span_w * start_frac;
+                    let tx1 = (x0 + span_w * end_frac).max(tx0 + 1.0);
+                    words.push(Word {
+                        text: token.to_string(),
+                        b: [tx0, ly0, tx1, ly1],
+                        rotated: Some(false),
+                    });
+                }
                 cursor_chars += token_chars + 1;
             }
         }
@@ -999,7 +1020,6 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
 }
 
 /// Remove anotações ou palavras externas duplicadas na mesma posição.
-#[allow(dead_code)]
 pub fn append_unique_annotation_words(span_words: &mut Vec<Word>, annot_words: Vec<Word>) -> usize {
     let mut added = 0usize;
     for aw in annot_words {
@@ -1072,7 +1092,6 @@ pub fn extract_project_from_pages_with_diagnostics(
 }
 
 /// Variante com etiqueta customizada de origem de coordenadas (ex.: `pdfjs`, `windows-ocr`).
-#[allow(dead_code)]
 pub fn extract_project_from_pages_labeled(
     name: &str,
     pages: Vec<ExtractedPage>,
@@ -1527,7 +1546,6 @@ pub fn extract_project_from_pages_labeled(
 /// Mescla instrumentos recém-extraídos (ex.: via camada `pdf.js` ou OCR nativo em tiles) no
 /// `Project` ativo sem duplicar tags ou ocorrências espaciais já existentes.
 /// Retorna a quantidade de tags novos adicionados.
-#[allow(dead_code)]
 pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> usize {
     let mut index_by_tag: HashMap<String, usize> = target
         .instruments
@@ -1562,7 +1580,7 @@ pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> 
 }
 
 /// Processa páginas já extraídas (texto + estatísticas vetoriais) e monta o `Project`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn extract_project_from_pages(
     name: &str,
     pages: Vec<ExtractedPage>,
@@ -1673,7 +1691,7 @@ pub fn import_bytes_with_diagnostics(
 }
 
 /// Importa um PDF diretamente a partir de bytes em memória usando `pdf_oxide` (Rust puro).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn import_bytes(name: &str, bytes: Vec<u8>) -> Result<Project, String> {
     import_bytes_with_diagnostics(name, bytes).map(|(p, _)| p)
 }
@@ -1706,25 +1724,9 @@ pub fn import_with_diagnostics(path: &Path) -> Result<(Project, PdfDiagnostics),
 }
 
 /// Importa um arquivo PDF do disco de forma nativa (sem Poppler).
+#[cfg(test)]
 pub fn import(path: &Path) -> Result<Project, String> {
     import_with_diagnostics(path).map(|(p, _)| p)
-}
-
-/// Abre o diálogo nativo e executa a extração PDF em thread de background via `tokio::task::spawn_blocking`.
-#[allow(dead_code)]
-pub async fn choose() -> Result<Option<Project>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .add_filter("PDF", &["pdf"])
-        .pick_file()
-        .await
-    else {
-        return Ok(None);
-    };
-    let path = file.path().to_path_buf();
-    tokio::task::spawn_blocking(move || import(&path))
-        .await
-        .map_err(|e| format!("PDF worker failed / Worker PDF interrompido: {e}"))?
-        .map(Some)
 }
 
 #[cfg(test)]

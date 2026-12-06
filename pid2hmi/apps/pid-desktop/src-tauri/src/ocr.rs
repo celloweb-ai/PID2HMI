@@ -235,6 +235,9 @@ fn recognize_single_pass_windows(img: &DynamicImage) -> Result<Vec<(String, [f64
 
 #[cfg(not(target_os = "windows"))]
 fn recognize_single_pass_tesseract(img: &DynamicImage) -> Result<Vec<(String, [f64; 4])>, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
     if !has_tesseract_cli() {
         return Err(
             "OCR offline não disponível nesta plataforma (instale `tesseract` no PATH ou compile com `--features ocr`)."
@@ -246,7 +249,11 @@ fn recognize_single_pass_tesseract(img: &DynamicImage) -> Result<Vec<(String, [f
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_path = tmp_dir.join(format!("pid2hmi_ocr_{}_{stamp}.png", std::process::id()));
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = tmp_dir.join(format!(
+        "pid2hmi_ocr_{}_{stamp}_{seq}.png",
+        std::process::id()
+    ));
     img.save(&tmp_path)
         .map_err(|e| format!("Falha ao gravar tile temporário OCR: {e}"))?;
 
@@ -286,7 +293,62 @@ fn recognize_single_pass_tesseract(img: &DynamicImage) -> Result<Vec<(String, [f
     Ok(out)
 }
 
+#[cfg(not(target_os = "windows"))]
+fn recognize_single_pass_oar(img: &DynamicImage) -> Result<Vec<(String, [f64; 4])>, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static OAR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let config = OcrModelConfig::from_env();
+    let engine = OarOcrEngine::new(&config).map_err(|e| e.to_string())?;
+    let tmp_dir = std::env::temp_dir();
+    let seq = OAR_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = tmp_dir.join(format!("pid2hmi_oar_{}_{seq}.png", std::process::id()));
+    img.save(&tmp_path)
+        .map_err(|e| format!("Falha ao gravar tile temporário oar-ocr: {e}"))?;
+    let spans = engine.recognize_image_path(&tmp_path, 1);
+    let _ = std::fs::remove_file(&tmp_path);
+    let spans = spans.map_err(|e| e.to_string())?;
+    Ok(spans
+        .into_iter()
+        .filter(|s| s.confidence >= config.min_confidence && !s.text.trim().is_empty())
+        .map(|s| (s.text.trim().to_string(), s.bbox))
+        .collect())
+}
+
 type RawOcrWord = (String, [f64; 4], bool);
+type SinglePassFn = fn(&DynamicImage) -> Result<Vec<(String, [f64; 4])>, String>;
+
+/// Calcula grade de tiles sobrepostos garantindo 100% de cobertura da imagem,
+/// mesmo para plantas A0/A1 escaneadas a 300+ DPI (> 8220 px).
+pub fn compute_ocr_tile_rects(orig_w: u32, orig_h: u32) -> Vec<(u32, u32, u32, u32)> {
+    let w = orig_w.max(1);
+    let h = orig_h.max(1);
+    let target_step = 1600u32;
+    let overlap = 220u32;
+    let cols = w.div_ceil(target_step).clamp(1, 6);
+    let rows = h.div_ceil(target_step).clamp(1, 6);
+    let step_x = w.div_ceil(cols);
+    let step_y = h.div_ceil(rows);
+    let mut rects = Vec::with_capacity((cols * rows) as usize);
+    for r in 0..rows {
+        for c in 0..cols {
+            let x0 = (c * step_x).saturating_sub(if c > 0 { overlap } else { 0 });
+            let y0 = (r * step_y).saturating_sub(if r > 0 { overlap } else { 0 });
+            let x1 = if c + 1 == cols {
+                w
+            } else {
+                ((c + 1) * step_x + overlap).min(w)
+            };
+            let y1 = if r + 1 == rows {
+                h
+            } else {
+                ((r + 1) * step_y + overlap).min(h)
+            };
+            rects.push((x0, y0, x1, y1));
+        }
+    }
+    rects
+}
 
 /// Reconhece palavras em uma imagem (passo 0° horizontal + passo 90° CW para texto vertical CAD).
 fn recognize_image_words_raw(
@@ -297,11 +359,16 @@ fn recognize_image_words_raw(
     let orig_h = f64::from(img.height().max(1));
 
     #[cfg(target_os = "windows")]
-    let run_pass = |target: &DynamicImage| recognize_single_pass_windows(target);
+    let (engine, run_pass): (&'static str, SinglePassFn) =
+        ("Windows.Media.Ocr", recognize_single_pass_windows);
     #[cfg(not(target_os = "windows"))]
-    let run_pass = |target: &DynamicImage| recognize_single_pass_tesseract(target);
+    let (engine, run_pass): (&'static str, SinglePassFn) =
+        if pid_ocr::ocr_backend_enabled() && OcrModelConfig::from_env().validate_files().is_ok() {
+            ("PP-OCRv5 (oar-ocr)", recognize_single_pass_oar)
+        } else {
+            ("Tesseract CLI", recognize_single_pass_tesseract)
+        };
 
-    let engine = active_ocr_engine_name();
     let horiz = run_pass(img)?;
     let mut out: Vec<RawOcrWord> = horiz.into_iter().map(|(t, b)| (t, b, false)).collect();
 
@@ -410,32 +477,20 @@ pub fn ocr_pdf_tiles(
     let coord_label = format!("pt; origin=top-left; y=down; {engine_name} tiled");
     let project = match extract_project_from_pages_labeled(name, extracted_pages, &coord_label) {
         Ok((proj, _)) => proj,
-        Err(_) => Project {
-            name: name.to_string(),
-            instruments: Vec::new(),
-        },
+        Err(err)
+            if err.contains("Nenhum")
+                || err.contains("nenhum")
+                || err.contains("No ")
+                || err.contains("sem texto") =>
+        {
+            Project {
+                name: name.to_string(),
+                instruments: Vec::new(),
+            }
+        }
+        Err(err) => return Err(err),
     };
     Ok((project, total_ocr_words, engine_name))
-}
-
-/// Abre diálogo nativo de imagem escaneada e executa o pipeline OCR fora da thread da UI.
-#[allow(dead_code)]
-pub async fn choose_scanned_image() -> Result<Option<Project>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .add_filter(
-            "Scanned P&ID Image (PNG / JPG / TIFF / BMP / WebP)",
-            &["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"],
-        )
-        .pick_file()
-        .await
-    else {
-        return Ok(None);
-    };
-    let path = file.path().to_path_buf();
-    tokio::task::spawn_blocking(move || import_scanned_image(&path))
-        .await
-        .map_err(|e| format!("OCR worker failed / Worker OCR interrompido: {e}"))?
-        .map(Some)
 }
 
 /// Executa OCR em uma imagem P&ID local:
@@ -465,51 +520,40 @@ pub fn import_scanned_image(path: &Path) -> Result<Project, String> {
     let orig_w = img.width().max(1);
     let orig_h = img.height().max(1);
 
-    // Subdivide imagens grandes em tiles sobrepostos (~1800px) para manter texto de bolhas nítido
-    // dentro do limite do motor OCR; amplia imagens pequenas para melhorar legibilidade de fontes CAD.
-    let tile_step = 1600u32;
-    let overlap = 220u32;
-    let cols = ((orig_w.saturating_sub(1)) / tile_step + 1).clamp(1, 5);
-    let rows = ((orig_h.saturating_sub(1)) / tile_step + 1).clamp(1, 5);
-
+    // Subdivide imagens grandes em tiles sobrepostos cobrindo 100% da folha (inclusive A0 300+ DPI).
+    let tile_rects = compute_ocr_tile_rects(orig_w, orig_h);
     let mut page_words: Vec<Word> = Vec::new();
     let mut engine_name = active_ocr_engine_name();
 
-    for r in 0..rows {
-        for c in 0..cols {
-            let x0 = (c * tile_step).saturating_sub(if c > 0 { overlap } else { 0 });
-            let y0 = (r * tile_step).saturating_sub(if r > 0 { overlap } else { 0 });
-            let x1 = ((c + 1) * tile_step + overlap).min(orig_w);
-            let y1 = ((r + 1) * tile_step + overlap).min(orig_h);
-            let cw = x1.saturating_sub(x0).max(1);
-            let ch = y1.saturating_sub(y0).max(1);
-            let mut crop = img.crop_imm(x0, y0, cw, ch);
+    for (x0, y0, x1, y1) in tile_rects {
+        let cw = x1.saturating_sub(x0).max(1);
+        let ch = y1.saturating_sub(y0).max(1);
+        let mut crop = img.crop_imm(x0, y0, cw, ch);
 
-            // Se o recorte for pequeno (< 1400px no maior lado), amplia 2× para OCR ler bolhas pequenas.
-            let upscale = if cw.max(ch) < 1400 {
-                crop = crop.resize_exact(cw * 2, ch * 2, image::imageops::FilterType::CatmullRom);
-                2.0
-            } else {
-                1.0
-            };
+        // Se o recorte for pequeno (< 1400px no maior lado), amplia 2× para OCR ler bolhas pequenas.
+        let upscale = if cw.max(ch) < 1400 {
+            crop = crop.resize_exact(cw * 2, ch * 2, image::imageops::FilterType::CatmullRom);
+            2.0
+        } else {
+            1.0
+        };
 
-            let (raw_words, eng) = recognize_image_words_raw(&crop, true)?;
-            engine_name = eng;
-            let mapped: Vec<Word> = raw_words
-                .into_iter()
-                .map(|(text, b, is_rot)| Word {
-                    text,
-                    b: [
-                        f64::from(x0) + b[0] / upscale,
-                        f64::from(y0) + b[1] / upscale,
-                        f64::from(x0) + b[2] / upscale,
-                        f64::from(y0) + b[3] / upscale,
-                    ],
-                    rotated: Some(is_rot),
-                })
-                .collect();
-            append_unique_annotation_words(&mut page_words, mapped);
-        }
+        let (raw_words, eng) = recognize_image_words_raw(&crop, true)?;
+        engine_name = eng;
+        let mapped: Vec<Word> = raw_words
+            .into_iter()
+            .map(|(text, b, is_rot)| Word {
+                text,
+                b: [
+                    f64::from(x0) + b[0] / upscale,
+                    f64::from(y0) + b[1] / upscale,
+                    f64::from(x0) + b[2] / upscale,
+                    f64::from(y0) + b[3] / upscale,
+                ],
+                rotated: Some(is_rot),
+            })
+            .collect();
+        append_unique_annotation_words(&mut page_words, mapped);
     }
 
     let page = ExtractedPage {
@@ -636,5 +680,20 @@ mod tests {
         assert!((pt[1] - 180.0).abs() < 1e-6);
         assert!((pt[2] - 320.0).abs() < 1e-6);
         assert!((pt[3] - 260.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ocr_tile_grid_covers_full_high_dpi_a0_scan() {
+        let (w, h) = (14_000u32, 9_900u32);
+        let rects = compute_ocr_tile_rects(w, h);
+        assert!(!rects.is_empty());
+        assert_eq!(rects.iter().map(|r| r.0).min(), Some(0));
+        assert_eq!(rects.iter().map(|r| r.1).min(), Some(0));
+        assert_eq!(rects.iter().map(|r| r.2).max(), Some(w));
+        assert_eq!(rects.iter().map(|r| r.3).max(), Some(h));
+        for (x0, y0, x1, y1) in rects {
+            assert!(x0 < x1 && x1 <= w);
+            assert!(y0 < y1 && y1 <= h);
+        }
     }
 }

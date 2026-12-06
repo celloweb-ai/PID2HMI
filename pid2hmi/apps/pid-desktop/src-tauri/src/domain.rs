@@ -589,9 +589,13 @@ pub fn parse_units_catalog(source: &str) -> Result<Catalog, String> {
 }
 
 /// Enriquece os instrumentos de um `Project` com dados da base de tags (`pid_tags::TagDatabase`):
-/// preenche descrição, unidade de engenharia, limites de alarme (LL, L, H, HH) e `Function Tag`
-/// quando disponíveis, retornando `(projeto_enriquecido, quantidade_atualizada)`.
-pub fn enrich_from_tag_database(project: &Project, db: &pid_tags::TagDatabase) -> (Project, usize) {
+/// preenche descrição, unidade de engenharia (normalizada pelo catálogo ativo), limites de alarme
+/// (LL, L, H, HH) e `Function Tag` para registros ativos, ignorando tags `Struck`/`Future`.
+pub fn enrich_from_tag_database(
+    project: &Project,
+    db: &pid_tags::TagDatabase,
+    catalog: &Catalog,
+) -> (Project, usize) {
     let mut out = project.clone();
     let mut matched = 0usize;
     for inst in &mut out.instruments {
@@ -603,12 +607,20 @@ pub fn enrich_from_tag_database(project: &Project, db: &pid_tags::TagDatabase) -
             }
         });
         if let Some(tag_rec) = rec {
+            if matches!(
+                tag_rec.status,
+                pid_tags::TagStatus::Struck | pid_tags::TagStatus::Future
+            ) {
+                continue;
+            }
             matched += 1;
             if !tag_rec.description.is_empty() {
                 inst.description = tag_rec.description.clone();
             }
             if !tag_rec.engineering_unit.is_empty() {
-                inst.unit = tag_rec.engineering_unit.clone();
+                inst.unit = catalog
+                    .normalize(&tag_rec.engineering_unit)
+                    .unwrap_or_else(|| tag_rec.engineering_unit.clone());
             }
             if inst.function.is_empty() {
                 if let Some(ft) = tag_rec.function_tag() {
@@ -741,15 +753,25 @@ fn drawing_to_project_inner(
                 Ok(())
             };
 
-            // 1a. Tags completos via scanner ISA-5.1
-            for found in pid_isa::find_tags(&content) {
-                push_cad_tag(found.tag.full_code())?;
-            }
-
-            // 1b. Formatos industriais estendidos (`10-PI-1211-05`, `SPS-121103A/B`, `FT101`)
+            // 1a/1b. Analisa cada token: prioriza formatos industriais estendidos (`10-PI-1211-05`,
+            // `PSV-1211-04A/B`, `LG/LIT-3326-17`, `FT101`) para não duplicar tags com `/` via `find_tags`.
+            let mut has_slash_whole_tag = false;
             for token in content.split_whitespace() {
                 if let Some((tag, _)) = crate::pdf::whole_word_tag(token) {
+                    if tag.contains('/') {
+                        has_slash_whole_tag = true;
+                    }
                     push_cad_tag(tag)?;
+                } else {
+                    for found in pid_isa::find_tags(token) {
+                        push_cad_tag(found.tag.full_code())?;
+                    }
+                }
+            }
+            // Fallback multi-token (ex.: `"FT 101"` com espaço entre prefixo e número)
+            if !has_slash_whole_tag {
+                for found in pid_isa::find_tags(&content) {
+                    push_cad_tag(found.tag.full_code())?;
                 }
             }
 
@@ -999,17 +1021,6 @@ pub fn parse_cad_file_with_drawing(
     Ok((project, drawing))
 }
 
-/// Lê um arquivo DXF (ASCII/Binário) ou DWG do disco via `memmap2` + `acadrust`,
-/// resolvendo `BLOCKS`, `INSERT` e `ATTRIB` com limite configurável.
-#[allow(dead_code)]
-pub fn parse_cad_file(path: &std::path::Path) -> Result<Project, String> {
-    let (project, _) = parse_cad_file_with_drawing(path)?;
-    if project.instruments.is_empty() {
-        return Err("No candidate tags / Nenhuma tag candidata".into());
-    }
-    Ok(project)
-}
-
 /// Lê DXF ASCII (com ou sem `BLOCKS`) a partir de texto em memória.
 #[cfg(test)]
 fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
@@ -1096,11 +1107,12 @@ mod tests {
         rec.extra_columns.insert("Seção".into(), "Topside".into());
         db.upsert_validated(rec);
 
+        let catalog = Catalog::default();
         let dxf = "0\nTEXT\n1\nFT-101\n0\nEOF\n";
         let base = parse_dxf("demo.dxf", dxf).unwrap();
-        let (enriched, count) = enrich_from_tag_database(&base, &db);
+        let (enriched, count) = enrich_from_tag_database(&base, &db, &catalog);
         assert_eq!(count, 1);
-        assert_eq!(enriched.instruments[0].unit, "m3/hr");
+        assert_eq!(enriched.instruments[0].unit, "m3/h");
         assert_eq!(enriched.instruments[0].function, "FI-101");
         assert_eq!(
             enriched.instruments[0].description,
@@ -1108,7 +1120,36 @@ mod tests {
         );
         assert!(enriched.instruments[0].alarms.is_some());
 
-        let recs: Vec<&pid_tags::TagRecord> = db.iter().collect();
+        // Registros Struck/Future não devem sobrescrever instrumentos ativos
+        let struck = pid_tags::TagRecord::new(
+            "PT-999",
+            "Cancelado",
+            "barg",
+            pid_tags::AlarmLimits::default(),
+            "manual",
+            pid_tags::TagStatus::Struck,
+        );
+        db.upsert_validated(struck);
+        let dxf_struck = "0\nTEXT\n1\nPT-999\n0\nEOF\n";
+        let base_struck = parse_dxf("struck.dxf", dxf_struck).unwrap();
+        let (enriched_struck, struck_count) = enrich_from_tag_database(&base_struck, &db, &catalog);
+        assert_eq!(struck_count, 0);
+        assert!(enriched_struck.instruments[0].unit.is_empty());
+
+        // Tags com barra no CAD não devem gerar duplicatas parciais
+        let dxf_slash = "0\nTEXT\n1\nPSV-1211-04A/B\n0\nTEXT\n1\nLG/LIT-3326-17\n0\nEOF\n";
+        let slash_proj = parse_dxf("slash.dxf", dxf_slash).unwrap();
+        let slash_tags: Vec<&str> = slash_proj
+            .instruments
+            .iter()
+            .map(|i| i.tag.as_str())
+            .collect();
+        assert_eq!(slash_tags, vec!["PSV-1211-04A/B", "LG/LIT-3326-17"]);
+
+        let recs: Vec<&pid_tags::TagRecord> = db
+            .iter()
+            .filter(|r| r.status == pid_tags::TagStatus::Active)
+            .collect();
         let generated = project_from_tag_records("Auto Screen", &recs);
         assert_eq!(generated.instruments.len(), 1);
         assert_eq!(generated.instruments[0].layer, "Topside");

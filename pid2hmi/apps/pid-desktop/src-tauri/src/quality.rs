@@ -1,4 +1,4 @@
-//! Métricas reais de qualidade para revisão de engenharia no `pid-iced`.
+//! Métricas reais de qualidade para revisão de engenharia no `pid-desktop`.
 
 use crate::domain::{self, Catalog, Mapping, Project};
 use serde::Serialize;
@@ -184,23 +184,28 @@ impl QualityReport {
         report
     }
 
+    #[cfg(test)]
     pub fn accepted_pct(&self) -> f64 {
         pct(self.accepted, self.total)
     }
 
+    #[cfg(test)]
     pub fn rejected_pct(&self) -> f64 {
         pct(self.rejected, self.total)
     }
 
+    #[cfg(test)]
     pub fn pending_pct(&self) -> f64 {
         pct(self.pending, self.total)
     }
 
+    #[cfg(test)]
     pub fn mapped_pct(&self) -> f64 {
         pct(self.mapped, self.total)
     }
 }
 
+#[cfg(test)]
 fn pct(part: usize, total: usize) -> f64 {
     if total == 0 {
         0.0

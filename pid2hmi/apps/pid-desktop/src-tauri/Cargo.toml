@@ -1,9 +1,9 @@
 [package]
 name = "pid-desktop"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 publish = false
-description = "PID2HMI Desktop — Interface moderna Tauri v2 + React com motor 100% Rust para conversão de P&ID em telas HMI"
+description = "PID2HMI Desktop — Conversor P&ID para telas Honeywell Experion PKS / ISA-101 (SVG, PNG e JPG para AVEVA PI Vision) com motor 100% Rust"
 
 [workspace]
 
@@ -31,18 +31,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 pdf_oxide = "0.3.78"
 pid-dxf = { path = "../../../crates/pid-dxf" }
 pid-isa = { path = "../../../crates/pid-isa" }
-pid-model = { path = "../../../crates/pid-model" }
-pid-dexpi = { path = "../../../crates/pid-dexpi" }
 pid-ocr = { path = "../../../crates/pid-ocr" }
-pid-report = { path = "../../../crates/pid-report" }
 pid-tags = { path = "../../../crates/pid-tags" }
 pid_pipeline = { path = "../../../crates/pid_pipeline" }
-hmi-core = { path = "../../../crates/hmi-core" }
-hmi-export-fuxa = { path = "../../../crates/hmi-export-fuxa" }
-hmi-export-pivision = { path = "../../../crates/hmi-export-pivision" }
-hmi-export-rapidscada = { path = "../../../crates/hmi-export-rapidscada" }
-hmi-export-svg = { path = "../../../crates/hmi-export-svg" }
-hmi-export-jointjs = { path = "../../../crates/hmi-export-jointjs" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
@@ -53,3 +44,5 @@ windows = { version = "0.62", features = [
     "Storage_Streams",
 ] }
 
+[dev-dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }

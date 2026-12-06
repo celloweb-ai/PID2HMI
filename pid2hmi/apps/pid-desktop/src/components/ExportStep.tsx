@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Download,
   FileOutput,
-  FolderOutput,
   Layers,
   Settings2,
   Sparkles,
@@ -24,12 +23,12 @@ import { tr, type Lang } from "../i18n";
 interface ExportStepProps {
   snapshot: AppSnapshot;
   targets: ExportTargetInfo[];
-  onExport: (target: ExportTarget, acceptedOnly: boolean, includeMetadata: boolean) => Promise<void>;
+  onExport: (target: ExportTarget, acceptedOnly: boolean) => Promise<void>;
   onExportExperionZip: (
     acceptedOnly: boolean,
     vlmConfig: VlmConfigInput | null,
     pdfiumDir: string | null
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onLoadPbeDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
@@ -48,7 +47,6 @@ export function ExportStep({
 }: ExportStepProps) {
   const [selectedTarget, setSelectedTarget] = useState<ExportTarget>("experion_4k_pivision_zip");
   const [acceptedOnly, setAcceptedOnly] = useState(true);
-  const [includeMetadata, setIncludeMetadata] = useState(true);
   const [showVlmPanel, setShowVlmPanel] = useState(false);
   const [vlmEndpoint, setVlmEndpoint] = useState("https://api.openai.com/v1/chat/completions");
   const [vlmModel, setVlmModel] = useState("gpt-4o");
@@ -57,23 +55,34 @@ export function ExportStep({
   const [progress, setProgress] = useState<PipelineProgress | null>(null);
 
   useEffect(() => {
+    setProgress(null);
+  }, [snapshot.source_revision, selectedTarget]);
+
+  useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<PipelineProgress>("pid2hmi://pipeline-progress", (event) => {
-      setProgress(event.payload);
+      if (!disposed) setProgress(event.payload);
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, []);
 
   const { quality } = snapshot;
   const activeTarget = targets.find((t) => t.id === selectedTarget) ?? targets[0];
-  const exportCount = acceptedOnly ? quality.accepted : quality.total;
-  const isExperionTarget =
-    selectedTarget === "experion_4k_pivision_zip" || selectedTarget === "experion_4k_svg";
+  const exportCount = acceptedOnly
+    ? quality.accepted
+    : Math.max(0, quality.total - quality.rejected);
+  const hasExportableContent = snapshot.has_experion_model || exportCount > 0;
 
   const triggerExperionPipeline = async () => {
     setProgress({
@@ -81,8 +90,8 @@ export function ExportStep({
       percent: 5,
       message: tr(
         lang,
-        "Iniciando pipeline Experion PKS 4K (resvg / tiny-skia)...",
-        "Starting Experion PKS 4K pipeline (resvg / tiny-skia)..."
+        "Iniciando pipeline Experion PKS 4K (SVG, PNG e JPG para AVEVA PI Vision)...",
+        "Starting Experion PKS 4K pipeline (SVG, PNG & JPG for AVEVA PI Vision)..."
       ),
     });
     const vlmCfg: VlmConfigInput | null =
@@ -94,7 +103,10 @@ export function ExportStep({
             timeout_secs: 90,
           }
         : null;
-    await onExportExperionZip(acceptedOnly, vlmCfg, pdfiumDir.trim() || null);
+    const completed = await onExportExperionZip(acceptedOnly, vlmCfg, pdfiumDir.trim() || null);
+    if (!completed) {
+      setProgress(null);
+    }
   };
 
   return (
@@ -102,32 +114,36 @@ export function ExportStep({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            {tr(lang, "4. Exportar Tela HMI e Relatórios", "4. Export HMI Screen & Reports")}
+            {tr(
+              lang,
+              "4. Exportar Fundo de Tela para AVEVA PI Vision",
+              "4. Export Background for AVEVA PI Vision"
+            )}
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             {tr(
               lang,
-              "Escolha o formato de destino compatível com o seu supervisório SCADA/HMI ou gere o pacote completo Experion PKS 4K + AVEVA PI Vision.",
-              "Choose your SCADA/HMI target format or generate the full Experion PKS 4K + AVEVA PI Vision bundle."
+              "Exporte telas estáticas Honeywell Experion PKS / ISA-101 prontas para fundo de tela no AVEVA PI Vision em SVG, PNG ou JPG (ou pacote completo .zip).",
+              "Export static Honeywell Experion PKS / ISA-101 backgrounds ready for AVEVA PI Vision in SVG, PNG, or JPG (or the complete .zip bundle)."
             )}
           </p>
         </div>
 
         <button
           type="button"
-          disabled={busy || (!isExperionTarget && exportCount === 0)}
+          disabled={busy || !hasExportableContent}
           onClick={() => {
             if (selectedTarget === "experion_4k_pivision_zip") {
               void triggerExperionPipeline();
             } else {
-              void onExport(selectedTarget, acceptedOnly, includeMetadata);
+              void onExport(selectedTarget, acceptedOnly);
             }
           }}
           className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Download className="h-4 w-4" />
           {selectedTarget === "experion_4k_pivision_zip"
-            ? tr(lang, "Gerar Pacote 4K (.zip)", "Generate 4K Bundle (.zip)")
+            ? tr(lang, "Gerar Pacote PI Vision (.zip)", "Generate PI Vision Bundle (.zip)")
             : tr(lang, `Exportar (${exportCount} tags)`, `Export (${exportCount} tags)`)}
         </button>
       </div>
@@ -143,15 +159,15 @@ export function ExportStep({
               <div className="font-semibold text-slate-900 dark:text-slate-100">
                 {tr(
                   lang,
-                  "Pipeline Experion PKS 4K & AVEVA PI Vision (100% Rust Nativo)",
-                  "Experion PKS 4K & AVEVA PI Vision Pipeline (Pure Native Rust)"
+                  "Pipeline Experion PKS 4K & AVEVA PI Vision (SVG, PNG e JPG — 100% Rust)",
+                  "Experion PKS 4K & AVEVA PI Vision Pipeline (SVG, PNG & JPG — Pure Rust)"
                 )}
               </div>
               <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
                 {tr(
                   lang,
-                  "Gera em um único .zip (nível 9): SVG 4K (3840×2160, 9 camadas, solver de colisões) + PNG 4K Lossless RGB8 + PNG 3072×1806 Lossless (escala 0.8 ancorada em y=0 sobre #C0C0C0) + *_overlay_map.json.",
-                  "Packages in one level-9 .zip: 4K SVG (3840×2160, 9 layers, collision solver) + Lossless 4K RGB8 PNG + Lossless 3072×1806 PNG (0.8 scale top-anchored over #C0C0C0) + *_overlay_map.json."
+                  "Gera exclusivamente saídas compatíveis com fundo de tela AVEVA PI Vision: SVG 4K (3840×2160, ≤ 2 MB, 9 camadas, zero colisões), PNG/JPG 3072×1806 (escala 0.8 ancorada em y=0 sobre #C0C0C0), PNG/JPG 4K (3840×2160) e *_overlay_map.json.",
+                  "Produces exclusively AVEVA PI Vision background-compatible outputs: 4K SVG (3840×2160, ≤ 2 MB, 9 layers, zero collisions), 3072×1806 PNG/JPG (0.8 scale top-anchored over #C0C0C0), 4K PNG/JPG (3840×2160), and *_overlay_map.json."
                 )}
               </p>
             </div>
@@ -394,7 +410,7 @@ export function ExportStep({
       )}
 
       {/* Options Strip */}
-      <div className="flex flex-wrap items-center gap-6 rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-xs dark:border-slate-800 dark:bg-[#141c2b]">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-xs dark:border-slate-800 dark:bg-[#141c2b]">
         <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
           <input
             type="checkbox"
@@ -404,15 +420,13 @@ export function ExportStep({
           />
           {tr(lang, "Exportar somente tags aceitos", "Export accepted tags only")}
         </label>
-        <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
-          <input
-            type="checkbox"
-            checked={includeMetadata}
-            onChange={(e) => setIncludeMetadata(e.target.checked)}
-            className="h-4 w-4 rounded accent-sky-500"
-          />
-          {tr(lang, "Incluir metadados de rastreabilidade", "Include traceability metadata")}
-        </label>
+        <span className="font-mono-tech text-[11px] text-slate-500 dark:text-slate-400">
+          {tr(
+            lang,
+            "Formatos exclusivos AVEVA PI Vision: SVG (≤ 2 MB) · PNG RGB8 · JPG RGB8 · ZIP",
+            "Exclusive AVEVA PI Vision formats: SVG (≤ 2 MB) · RGB8 PNG · RGB8 JPG · ZIP"
+          )}
+        </span>
       </div>
 
       {/* Export Target Cards */}
@@ -437,11 +451,7 @@ export function ExportStep({
                     : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
                 }`}
               >
-                {t.is_directory ? (
-                  <FolderOutput className="h-4 w-4" />
-                ) : (
-                  <FileOutput className="h-4 w-4" />
-                )}
+                <FileOutput className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -456,12 +466,12 @@ export function ExportStep({
         })}
       </div>
 
-      {activeTarget && !isExperionTarget && exportCount === 0 && (
+      {activeTarget && !hasExportableContent && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
           {tr(
             lang,
-            "Nenhum tag aceito para exportar. Aprove os tags na etapa de Revisão ou desmarque 'Exportar somente tags aceitos'.",
-            "No accepted tags to export. Approve tags in the Review step or uncheck 'Export accepted tags only'."
+            "Nenhum tag pronto para exportar. Importe um P&ID (ou carregue a fixture PBE-1210B), aprove os tags na etapa de Revisão ou desmarque 'Exportar somente tags aceitos'.",
+            "No ready tags to export. Import a P&ID (or load the PBE-1210B fixture), approve tags in the Review step, or uncheck 'Export accepted tags only'."
           )}
         </div>
       )}

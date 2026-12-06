@@ -62,9 +62,10 @@ export async function extractPdfJsPages(
         let x1: number;
         let y1: number;
 
+        let goingUp = false;
         if (rotated) {
           // Texto vertical (90° CCW ou CW): tx[4], tx[5] é a origem da linha base
-          const goingUp = tx[1] < 0;
+          goingUp = tx[1] < 0;
           x0 = Math.max(0, tx[4] - fontHeight * 0.85);
           x1 = Math.min(pageW, tx[4] + fontHeight * 0.35);
           if (goingUp) {
@@ -98,9 +99,17 @@ export async function extractPdfJsPages(
           const endF = Math.min(1, (cursor + tok.length) / totalChars);
           if (rotated) {
             const spanH = Math.max(1, y1 - y0);
-            const ty0 = y0 + spanH * startF;
-            const ty1 = Math.max(ty0 + 1, y0 + spanH * endF);
-            words.push({ text: tok, bbox: [x0, ty0, x1, ty1], rotated: true });
+            if (goingUp) {
+              // 90° CCW (leitura de baixo para cima): primeiro token fica próximo a y1
+              const ty1 = y1 - spanH * startF;
+              const ty0 = Math.max(y0, Math.min(ty1 - 1, y1 - spanH * endF));
+              words.push({ text: tok, bbox: [x0, ty0, x1, ty1], rotated: true });
+            } else {
+              // 90° CW (leitura de cima para baixo): primeiro token fica próximo a y0
+              const ty0 = y0 + spanH * startF;
+              const ty1 = Math.max(ty0 + 1, y0 + spanH * endF);
+              words.push({ text: tok, bbox: [x0, ty0, x1, ty1], rotated: true });
+            }
           } else {
             const spanW = Math.max(1, x1 - x0);
             const tx0 = x0 + spanW * startF;
@@ -171,6 +180,7 @@ export async function extractPdfJsPages(
       // Ignora falhas isoladas de anotação
     }
 
+    page.cleanup();
     pages.push({ page: pageNo, width: pageW, height: pageH, words });
   }
 
@@ -285,7 +295,10 @@ export async function renderPdfPagesToOcrTiles(
         onProgress?.(doneTiles, totalTiles);
       }
     }
+    page.cleanup();
   }
 
+  canvas.width = 0;
+  canvas.height = 0;
   return out;
 }

@@ -29,6 +29,23 @@ fn escape_xml(value: &str) -> String {
     out
 }
 
+/// Escapa string para literal JS entre aspas simples dentro de bloco `<![CDATA[ ... ]]>`.
+fn escape_js_single_quoted(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(ch),
+        }
+    }
+    // Evita encerramento prematuro do bloco XML CDATA caso o texto contenha `]]>`.
+    out.replace("]]>", "]]\\>")
+}
+
 /// Converte uma tag em identificador seguro para variáveis JS/IDs SVG (`FT-101` -> `FT_101`).
 fn sanitize_ident(raw: &str, fallback_index: usize) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -140,6 +157,7 @@ impl Exporter for FuxaExporter {
         let mut export_vars = String::new();
         let mut put_branches = String::new();
         let mut init_calls = String::new();
+        let mut used_idents = std::collections::HashSet::with_capacity(instruments.len());
 
         export_vars.push_str("let _pc_normal = '#5F5F5F';\n");
         export_vars.push_str("let _pc_alarm = '#EE3124';\n");
@@ -158,7 +176,19 @@ impl Exporter for FuxaExporter {
         for ((idx, inst), (cx, cy)) in instruments.iter().enumerate().zip(coords.iter()) {
             let code = inst.full_code();
             let code_xml = escape_xml(&code);
-            let ident = sanitize_ident(&code, idx);
+            let base_ident = sanitize_ident(&code, idx);
+            let ident = if used_idents.insert(base_ident.clone()) {
+                base_ident
+            } else {
+                let mut suffix = idx + 1;
+                loop {
+                    let cand = format!("{base_ident}_{suffix}");
+                    if used_idents.insert(cand.clone()) {
+                        break cand;
+                    }
+                    suffix += 1;
+                }
+            };
             let pv_var = format!("_pn_{ident}_pv");
             let label_var = format!("_ps_{ident}_tag");
             let color_var = format!("_pc_{ident}_color");
@@ -171,7 +201,7 @@ impl Exporter for FuxaExporter {
             export_vars.push_str(&format!("let {pv_var} = 0.0;\n"));
             export_vars.push_str(&format!(
                 "let {label_var} = '{}';\n",
-                code.replace('\'', "\\'")
+                escape_js_single_quoted(&code)
             ));
             export_vars.push_str(&format!("let {color_var} = '#5F5F5F';\n"));
 
@@ -314,5 +344,44 @@ mod tests {
         let mut model = sample_model();
         model.instruments[0].x = f64::NAN;
         assert!(FuxaExporter.export(&model).is_err());
+    }
+
+    #[test]
+    fn deduplicates_colliding_js_identifiers_and_escapes_cdata() {
+        let mut model = PidModel::new();
+        model.instruments.push(Instrument {
+            tag: pid_isa::IsaTag {
+                measured_variable: String::new(),
+                modifier: String::new(),
+                suffix: "FT-101".into(),
+                raw: "FT-101".into(),
+            },
+            x: 10.0,
+            y: 20.0,
+            layer: "L".into(),
+            symbol: String::new(),
+            confidence: 1.0,
+            origin: "test".into(),
+            decision: Some(Decision::Aceito),
+        });
+        model.instruments.push(Instrument {
+            tag: pid_isa::IsaTag {
+                measured_variable: String::new(),
+                modifier: String::new(),
+                suffix: "FT_101".into(),
+                raw: "FT_101".into(),
+            },
+            x: 30.0,
+            y: 40.0,
+            layer: "L".into(),
+            symbol: String::new(),
+            confidence: 1.0,
+            origin: "test".into(),
+            decision: Some(Decision::Aceito),
+        });
+        let svg = FuxaExporter.export(&model).expect("fuxa export");
+        assert_eq!(svg.matches("let _pn_FT_101_pv = 0.0;").count(), 1);
+        assert!(svg.contains("let _pn_FT_101_2_pv = 0.0;"));
+        assert_eq!(escape_js_single_quoted("a\\b'c]]>"), "a\\\\b\\'c]]\\>");
     }
 }

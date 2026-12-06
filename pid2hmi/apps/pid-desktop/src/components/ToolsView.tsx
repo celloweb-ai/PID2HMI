@@ -11,7 +11,6 @@ import {
   Upload,
 } from "lucide-react";
 import type {
-  ActiveNav,
   AppSnapshot,
   CreditDto,
   SymbolItemDto,
@@ -26,7 +25,6 @@ interface ToolsViewProps {
   onLoadUnits: () => Promise<void>;
   onRunRegistryMapping: () => Promise<void>;
   onInspectTag: (index: number) => void;
-  onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
   lang: Lang;
 }
@@ -45,7 +43,6 @@ export function ToolsView({
   lang,
 }: ToolsViewProps) {
   const [tab, setTab] = useState<ToolTab>("quality");
-  const [symbolFilter, setSymbolFilter] = useState("all");
 
   const tabs: Array<{ id: ToolTab; label: string; icon: typeof Activity; count?: number }> = [
     {
@@ -78,12 +75,6 @@ export function ToolsView({
       icon: Info,
     },
   ];
-
-  const filteredSymbols = symbols.filter((s) => {
-    if (symbolFilter === "fuxa") return s.license === "MIT";
-    if (symbolFilter === "hmi") return s.license !== "MIT";
-    return true;
-  });
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -296,30 +287,17 @@ export function ToolsView({
         {tab === "symbols" && (
           <div className="mx-auto max-w-5xl space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-1.5">
-                {[
-                  ["all", tr(lang, "Todos", "All")],
-                  ["fuxa", "FUXA Shapes (MIT)"],
-                  ["hmi", "HMI Library (CC BY 4.0)"],
-                ].map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setSymbolFilter(id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                      symbolFilter === id
-                        ? "bg-sky-600 text-white"
-                        : "border border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {tr(
+                  lang,
+                  "Biblioteca ISA-101 / Honeywell Experion PKS (CC BY 4.0 — paleta neutra para AVEVA PI Vision)",
+                  "ISA-101 / Honeywell Experion PKS Symbol Library (CC BY 4.0 — neutral palette for AVEVA PI Vision)"
+                )}
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-              {filteredSymbols.map((sym) => (
+              {symbols.map((sym) => (
                 <div
                   key={sym.id}
                   className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-4 text-center dark:border-slate-800 dark:bg-[#141c2b]"

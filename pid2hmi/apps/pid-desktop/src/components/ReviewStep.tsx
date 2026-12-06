@@ -115,7 +115,7 @@ export function ReviewStep({
   }
 
   const pendingFilteredIndices = filtered
-    .filter(({ inst }) => inst.decision !== "accepted")
+    .filter(({ inst }) => inst.decision === "pending")
     .map(({ index }) => index);
 
   const isDirty =

@@ -264,11 +264,27 @@ impl UaruRules {
         let formatted = format!("{value:.decimals$}");
         let max_pos = self.typography.styles.dynamic_pv_sp_op.max_positions.max(1);
         if formatted.chars().count() <= max_pos {
-            formatted
+            return formatted;
+        }
+        // Reduz casas decimais progressivamente antes de desistir de casas fracionárias.
+        for d in (0..decimals).rev() {
+            let candidate = format!("{value:.d$}");
+            if candidate.chars().count() <= max_pos {
+                return candidate;
+            }
+        }
+        // Nunca trunca dígitos inteiros significativos (o que causaria erro de 10x na leitura);
+        // mantém o inteiro arredondado ou usa notação científica compacta se couber em `max_pos`.
+        let rounded = format!("{value:.0}");
+        if rounded.chars().count() <= max_pos {
+            rounded
         } else {
-            // Se exceder `max_positions`, reduz casas decimais mantendo parte inteira íntegra.
-            let rounded = format!("{value:.0}");
-            rounded.chars().take(max_pos).collect()
+            let sci = format!("{value:.1e}");
+            if sci.chars().count() <= max_pos {
+                sci
+            } else {
+                rounded
+            }
         }
     }
 
@@ -298,11 +314,18 @@ impl UaruRules {
     }
 
     /// Identifica se uma tag corresponde a uma válvula/atuador de segurança PROC-08
-    /// (`BDV`, `SDV`, `ESDV`, `FGS`, `UZ`, `XV`) e devolve o rótulo de atuador neutralizado
+    /// (`BDV`, `SDV`, `ESDV`, `FGS`, `UZ`, `XV`), inclusive com prefixo numérico de unidade
+    /// (ex.: `10-SDV-2482-01`), e devolve o rótulo de atuador neutralizado
     /// (`ESD`, `PSD` ou `FGS`) que nunca deve ser deletado (preenchimento `#CECECE`).
     pub fn safety_actuator_label(&self, tag: &str) -> Option<&'static str> {
         let upper = tag.trim().to_ascii_uppercase();
-        let prefix = upper.split('-').next().unwrap_or(upper.as_str());
+        let mut parts = upper.split('-');
+        let first = parts.next().unwrap_or(upper.as_str());
+        let prefix = if !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit()) {
+            parts.next().unwrap_or(first)
+        } else {
+            first
+        };
         if prefix == "ESDV" || prefix == "ESV" || prefix == "BDV" || prefix == "UZ" {
             return Some("ESD");
         }
@@ -342,7 +365,15 @@ impl UaruRules {
     /// Verifica se o nome da tela segue `naming_convention.display_name_regex`
     /// (ex.: `L2-24-PRO-001` ou `L3-2420C-PKG-001`).
     pub fn is_valid_display_name(&self, name: &str) -> bool {
-        Regex::new(&self.naming_convention.display_name_regex)
+        static DEFAULT_RE: OnceLock<Option<Regex>> = OnceLock::new();
+        let pattern = self.naming_convention.display_name_regex.as_str();
+        if pattern == default_uaru_rules().naming_convention.display_name_regex {
+            return DEFAULT_RE
+                .get_or_init(|| Regex::new(pattern).ok())
+                .as_ref()
+                .is_some_and(|re| re.is_match(name.trim()));
+        }
+        Regex::new(pattern)
             .map(|re| re.is_match(name.trim()))
             .unwrap_or(false)
     }
@@ -500,5 +531,17 @@ mod tests {
         assert!(report.display_name_valid);
         assert_eq!(report.safety_actuators_neutralized, 1);
         assert_eq!(report.detected_areas.len(), 1);
+    }
+
+    #[test]
+    fn large_values_never_truncate_magnitude_and_unit_prefixed_safety_tags_match() {
+        let r = default_uaru_rules();
+        // 12_345_678 must NEVER become "1234567" (10x error)
+        let big = r.format_process_value(12_345_678.0);
+        assert_ne!(big, "1234567");
+        assert!(big == "1.2e7" || big == "12345678");
+        // Unit-prefixed safety valves
+        assert_eq!(r.safety_actuator_label("10-SDV-2482-01"), Some("PSD"));
+        assert_eq!(r.safety_actuator_label("04-BDV-1211-02"), Some("ESD"));
     }
 }
