@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/img/fpso-logo.svg" alt="PID2HMI" width="420">
+<img src="docs/img/fpso-logo.svg" alt="PID2HMI" width="360">
 
 # PID2HMI
 
-**Do P&ID em DXF, DWG, PDF ou imagem às telas estáticas Honeywell Experion PKS / ISA-101 prontas como fundo de tela no AVEVA PI Vision (SVG, PNG e JPG).**
+**Do P&ID (DXF, DWG, PDF ou imagem) à tela estática Honeywell Experion PKS / ISA-101 pronta como fundo de tela no AVEVA PI Vision (SVG, PNG e JPG), com revisão humana e rastreabilidade de ponta a ponta.**
 
 ![Rust](https://img.shields.io/badge/Rust-edition%202021-orange?logo=rust&logoColor=white)
 ![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.7.0-blue)
@@ -13,29 +13,34 @@
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 [![CI](https://github.com/celloweb-ai/pid2hmi/actions/workflows/ci.yml/badge.svg)](https://github.com/celloweb-ai/pid2hmi/actions/workflows/ci.yml)
 
+[Manual de utilização](docs/MANUAL_DE_UTILIZACAO.md) · [Modelos (`templates/`)](templates/README.md) · [Módulos](pid2hmi/MODULES.md)
+
 </div>
 
-> ⚠️ Projeto em desenvolvimento ativo (`v0.7.0`). Os dois workspaces Rust (`pid2hmi/` e `pid2hmi/apps/pid-desktop/src-tauri/`) compilam e passam nos testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas nenhuma exportação foi comissionada em planta operacional real. Não use em ambientes de produção sem validação independente. As referências ISA-5.1 / ISA-101 / ASM não constituem certificação de conformidade.
+> ⚠️ **Projeto em desenvolvimento ativo (`v0.7.0`).** Os dois workspaces Rust (`pid2hmi/` e `pid2hmi/apps/pid-desktop/src-tauri/`) compilam e passam em testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas **nenhuma exportação foi comissionada em planta operacional real**. Não use em produção sem validação independente. As referências ISA-5.1, ISA-101 e ASM não constituem certificação de conformidade.
 
-## 🎯 Proposta & Objetivo
+## Visão geral
 
-Converter **P&IDs de processo** em **DXF/DWG** (simbologia ISA-5.1), **PDF vetorial/híbrido** (incluindo anotações AutoCAD SHX), **imagens escaneadas** (OCR offline) — enriquecidos com **Base de Tags Excel (`.xlsx`)**, **Registro HMI (`.csv`)**, **Catálogo de Unidades (`.json`)** ou **Modelo Semântico (`HmiModel` `.json`)** — em **telas sinóticas estáticas no padrão SDCD Honeywell Experion PKS / ASM Silver (`#C0C0C0`) / ISA-101**, projetadas exclusivamente para uso como **background no AVEVA PI Vision**:
+O PID2HMI lê P&IDs de processo, extrai tags e equipamentos ISA-5.1 preservando coordenadas espaciais, cruza com a base de tags do projeto, permite revisão humana e adição manual de tags, e gera **fundos de tela estáticos Honeywell Experion PKS 4K / ASM Silver (`#C0C0C0`)** 100% compatíveis com **AVEVA PI Vision** — com **boxes internos vazios (`#F2F4F6`)** e mapa de coordenadas (`*_overlay_map.json`) para posicionamento manual das variáveis numéricas vivas no PI Vision.
 
-| | Saída AVEVA PI Vision | Especificação | Crate |
-|---|---|---|---|
-| 📦 | **Pacote Completo `.zip`** | SVG 4K (`≤ 2 MB`, 9 camadas) + PNG Lossless (`3840×2160` e `3072×1806`) + JPG RGB8 Q=96 (`3840×2160` e `3072×1806`) + `*_overlay_map.json` | `pid_pipeline` |
-| 🖼️ | **SVG 4K Vetorial** | `3840×2160` (`#C0C0C0`, `≤ 2 MB`, 9 camadas, 0 colisões, boxes PV/status vazios `#F2F4F6`) | `pid_pipeline` |
-| 🖼️ | **PNG Lossless RGB8** | `3072×1806` (escala `0.8` PI Vision) e `3840×2160` (4K) via `resvg`/`tiny-skia` | `pid_pipeline` |
-| 🖼️ | **JPG Alta Qualidade RGB8** | `3072×1806` e `3840×2160` (Q=96, sRGB sem canal alfa) | `pid_pipeline` |
-| 📋 | **Relatório de Conferência (`pid-cli`)** | Tag, função, origem, decisão (`CSV` + `TXT`) | `pid-report` |
+- **Entradas:** DXF/DWG, PDF vetorial ou híbrido (inclui anotações AutoCAD SHX) e imagens escaneadas (PNG, JPG, TIFF, BMP, WebP com OCR offline).
+- **Dados de apoio:** Base de Tags Excel (`.xlsx`), Registro HMI (`.csv`), Catálogo de Unidades (`.json`), Modelo Semântico (`HmiModel` `.json`) e regras **Experion PKS / ASM Silver / ISA-101** (`experion_asm_rules.json`).
+- **Saídas exclusivas AVEVA PI Vision:** Pacote `.zip`, SVG 4K (`≤ 2 MB`), PNG Lossless RGB8 (`3072×1806` e `3840×2160`) e JPG Alta Qualidade RGB8 Q=96 (`3072×1806` e `3840×2160`).
+- **Fora do escopo:** lógica de controle, alarmes ativos em runtime, SIF e conexão direta com a planta.
 
-> **Caixas vazias para valores numéricos no AVEVA PI Vision:** todos os cards de instrumentos (`InstrumentValue`), válvulas (`ValveStatusChip` / `ValvePositionChip`) e status de pacotes (`PackageStatusChip`) renderizam **boxes internos 100% vazios (`#F2F4F6`)**, sem valores numéricos fictícios nem rótulos estáticos internos, acompanhados do mapa `*_overlay_map.json` (e visualizáveis/copiáveis na tabela **Boxes PI Vision** da Etapa 3) para posicionamento manual exato dos símbolos vivos no **AVEVA PI Vision**.
+## Principais recursos
 
-Fora do escopo: lógica de controle, alarmes ativos em runtime, SIF e conexão direta com a planta.
+- Fluxo guiado em quatro passos: **1. Importar P&ID → 2. Revisar tags → 3. Prévia e Experion 4K → 4. Exportar PI Vision**.
+- Revisão humana obrigatória, com decisão por item (`aceito`, `pendente` ou `rejeitado`), edição inline e botão **+ Adicionar Tag**.
+- Base de Tags Excel (`.xlsx`) com mapeamento de colunas, edição CRUD, desfazer (Undo) e auditoria **Experion PKS / ISA-101**.
+- OCR offline: `Windows.Media.Ocr` (Windows 10/11), `oar-ocr` (PP-OCRv5, opcional) e `tesseract` (Linux/macOS).
+- Prévia sobreposta ao documento original + prévia **Experion 4K** ao vivo com guias PI Vision (`3072×1806`), painel copiável **Boxes PI Vision** (CSV/JSON) e auditor de 0 colisões.
+- Interface bilíngue (**pt-BR** e **en-US**) e temas claro e escuro.
+- Processamento fora da thread da interface; tudo roda 100% localmente, sem servidor de upload.
 
-## 📁 Modelos Prontos para Importação (`templates/`)
+## Modelos prontos para importação (`templates/`)
 
-A pasta [`templates/`](templates/README.md) disponibiliza todos os modelos oficiais prontos para abrir ou arrastar no app desktop ou CLI:
+Consulte [`templates/README.md`](templates/README.md) para detalhes e regras de validação de todos os arquivos-modelo oficiais:
 
 - [`templates/registro_hmi_modelo.csv`](templates/registro_hmi_modelo.csv) — Registro HMI (`tag_no_norm,function_tag_norm,unit_canonical,description,status`)
 - [`templates/catalogo_unidades_modelo.json`](templates/catalogo_unidades_modelo.json) — Catálogo canônico de unidades e aliases (`bar ≠ barg`)
@@ -44,148 +49,88 @@ A pasta [`templates/`](templates/README.md) disponibiliza todos os modelos ofici
 - [`templates/base_tags_modelo.xlsx`](templates/base_tags_modelo.xlsx) — Planilha Excel oficial (abas `Lista de Tags` e `Instruções`)
 - [`templates/pid_processo_modelo.dxf`](templates/pid_processo_modelo.dxf) — P&ID vetorial de processo em AutoCAD DXF
 
-## 🖥️ App Desktop — `pid2hmi/apps/pid-desktop/` (Tauri v2 + React 19 + Rust, `v0.7.0`)
+## Aplicações
 
-Interface moderna em 4 passos (**1. Importar P&ID → 2. Revisar tags → 3. Prévia e Experion 4K → 4. Exportar PI Vision**) + **Base Excel** + **Qualidade**, com instaladores Windows (NSIS `.exe`, WiX `.msi` e ZIP portátil) publicados automaticamente por tag:
+| Componente | Tecnologia | Versão | Uso |
+|---|---|---|---|
+| `apps/pid-desktop` | Tauri v2 + React 19 + Rust | `v0.7.0` | App desktop principal, instaladores Windows (NSIS `.exe`, WiX `.msi`, ZIP portátil) |
+| `pid-cli` | Rust + `clap` | `v0.2.0` | Automação em linha de comando: `parse`, `experion`, `report` |
 
-- **Importação unificada (drag-and-drop ou seletor)**: DXF/DWG (`acadrust`), PDF vetorial/SHX (`pdf_oxide` + ponte vetorial `pdfjs-dist`), imagens escaneadas (PNG, JPG, TIFF, BMP, WebP), planilhas Excel de tags (`.xlsx`), registro HMI (`.csv`) e JSON inteligente (Catálogo de Unidades, Modelo Semântico `HmiModel` ou Base de Tags `TagDatabase`).
-- **OCR offline multiplataforma**: `Windows.Media.Ocr` nativo no Windows 10/11 (zero downloads/DLLs, com passo horizontal + 90° vertical em tiles sobrepostos), `oar-ocr` (PP-OCRv5, opcional `--features ocr`) e fallback `tesseract` CLI no Linux/macOS.
-- **Revisão Humana + Adição Manual**: edição inline de `Function Tag`, unidade canônica, descrição, decisão em lote e botão **+ Adicionar Tag**.
-- **Prévia Visual Real + Experion 4K ao Vivo**: sobreposição alinhada de tags sobre o CAD/PDF/imagem original, diagnóstico de PDFs híbridos/traçados em curvas, prévia 4K Honeywell Experion PKS com guias de overlay (`3072×1806`), tabela copiável **Boxes PI Vision** (CSV/JSON) e auditor de colisões em tempo real.
-- **Base de Tags Excel & Auditoria Experion PKS / ISA-101**: importação inteligente com mapeamento de colunas, edição CRUD, enriquecimento automático do projeto, desfazer (Undo) e verificação de conformidade QA (`experion_asm_rules.json`).
-- **Exportação Exclusiva AVEVA PI Vision (6 saídas)** fora da thread da UI via `tokio::task::spawn_blocking`: Pacote Completo `.zip`, SVG 4K (`3840×2160`, ≤ 2 MB, 9 camadas), PNG RGB8 (`3072×1806` e `3840×2160`) e JPG RGB8 (`3072×1806` e `3840×2160`) via `resvg`/`tiny-skia`.
-- Interface bilíngue **pt-BR / en-US** e temas claro/escuro.
+## Formatos de saída (Exclusivo AVEVA PI Vision)
 
-### Limites de importação
-
-| Entrada | Limite padrão | Ajuste |
+| Saída | Especificação | Disponível em |
 |---|---|---|
-| DXF / DWG | 64 MB, até 20.000 candidatos | `PID2HMI_MAX_CAD_MB` (1–1024) |
-| PDF | 64 MB, 100 páginas, 200.000 palavras, 2.000 candidatos | `PID2HMI_MAX_PDF_MB` |
-| CSV do registro / JSON do catálogo | 16 MB | — |
-| Modelos OCR | — | `PID2HMI_OCR_MODELS_DIR` |
+| Pacote completo `.zip` | SVG 4K (`≤ 2 MB`, 9 camadas) + PNG & JPG (`3840×2160` e `3072×1806`) + `*_overlay_map.json` | `pid-desktop`, `pid-cli` |
+| SVG 4K vetorial | `3840×2160`, fundo `#C0C0C0`, `≤ 2 MB`, caixas PV/status vazias `#F2F4F6`, 0 colisões | `pid-desktop`, `pid-cli` |
+| PNG Lossless RGB8 | `3072×1806` (escala `0.8` PI Vision) e `3840×2160` via `resvg`/`tiny-skia` | `pid-desktop`, `pid-cli` |
+| JPG Alta Qualidade RGB8 | `3072×1806` e `3840×2160` (Q=96, sRGB sem canal alfa) | `pid-desktop`, `pid-cli` |
+| Relatório de conferência | `CSV` + `TXT` (cobertura e rastreabilidade) | `pid-cli` |
 
-## 🔄 Pipeline
+Gerar o arquivo não significa que ele foi importado, validado ou comissionado na plataforma de destino.
+
+## Pipeline
 
 ```mermaid
 flowchart LR
-  A[📄 DXF / DWG] --> B[📐 Geometria + R*-tree]
-  A2[📑 PDF vetorial / SHX] --> B
-  A3[🖼️ Imagem escaneada] --> O[🔤 OCR Offline]
+  A[DXF / DWG] --> B[Geometria + R*-tree]
+  A2[PDF vetorial / SHX] --> B
+  A3[Imagem escaneada] --> O[OCR Offline]
   O --> C
-  B --> C[🔎 Tags ISA-5.1 + Coordenadas]
-  C --> D[🔗 Base Excel / Registro CSV / ISA-5.1]
-  D --> E[🧑‍🔧 Revisão Humana]
-  E --> F[🏭 Layout 4K Experion PKS + Solver 0 Colisões]
+  B --> C[Tags ISA-5.1 + Coordenadas]
+  C --> D[Base Excel / Registro CSV / ISA-5.1]
+  D --> E[Revisão humana]
+  E --> F[Layout 4K Experion PKS + 0 Colisões]
   F --> H1[SVG 4K ≤ 2 MB]
   F --> H2[PNG 3072×1806 & 4K]
   F --> H3[JPG 3072×1806 & 4K]
   F --> H4[overlay_map.json · Boxes Vazios PI Vision]
 ```
 
-## 🧩 Módulos
+## Início rápido
 
-O workspace principal `pid2hmi/` possui **13 crates** focados na engenharia de P&ID e geração de fundos de tela **Honeywell Experion PKS / AVEVA PI Vision**, além do app desktop **Tauri v2 (`apps/pid-desktop`)**:
+**Usuário final (Windows):** baixe o instalador na página de [Releases](https://github.com/celloweb-ai/PID2HMI/releases) e siga o [manual de utilização](docs/MANUAL_DE_UTILIZACAO.md).
 
-| Crate | Função | Bibliotecas principais |
-|---|---|---|
-| `pid-dxf` | Leitura de DXF ASCII/binário e DWG; `BLOCKS`/`INSERT`/`ATTRIB` | `acadrust` 0.6.9 (**MPL-2.0**), `memmap2` |
-| `pid-pdf` | Entrada PDF vetorial e raster (backend PDFium opcional) | `pdfium-render` 0.9 (feature `pdfium`) |
-| `pid-ocr` | OCR de P&IDs escaneados, tags giradas 90°/270° | `oar-ocr` 0.11.1 (feature `oar-ocr`) |
-| `pid-geom` | Geometria 2D e índice espacial | `rstar` 0.14 |
-| `pid-isa` | Parsing, normalização e busca de tags ISA-5.1; registro HMI | `regex` |
-| `pid-symbols` | Dicionário ISA-5.1, catálogo de shapes HMI (`hmi_catalog.yaml`) e legendas | `serde_yaml` |
-| `pid-assoc` | Associação tag/símbolo com confiança | — |
-| `pid-graph` | Grafo de conectividade | `petgraph` 0.8.3, `geo` 0.33.1 |
-| `pid-model` | Modelo intermediário de engenharia | `serde` |
-| `pid-tags` | Base de tags Excel (`.xlsx`), regras Experion PKS/ASM/ISA-101 (`experion_asm_rules.json`) e telas normalizadas | `calamine`, `rust_xlsxwriter` |
-| `pid_pipeline` | Pipeline 6 estágios P&ID → Experion PKS 4K SVG (≤ 2 MB) + PNG/JPG RGB8 (`3840×2160` & `3072×1806`) + ZIP PI Vision | `resvg`, `tiny-skia`, `pdf_oxide`, `pdfium-render`, `zip` |
-| `pid-report` | Relatório de conferência e rastreabilidade | — |
-| `pid-cli` | Comandos `parse`, `experion` e `report` | `clap` 4 |
-| `apps/pid-desktop` | App desktop principal (workspace separado, `v0.7.0`) | Tauri v2, React 19, `pdfjs-dist`, `pdf_oxide`, `Windows.Media.Ocr` |
-
-Detalhes por módulo em [MODULES.md](pid2hmi/MODULES.md).
-
-## 🚀 Como compilar e testar
+**Desenvolvedor:**
 
 ```sh
-git clone https://github.com/celloweb-ai/pid2hmi.git
-cd pid2hmi
-```
-
-### Workspace principal (`pid2hmi/`)
-
-```sh
-cd pid2hmi
-cargo fmt --all -- --check
-cargo build --workspace --all-targets
+git clone https://github.com/celloweb-ai/PID2HMI.git
+cd PID2HMI/pid2hmi
 cargo test --workspace --all-targets
-cargo clippy --workspace --all-targets -- -D warnings
+
+# App desktop principal
+cd apps/pid-desktop && npm ci && npm run tauri dev
+
+# CLI de exemplo (usando modelo oficial em templates/)
+cd ../..
+cargo run -p pid-cli -- experion -i ../templates/modelo_sinotico_experion.json -o ../out/P-101A_Experion_PIVision.zip
 ```
 
-### App desktop (`pid2hmi/apps/pid-desktop/` — Tauri v2)
+No Linux, instale antes as dependências WebKitGTK/GTK3 do Tauri v2. O backend PDFium opcional exige a biblioteca compartilhada do PDFium em tempo de execução. Detalhes completos no [manual](docs/MANUAL_DE_UTILIZACAO.md).
 
-```sh
-cd pid2hmi/apps/pid-desktop
-npm ci
-npm run build
-cd src-tauri
-cargo fmt --all -- --check
-cargo test --workspace --all-targets
-cargo clippy --workspace --all-targets -- -D warnings
-```
-
-Para executar em modo desenvolvimento: `npm run tauri dev` em `pid2hmi/apps/pid-desktop/`.
-
-## ⚙️ Integração contínua
-
-| Workflow | Disparo | O que faz |
-|---|---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | push, PR para `main` | `fmt`, build, testes e `clippy -D warnings` de `pid2hmi/` em Linux e Windows MSVC + verificação `pid-ocr` (`ort-sys`) |
-| [`tauri-desktop.yml`](.github/workflows/tauri-desktop.yml) | push, PR em `pid-desktop` / `crates` | Build frontend React/Tailwind, `fmt`, testes, `clippy -D warnings` em Linux/Windows e instaladores Tauri v2 (NSIS `.exe`, WiX `.msi` e ZIP portátil) |
-| [`release-on-tag.yml`](.github/workflows/release-on-tag.yml) | push de tag `v*` ou manual | Compila e publica automaticamente GitHub Release com instaladores Windows Tauri v2 e SHA-256 |
-
-## 💡 Exemplos de uso (`pid-cli`)
-
-A partir de `pid2hmi/`:
-
-```sh
-mkdir -p ../out
-
-# DXF/DWG -> modelo intermediário JSON
-cargo run -p pid-cli -- parse -i ../templates/pid_processo_modelo.dxf -o ../out/model.json
-
-# Pacote Experion PKS 4K + AVEVA PI Vision (.zip + SVG/PNG/JPG avulsos)
-cargo run -p pid-cli -- experion \
-  -i ../templates/modelo_sinotico_experion.json \
-  -o ../out/P-101A_Experion_PIVision.zip \
-  --export-svg ../out/P-101A_Experion_4K.svg \
-  --export-png ../out/P-101A_Experion_3072x1806.png \
-  --export-jpg ../out/P-101A_Experion_3072x1806.jpg
-
-# Modelo -> relatório de conferência
-cargo run -p pid-cli -- report -m ../out/model.json -o ../out/relatorio.txt
-```
-
-## 📂 Estrutura do repositório
+## Estrutura do repositório
 
 ```text
 .
 ├── README.md
 ├── LICENSE
-├── templates/                      Modelos prontos de CSV, JSON, XLSX e DXF
-├── exemplo_fpso/                   Exemplo com DXF sintético de topsides de FPSO
-├── docs/                           Simbologia ISA-5.1 e ilustrações
-└── pid2hmi/
-    ├── Cargo.toml                  Workspace principal (13 crates)
-    ├── MODULES.md
-    ├── README.md
-    ├── crates/                     Crates de engenharia, pid-tags, pid_pipeline e pid-cli
-    ├── tests/                      Fixtures de teste
-    └── apps/
-        └── pid-desktop/            App desktop principal (Tauri v2 + React 19 + Rust)
+├── templates/               modelos oficiais prontos (CSV, JSON, XLSX, DXF)
+├── pid2hmi/                 workspace principal (13 crates) e apps/pid-desktop/
+├── exemplo_fpso/            DXF sintético de topsides de FPSO e script executar.sh
+├── docs/                    manual de utilização, símbolos ISA-5.1 e imagens
+└── .github/workflows/       ci.yml, tauri-desktop.yml, release-on-tag.yml
 ```
 
-## 📄 Licença
+## Qualidade e CI
 
-MIT (ver [`LICENSE`](LICENSE)). A crate `pid-dxf` utiliza `acadrust` sob licença **MPL-2.0**.
+Os workspaces `pid2hmi/` (13 crates) e `pid2hmi/apps/pid-desktop/src-tauri/` passam em `cargo fmt --check`, `cargo test --workspace --all-targets` e `cargo clippy --workspace --all-targets -- -D warnings`, além de `npm run build` (`tsc -b && vite build`). Workflows ativos: [`ci.yml`](.github/workflows/ci.yml), [`tauri-desktop.yml`](.github/workflows/tauri-desktop.yml) e [`release-on-tag.yml`](.github/workflows/release-on-tag.yml).
+
+## Limitações conhecidas
+
+- Nenhum destino foi comissionado em AVEVA PI Vision ou Honeywell Experion PKS real.
+- O campo `decision` ainda é texto; a migração para enum tipado está pendente.
+- Fechar a janela com alterações não salvas não pede confirmação, e o projeto aberto não persiste entre sessões.
+- O catálogo de símbolos é candidato de implementação, não referência normativa.
+
+## Licença
+
+Código sob [MIT](LICENSE). A dependência `acadrust` 0.6.9 (leitura de DXF/DWG) é **MPL-2.0**, copyleft por arquivo: ao distribuir binários, informe a presença desse código e onde obter o fonte; modificações em arquivos do `acadrust` devem ser publicadas sob MPL-2.0. `oar-ocr` é Apache-2.0 e é opcional. Dependências transitivas não foram auditadas; use `cargo deny check licenses`. Isto não é aconselhamento jurídico.
