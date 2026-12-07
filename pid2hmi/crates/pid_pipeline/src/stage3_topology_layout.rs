@@ -2200,7 +2200,7 @@ fn optimize_vertical_valve_labels(
     }
 }
 
-fn subtype_to_equipment_kind(sub: NodeSubtype) -> EquipmentKind {
+pub(crate) fn subtype_to_equipment_kind(sub: NodeSubtype) -> EquipmentKind {
     match sub {
         NodeSubtype::Tank => EquipmentKind::Tank,
         NodeSubtype::VerticalVessel => EquipmentKind::VerticalVessel,
@@ -2213,7 +2213,7 @@ fn subtype_to_equipment_kind(sub: NodeSubtype) -> EquipmentKind {
     }
 }
 
-fn graph_node_to_valve_node(n: &GraphNode) -> ValveNode {
+pub(crate) fn graph_node_to_valve_node(n: &GraphNode) -> ValveNode {
     let kind = match n.subtype {
         NodeSubtype::ManualValve => ValveKind::ManualIsolation,
         NodeSubtype::CheckValve => ValveKind::CheckNonReturn,
