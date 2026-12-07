@@ -21,13 +21,17 @@ pub mod stage6_export;
 
 pub use ir::{
     classify_pipe_class, extract_isa_parts, model_from_simple_instruments, normalize_tag_canonical,
-    sample_process_pump_model, DisplayMetadata, EquipmentKind, EquipmentNode, FlowElementNode,
-    HmiModel, InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, PipeEdge,
-    SignalEdge, SimpleInstrumentInput, TopologyConfidence, ValveKind, ValveNode, ZoneHint,
+    sample_process_pump_model, suggest_safety_heuristic, AttachmentRef, DisplayMetadata,
+    EquipmentKind, EquipmentNode, ExtractionCoverage, FailMode, FlowElementNode, HmiModel,
+    InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, PipeEdge,
+    PressureSetting, SafetyClassification, SafetyConfirmation, SafetyFunction, SafetyProvenance,
+    SignalEdge, SimpleInstrumentInput, StructuredAlarmLimit, StructuredAlarmLimits,
+    TopologyConfidence, TopologySource, TopologyVerification, ValveKind, ValveNode, ZoneHint,
     DEMO_PROCESS_PUMP_JSON,
 };
 pub use process_graph::{
-    EdgeDomain, GraphEdge, GraphNode, NodeSubtype, PortRole, PortSpec, ProcessGraph,
+    AllowedSimplification, AllowedSimplificationEntry, EdgeDomain, GraphEdge, GraphNode,
+    NodeSubtype, PortRole, PortSpec, ProcessGraph, SimplificationEffect, SimplificationTargetKind,
     TopologyAnalysis, TopologyKind,
 };
 pub use qa_gate::{validate_pre_render, QaGateReport, QaGateViolation, QaGateViolationKind};
@@ -624,6 +628,7 @@ mod tests {
             layer: layer.into(),
             x_norm,
             y_norm,
+            ..Default::default()
         };
         let inputs = vec![
             mk(
@@ -825,13 +830,16 @@ mod tests {
                 .any(|s| s.from_tag == "10-FIC-200" && s.to_tag == "10-FCV-200"),
             "Area-prefixed FIC->FCV control signal must link automatically"
         );
-        // Verify transmitter footer never repeats long full tag and infers PAHH alarm automatically
+        // Verify transmitter footer never repeats long full tag, infers PAHH alarm, and NEVER fabricates PSD from HH alone (SEG-P01)
         let pahh = model
             .instruments
             .iter()
             .find(|i| i.tag == "10-PAHH-1150A1-01")
             .expect("PAHH tag present");
-        assert!(pahh.is_psd);
+        assert!(
+            !pahh.is_psd && !pahh.effective_safety().is_confirmed_shutdown(),
+            "SEG-P01: PAHH alarm alone must NOT silently mark instrument as confirmed PSD"
+        );
         assert_eq!(pahh.transmitter_tag, None);
         assert_eq!(pahh.alarms, vec!["PAHH".to_string()]);
 

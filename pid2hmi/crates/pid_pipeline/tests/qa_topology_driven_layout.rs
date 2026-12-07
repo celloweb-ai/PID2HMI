@@ -36,6 +36,7 @@ fn edge(
         is_psd: false,
         is_crossover: false,
         is_bypass: false,
+        is_return_path: false,
         anchor_edge: None,
     }
 }

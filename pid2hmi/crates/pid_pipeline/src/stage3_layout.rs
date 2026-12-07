@@ -948,13 +948,22 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     let mut g_local_gauges = Vec::new();
     let mut g_top_left = Vec::new();
     let mut g_top_mid = Vec::new();
+    let mut g_unassigned = Vec::new();
 
     for inst in &model.instruments {
         if inst.is_local_gauge {
-            g_local_gauges.push(inst);
+            if inst.attached_to == AttachmentRef::Unassigned {
+                g_unassigned.push(inst);
+            } else {
+                g_local_gauges.push(inst);
+            }
             continue;
         }
         match &inst.attached_to {
+            AttachmentRef::Unassigned => {
+                // TOP-P02: Never fabricate a hydraulic attachment or process tap for Unassigned instruments.
+                g_unassigned.push(inst);
+            }
             AttachmentRef::MainSuction | AttachmentRef::Equipment { .. } => {
                 if g_suction.len() < 4 {
                     g_suction.push(inst);
@@ -988,7 +997,19 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 zone: ZoneHint::TopMid,
             }
             | AttachmentRef::FlareLine => g_top_mid.push(inst),
-            _ => g_discharge_right.push(inst),
+            AttachmentRef::Valve { .. } | AttachmentRef::DrainLine { .. } => {
+                g_discharge_right.push(inst);
+            }
+            AttachmentRef::AuxZone { .. } => g_top_mid.push(inst),
+        }
+    }
+
+    // Distribute Unassigned instruments into the non-tapped top panels (TopLeft / TopMid) with empty tap_points
+    for inst in g_unassigned {
+        if g_top_left.len() < 8 {
+            g_top_left.push(inst);
+        } else {
+            g_top_mid.push(inst);
         }
     }
 
@@ -1015,7 +1036,12 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         let x = tl_start_x + (col as f64) * (DATA_BOX_W + 24.0);
         let y = (tl_start_y + (row as f64) * (DATA_BOX_H + 22.0))
             .min(z_top_left.max_y() - DATA_BOX_H - 16.0);
-        let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
+        let rect = if inst.is_local_gauge {
+            let tag_w = (estimate_text_width(&inst.tag, 14.0, true) + 12.0).max(52.0);
+            Rect::new(x, y, tag_w, 82.0)
+        } else {
+            Rect::new(x, y, DATA_BOX_W, DATA_BOX_H)
+        };
         inst_rect_by_tag.insert(inst.tag.clone(), rect);
         instruments.push(PlacedInstrument {
             node: (*inst).clone(),
@@ -1051,7 +1077,12 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         let x = tm_start_x + (col as f64) * (DATA_BOX_W + 20.0);
         let y = (tm_start_y + (row as f64) * (DATA_BOX_H + 22.0))
             .min(z_top_mid.max_y() - DATA_BOX_H - 16.0);
-        let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
+        let rect = if inst.is_local_gauge {
+            let tag_w = (estimate_text_width(&inst.tag, 14.0, true) + 12.0).max(52.0);
+            Rect::new(x, y, tag_w, 82.0)
+        } else {
+            Rect::new(x, y, DATA_BOX_W, DATA_BOX_H)
+        };
         inst_rect_by_tag.insert(inst.tag.clone(), rect);
         instruments.push(PlacedInstrument {
             node: (*inst).clone(),
@@ -1945,20 +1976,20 @@ pub(crate) fn build_placed_valve_ex(
 
     let tag_rect = text_rect(label_x, label_y, &node.tag, 20.0, true, &label_anchor);
     let label_rect = match &node.kind {
-        ValveKind::PressureSafetyAngle { setpoint, note } => {
-            let sp_line = match note {
-                Some(n) if !n.is_empty() => format!("SET {setpoint} | {n}"),
-                _ => format!("SET {setpoint}"),
-            };
-            let sp_rect = text_rect(
-                label_x,
-                label_y + 18.0,
-                &sp_line,
-                14.0,
-                false,
-                &label_anchor,
-            );
-            union_rect(tag_rect, sp_rect)
+        ValveKind::PressureSafetyAngle { .. } => {
+            if let Some(sp_line) = node.kind.psv_display_caption() {
+                let sp_rect = text_rect(
+                    label_x,
+                    label_y + 18.0,
+                    &sp_line,
+                    14.0,
+                    false,
+                    &label_anchor,
+                );
+                union_rect(tag_rect, sp_rect)
+            } else {
+                tag_rect
+            }
         }
         _ => tag_rect,
     };

@@ -1,18 +1,23 @@
 //! Intermediate Representation (`HmiModel` / `PidGraph`) for the 6-stage P&ID → Experion PKS 4K pipeline.
 //!
 //! Represents the semantic process graph independently from raw PDF vector primitives,
-//! filtering out CAD clutter (grid borders, flanges, local 0.75" drains, tie-points, approval stamps).
+//! filtering out CAD clutter (grid borders, flanges, local 0.75" drains, tie-points, approval stamps)
+//! while enforcing strict engineering honesty: never fabricating safety classifications (PSD/ESD),
+//! valve fail modes (FC/FO/FL), PSV setpoints, or process hydraulic attachments.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// Indicates whether the process connectivity in `HmiModel` was confirmed from an explicit
-/// semantic/graph source, partially extracted (missing tiles), or heuristically inferred offline.
+/// Indicates whether the process connectivity in `HmiModel` has been explicitly confirmed by
+/// human engineering review, remains unverified, was partially extracted (missing tiles), or
+/// was heuristically inferred offline from flat tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TopologyConfidence {
-    /// Explicit semantic model (imported `HmiModel` JSON or complete VLM extraction).
+    /// Default safe state: model has NOT been explicitly verified/approved by engineering review.
     #[default]
+    Unverified,
+    /// Explicitly confirmed by human engineering review (invalidated automatically upon material edits).
     Confirmed,
     /// Partial VLM extraction where one or more tiles failed (incomplete coverage).
     Partial,
@@ -20,11 +25,607 @@ pub enum TopologyConfidence {
     Inferred,
 }
 
+/// Origin of the topology represented in an `HmiModel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TopologySource {
+    #[default]
+    Unknown,
+    ImportedJson,
+    VlmExtraction,
+    OfflineHeuristic,
+    ManualConstruction,
+    SyntheticReference,
+}
+
+/// Extraction coverage metadata kept strictly separate from human engineering confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExtractionCoverage {
+    #[default]
+    Unknown,
+    Complete {
+        tiles_ok: usize,
+        tiles_expected: usize,
+    },
+    Partial {
+        tiles_ok: usize,
+        tiles_expected: usize,
+        #[serde(default)]
+        failed_tiles: Vec<String>,
+    },
+    OfflineFlat,
+}
+
+/// Multi-dimensional verification metadata for process topology — prevents collapsing extraction
+/// coverage, conflicts, structural checks, and human review into a single boolean.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TopologyVerification {
+    #[serde(default)]
+    pub source: TopologySource,
+    #[serde(default)]
+    pub extraction_coverage: ExtractionCoverage,
+    #[serde(default)]
+    pub conflict_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structural_validation_passed: Option<bool>,
+    #[serde(default)]
+    pub human_reviewed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalidated_reason: Option<String>,
+}
+
+/// Non-mutually-exclusive instrumentation/safety function roles (an element can hold multiple roles,
+/// e.g. both `ProcessControl` + `Alarm`, or `Alarm` + `Psd`). Never infers SIL/SIF/voting/certification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SafetyFunction {
+    Unknown,
+    ProcessControl,
+    Alarm,
+    Psd,
+    Esd,
+    Fgs,
+    Relief,
+}
+
+/// Provenance of a safety classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SafetyProvenance {
+    #[default]
+    Unknown,
+    SourceDocument,
+    ImportedExplicitField,
+    ManualReview,
+    HeuristicSuggestionPending,
+    LegacyBooleanMigration,
+}
+
+/// Confirmation state of a safety classification. Only `Confirmed` may render definitive safety badges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SafetyConfirmation {
+    #[default]
+    Unverified,
+    Confirmed,
+    SuggestedPending,
+    Rejected,
+}
+
+/// Typed safety classification separating explicit/confirmed functions from pending heuristic
+/// suggestions and preserving provenance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SafetyClassification {
+    /// Confirmed or explicitly imported functional roles (multi-valued, not mutually exclusive).
+    #[serde(default)]
+    pub functions: Vec<SafetyFunction>,
+    /// Optional heuristic or migrated suggestion awaiting human confirmation.
+    /// NEVER produces a definitive PSD/ESD badge while unconfirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_function: Option<SafetyFunction>,
+    #[serde(default)]
+    pub provenance: SafetyProvenance,
+    #[serde(default)]
+    pub confirmation: SafetyConfirmation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl SafetyClassification {
+    pub fn unknown() -> Self {
+        Self::default()
+    }
+
+    pub fn confirmed(mut functions: Vec<SafetyFunction>, provenance: SafetyProvenance) -> Self {
+        functions.retain(|f| *f != SafetyFunction::Unknown);
+        functions.sort();
+        functions.dedup();
+        Self {
+            functions,
+            suggested_function: None,
+            provenance,
+            confirmation: SafetyConfirmation::Confirmed,
+            note: None,
+        }
+    }
+
+    pub fn suggested(func: SafetyFunction, note: Option<String>) -> Self {
+        Self {
+            functions: Vec::new(),
+            suggested_function: Some(func),
+            provenance: SafetyProvenance::HeuristicSuggestionPending,
+            confirmation: SafetyConfirmation::SuggestedPending,
+            note,
+        }
+    }
+
+    /// Maps legacy `is_psd: bool` payloads without inventing confirmation certainty:
+    /// legacy `true` is preserved as `LegacyBooleanMigration` + `SuggestedPending`.
+    pub fn from_legacy_bool(legacy_is_psd: bool) -> Self {
+        if legacy_is_psd {
+            Self {
+                functions: Vec::new(),
+                suggested_function: Some(SafetyFunction::Psd),
+                provenance: SafetyProvenance::LegacyBooleanMigration,
+                confirmation: SafetyConfirmation::SuggestedPending,
+                note: Some(
+                    "Migrado de is_psd=true legado; aguardando confirmação explícita de engenharia"
+                        .to_string(),
+                ),
+            }
+        } else {
+            Self::unknown()
+        }
+    }
+
+    pub fn resolve(explicit: Option<&Self>, legacy_is_psd: bool) -> Self {
+        match explicit {
+            Some(s) => s.clone(),
+            None => Self::from_legacy_bool(legacy_is_psd),
+        }
+    }
+
+    pub fn is_confirmed_psd(&self) -> bool {
+        self.confirmation == SafetyConfirmation::Confirmed
+            && self.functions.contains(&SafetyFunction::Psd)
+    }
+
+    pub fn is_confirmed_esd(&self) -> bool {
+        self.confirmation == SafetyConfirmation::Confirmed
+            && self.functions.contains(&SafetyFunction::Esd)
+    }
+
+    pub fn is_confirmed_fgs(&self) -> bool {
+        self.confirmation == SafetyConfirmation::Confirmed
+            && self.functions.contains(&SafetyFunction::Fgs)
+    }
+
+    pub fn is_confirmed_shutdown(&self) -> bool {
+        self.is_confirmed_psd() || self.is_confirmed_esd()
+    }
+
+    /// Returns a definitive static badge label ONLY for explicitly confirmed safety functions.
+    /// Pending heuristic suggestions (`SuggestedPending`), `Unverified`, and `Rejected` ALWAYS return `None`.
+    pub fn confirmed_badge_label(&self) -> Option<&'static str> {
+        if self.confirmation != SafetyConfirmation::Confirmed {
+            return None;
+        }
+        if self.functions.contains(&SafetyFunction::Esd) {
+            Some("ESD")
+        } else if self.functions.contains(&SafetyFunction::Psd) {
+            Some("PSD")
+        } else if self.functions.contains(&SafetyFunction::Fgs) {
+            Some("FGS")
+        } else {
+            None
+        }
+    }
+
+    pub fn confirm_suggestion(&mut self, note: Option<String>) {
+        if let Some(func) = self.suggested_function.take() {
+            if func != SafetyFunction::Unknown && !self.functions.contains(&func) {
+                self.functions.push(func);
+                self.functions.sort();
+            }
+        }
+        self.confirmation = SafetyConfirmation::Confirmed;
+        self.provenance = SafetyProvenance::ManualReview;
+        if note.is_some() {
+            self.note = note;
+        }
+    }
+
+    pub fn reject_suggestion(&mut self, note: Option<String>) {
+        self.suggested_function = None;
+        self.functions.retain(|f| {
+            !matches!(
+                f,
+                SafetyFunction::Psd | SafetyFunction::Esd | SafetyFunction::Fgs
+            )
+        });
+        self.confirmation = SafetyConfirmation::Rejected;
+        self.provenance = SafetyProvenance::ManualReview;
+        if note.is_some() {
+            self.note = note;
+        }
+    }
+
+    pub fn clear_manual(&mut self) {
+        self.functions.clear();
+        self.suggested_function = None;
+        self.confirmation = SafetyConfirmation::Unverified;
+        self.provenance = SafetyProvenance::ManualReview;
+        self.note = None;
+    }
+
+    /// Parses a concise CSV/UI safety classification code (e.g. `"psd"`, `"esd"`, `"alarm+psd"`,
+    /// `"process_control"`, `"unknown"`) with explicit provenance.
+    pub fn parse_explicit_code(raw: &str, provenance: SafetyProvenance) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("unknown")
+            || trimmed.eq_ignore_ascii_case("desconhecido")
+        {
+            return Ok(Self {
+                functions: Vec::new(),
+                suggested_function: None,
+                provenance,
+                confirmation: SafetyConfirmation::Unverified,
+                note: None,
+            });
+        }
+        let mut funcs = Vec::new();
+        for part in trimmed.split(['+', ',', '|', ';']) {
+            let p = part.trim().to_ascii_lowercase();
+            if p.is_empty() {
+                continue;
+            }
+            let f = match p.as_str() {
+                "process" | "process_control" | "control" | "controle" | "bpcs" => {
+                    SafetyFunction::ProcessControl
+                }
+                "alarm" | "alarme" => SafetyFunction::Alarm,
+                "psd" => SafetyFunction::Psd,
+                "esd" => SafetyFunction::Esd,
+                "fgs" => SafetyFunction::Fgs,
+                "relief" | "alivio" | "alívio" => SafetyFunction::Relief,
+                "unknown" | "desconhecido" => SafetyFunction::Unknown,
+                other => {
+                    return Err(format!(
+                        "Classificação de segurança desconhecida: '{other}' (use unknown, process_control, alarm, psd, esd, fgs, relief)"
+                    ));
+                }
+            };
+            if f != SafetyFunction::Unknown && !funcs.contains(&f) {
+                funcs.push(f);
+            }
+        }
+        if funcs.is_empty() {
+            return Ok(Self {
+                functions: Vec::new(),
+                suggested_function: None,
+                provenance,
+                confirmation: SafetyConfirmation::Unverified,
+                note: None,
+            });
+        }
+        Ok(Self::confirmed(funcs, provenance))
+    }
+}
+
+/// Non-confirming heuristic safety suggestion from explicit shutdown keywords or dedicated shutdown
+/// actuator tags. NEVER confirms PSD/ESD and NEVER triggers on bare `HH`/`LL` alarms or `XV`/`ZS`/`ZSC`/`ZSO`.
+pub fn suggest_safety_heuristic(
+    tag_prefix: &str,
+    description: &str,
+    layer: &str,
+) -> SafetyClassification {
+    let pref = tag_prefix.trim().to_ascii_uppercase();
+    let desc_up = description.to_ascii_uppercase();
+    let layer_up = layer.to_ascii_uppercase();
+
+    if pref == "ESDV"
+        || pref == "ESV"
+        || pref.starts_with("ESD")
+        || desc_up.contains("ESD")
+        || layer_up.contains("ESD")
+    {
+        return SafetyClassification::suggested(
+            SafetyFunction::Esd,
+            Some("Sugestão heurística pendente (texto/tag ESD — requer confirmação humana)".into()),
+        );
+    }
+    if pref == "SDV"
+        || pref == "SSV"
+        || pref == "BDV"
+        || pref.starts_with("PSD")
+        || pref.starts_with("SIS")
+        || desc_up.contains("PSD")
+        || desc_up.contains("SIS")
+        || desc_up.contains("SHUTDOWN")
+        || layer_up.contains("PSD")
+        || layer_up.contains("SIS")
+    {
+        return SafetyClassification::suggested(
+            SafetyFunction::Psd,
+            Some(
+                "Sugestão heurística pendente (texto/tag PSD/SIS — requer confirmação humana)"
+                    .into(),
+            ),
+        );
+    }
+    SafetyClassification::unknown()
+}
+
+/// Typed valve fail mode preserving `Unknown` / not-specified instead of fabricating `FC`/`FO`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailMode {
+    #[default]
+    Unknown,
+    FailClose,
+    FailOpen,
+    FailLast,
+    FailAsIs,
+    Custom(String),
+}
+
+impl FailMode {
+    pub fn parse_explicit(raw: &str) -> Self {
+        let up = raw.trim().to_ascii_uppercase();
+        if up.is_empty()
+            || matches!(
+                up.as_str(),
+                "UNKNOWN" | "NOT_SPECIFIED" | "N/S" | "N/A" | "TBD" | "-" | "NONE"
+            )
+        {
+            return Self::Unknown;
+        }
+        match up.as_str() {
+            "FC" | "FAIL CLOSE" | "FAIL-CLOSE" | "FAIL_CLOSE" | "FAIL CLOSED" => Self::FailClose,
+            "FO" | "FAIL OPEN" | "FAIL-OPEN" | "FAIL_OPEN" => Self::FailOpen,
+            "FL" | "FAIL LAST" | "FAIL-LAST" | "FAIL_LAST" => Self::FailLast,
+            "FAI" | "FAIL AS IS" | "FAIL-AS-IS" | "FAIL_AS_IS" | "FAIL IN PLACE" => Self::FailAsIs,
+            _ => Self::Custom(raw.trim().to_string()),
+        }
+    }
+
+    pub fn short_code(&self) -> &str {
+        match self {
+            Self::Unknown => "",
+            Self::FailClose => "FC",
+            Self::FailOpen => "FO",
+            Self::FailLast => "FL",
+            Self::FailAsIs => "FAI",
+            Self::Custom(s) => s.as_str(),
+        }
+    }
+
+    pub fn is_known(&self) -> bool {
+        !matches!(self, Self::Unknown)
+    }
+}
+
+/// Structured pressure setting separating numeric setpoint value, engineering unit, and
+/// unparsed legacy text (prevents bare units like `"barg"` or text like `"RELIEF"` from
+/// being rendered as confirmed PSV setpoints or Rupture Disc burst pressures).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PressureSetting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_raw: Option<String>,
+}
+
+const KNOWN_PRESSURE_UNITS: &[&str] = &[
+    "BAR", "BARA", "BARG", "BAR(A)", "BAR(G)", "BAR A", "BAR G", "MBAR", "KPA", "KPAG", "KPAA",
+    "MPA", "MPAG", "PSI", "PSIG", "PSIA", "MMWC", "MMH2O", "KGF/CM2", "KGF/CM2G", "ATM", "PA",
+];
+
+fn is_bare_pressure_unit(s: &str) -> bool {
+    let up = s.trim().to_ascii_uppercase();
+    KNOWN_PRESSURE_UNITS.contains(&up.as_str())
+}
+
+impl PressureSetting {
+    pub fn from_value_and_unit(value: f64, unit: impl Into<String>) -> Option<Self> {
+        if !value.is_finite() {
+            return None;
+        }
+        Some(Self {
+            value: Some(value),
+            unit: unit.into().trim().to_string(),
+            legacy_raw: None,
+        })
+    }
+
+    pub fn from_unit_only(unit: impl Into<String>) -> Self {
+        Self {
+            value: None,
+            unit: unit.into().trim().to_string(),
+            legacy_raw: None,
+        }
+    }
+
+    /// Parses an explicit setpoint string (e.g. `"25.0 barg"` → `value: Some(25.0), unit: "barg"`).
+    /// Bare units (`"barg"`) yield `value: None, unit: "barg"`. Invalid legacy text (`"RELIEF"`,
+    /// `"TBD"`, `"N/S"`) is preserved in `legacy_raw` with `value: None` and never treated as a number.
+    pub fn parse_explicit(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if is_bare_pressure_unit(trimmed) {
+            return Some(Self::from_unit_only(trimmed));
+        }
+        let cleaned = trimmed
+            .strip_prefix("SET ")
+            .or_else(|| trimmed.strip_prefix("set "))
+            .or_else(|| trimmed.strip_prefix("BURST "))
+            .or_else(|| trimmed.strip_prefix("burst "))
+            .unwrap_or(trimmed)
+            .trim();
+        if is_bare_pressure_unit(cleaned) {
+            return Some(Self::from_unit_only(cleaned));
+        }
+
+        // Split leading numeric token (supports integer/decimal with `.` or `,`)
+        let num_end = cleaned
+            .char_indices()
+            .take_while(|(i, c)| {
+                c.is_ascii_digit()
+                    || *c == '.'
+                    || *c == ','
+                    || (*i == 0 && (*c == '+' || *c == '-'))
+            })
+            .last()
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+
+        if num_end > 0 {
+            let num_str = cleaned[..num_end].replace(',', ".");
+            let unit_part = cleaned[num_end..].trim();
+            if let Ok(v) = num_str.parse::<f64>() {
+                if v.is_finite() {
+                    return Some(Self {
+                        value: Some(v),
+                        unit: unit_part.to_string(),
+                        legacy_raw: None,
+                    });
+                }
+            }
+        }
+
+        Some(Self {
+            value: None,
+            unit: String::new(),
+            legacy_raw: Some(trimmed.to_string()),
+        })
+    }
+
+    /// Formats a confirmed numeric pressure value + unit (e.g. `"25 barg"` or `"25.5 barg"`).
+    /// Returns `None` when no numeric setpoint was provided.
+    pub fn formatted_value(&self) -> Option<String> {
+        let v = self.value.filter(|v| v.is_finite())?;
+        let num_s = if (v - v.round()).abs() < 1e-6 {
+            format!("{}", v.round() as i64)
+        } else {
+            let s = format!("{v:.3}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        };
+        if self.unit.trim().is_empty() {
+            Some(num_s)
+        } else {
+            Some(format!("{num_s} {}", self.unit.trim()))
+        }
+    }
+}
+
+/// Typed alarm limit matching `pid_tags::AlarmLimit` so numeric setpoints vs `Configured` (`X`)
+/// vs unset are preserved end-to-end across semantic model and overlay manifest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value")]
+pub enum StructuredAlarmLimit {
+    Value(f64),
+    Configured,
+}
+
+/// Full alarm contract preserving LL/L/H/HH levels, numeric setpoints vs configured-without-setpoint,
+/// unit, and provenance — strictly separate from `SafetyClassification` (PSD/ESD).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct StructuredAlarmLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ll: Option<StructuredAlarmLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub l: Option<StructuredAlarmLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<StructuredAlarmLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hh: Option<StructuredAlarmLimit>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+}
+
+impl StructuredAlarmLimits {
+    pub fn has_any(&self) -> bool {
+        self.ll.is_some() || self.l.is_some() || self.h.is_some() || self.hh.is_some()
+    }
+
+    pub fn to_isa_codes(&self, tag: &str) -> Vec<String> {
+        let (_, letters, _) = extract_isa_parts(tag);
+        let pfx = if letters.starts_with("PD") || letters.starts_with("DP") {
+            "PDA"
+        } else {
+            match letters.chars().next() {
+                Some('P') => "PA",
+                Some('T') => "TA",
+                Some('L') => "LA",
+                Some('F') => "FA",
+                Some('V') => "VA",
+                Some('A') => "AA",
+                _ => "",
+            }
+        };
+        let mut out = Vec::new();
+        for (present, level) in [
+            (self.ll.is_some(), "LL"),
+            (self.l.is_some(), "L"),
+            (self.h.is_some(), "H"),
+            (self.hh.is_some(), "HH"),
+        ] {
+            if present {
+                out.push(if pfx.is_empty() {
+                    level.to_string()
+                } else {
+                    format!("{pfx}{level}")
+                });
+            }
+        }
+        out
+    }
+
+    pub fn from_codes(
+        codes: &[String],
+        unit: impl Into<String>,
+        origin: impl Into<String>,
+    ) -> Option<Self> {
+        let mut out = Self {
+            unit: unit.into(),
+            origin: origin.into(),
+            ..Self::default()
+        };
+        for raw in codes {
+            let up = raw.trim().to_ascii_uppercase();
+            if up.ends_with("HH") || up == "HH" {
+                out.hh = Some(StructuredAlarmLimit::Configured);
+            } else if up.ends_with("LL") || up == "LL" {
+                out.ll = Some(StructuredAlarmLimit::Configured);
+            } else if up.ends_with('H') || up == "H" {
+                out.h = Some(StructuredAlarmLimit::Configured);
+            } else if up.ends_with('L') || up == "L" {
+                out.l = Some(StructuredAlarmLimit::Configured);
+            }
+        }
+        out.has_any().then_some(out)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HmiModel {
     pub metadata: DisplayMetadata,
     #[serde(default)]
     pub topology_confidence: TopologyConfidence,
+    #[serde(default)]
+    pub topology_verification: TopologyVerification,
     #[serde(default)]
     pub topology_notes: Vec<String>,
     #[serde(default)]
@@ -48,6 +649,29 @@ pub struct HmiModel {
     /// Optional explicit typed Process Graph IR driving topology-first layout & QA Gate validation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_graph: Option<crate::process_graph::ProcessGraph>,
+}
+
+impl HmiModel {
+    /// Explicitly confirms process topology after human engineering review.
+    pub fn confirm_topology(&mut self, reviewer: Option<String>) {
+        self.topology_confidence = TopologyConfidence::Confirmed;
+        self.topology_verification.human_reviewed = true;
+        self.topology_verification.reviewed_by = reviewer;
+        self.topology_verification.invalidated_reason = None;
+    }
+
+    /// Invalidates a prior topology confirmation whenever material changes occur.
+    pub fn invalidate_topology_confirmation(&mut self, reason: impl Into<String>) {
+        let msg = reason.into();
+        if self.topology_confidence == TopologyConfidence::Confirmed {
+            self.topology_confidence = TopologyConfidence::Unverified;
+        }
+        self.topology_verification.human_reviewed = false;
+        self.topology_verification.invalidated_reason = Some(msg.clone());
+        if !self.topology_notes.iter().any(|n| n == &msg) {
+            self.topology_notes.push(msg);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -131,21 +755,31 @@ pub struct NavPackageNode {
     pub is_motor_panel: bool,
     #[serde(default)]
     pub is_psd: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<SafetyClassification>,
     #[serde(default)]
     pub status_chips: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+impl NavPackageNode {
+    pub fn effective_safety(&self) -> SafetyClassification {
+        SafetyClassification::resolve(self.safety.as_ref(), self.is_psd)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ValveKind {
     ManualIsolation,
     CheckNonReturn,
     ShutdownActuated {
+        #[serde(default)]
         fail_mode: String,
+        #[serde(default)]
         size: String,
         #[serde(default)]
         solenoid_tag: Option<String>,
-    }, // XV
+    }, // XV / SDV / BDV / ESDV
     MotorOperated {
         #[serde(default)]
         fail_mode: String,
@@ -153,11 +787,16 @@ pub enum ValveKind {
         size: String,
     }, // MOV (circular 'M' actuator)
     ControlModulating {
+        #[serde(default)]
         fail_mode: String,
+        #[serde(default)]
         size: String,
     }, // FV / PV / LV / AOV
     PressureSafetyAngle {
+        #[serde(default)]
         setpoint: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setting: Option<PressureSetting>,
         #[serde(default)]
         note: Option<String>,
     }, // PSV
@@ -176,7 +815,77 @@ pub enum ValveKind {
     RuptureDisc {
         #[serde(default)]
         burst_pressure: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        burst_setting: Option<PressureSetting>,
     }, // PSE / RD
+}
+
+impl ValveKind {
+    /// Returns the resolved `FailMode` for actuated/modulating valves (`Unknown` when unspecified).
+    pub fn resolved_fail_mode(&self) -> FailMode {
+        match self {
+            Self::ShutdownActuated { fail_mode, .. }
+            | Self::MotorOperated { fail_mode, .. }
+            | Self::ControlModulating { fail_mode, .. }
+            | Self::SolenoidTwoWay { fail_mode, .. }
+            | Self::SolenoidThreeWay { fail_mode, .. } => FailMode::parse_explicit(fail_mode),
+            _ => FailMode::Unknown,
+        }
+    }
+
+    /// Resolves PSV setpoint without ever treating a bare engineering unit (`"barg"`) or
+    /// placeholder text (`"RELIEF"`, `"N/S"`) as a confirmed numeric setpoint.
+    pub fn psv_resolved_setting(&self) -> Option<PressureSetting> {
+        match self {
+            Self::PressureSafetyAngle {
+                setpoint, setting, ..
+            } => setting
+                .clone()
+                .or_else(|| PressureSetting::parse_explicit(setpoint)),
+            _ => None,
+        }
+    }
+
+    /// Formats the static SVG caption for a PSV (`SET <num> <unit>` when confirmed, or `SET PEND.`
+    /// when missing/unparsed — never fabricating a setpoint from a bare unit or `"RELIEF"`).
+    pub fn psv_display_caption(&self) -> Option<String> {
+        let Self::PressureSafetyAngle { note, .. } = self else {
+            return None;
+        };
+        let setting = self.psv_resolved_setting();
+        let sp_text = setting
+            .as_ref()
+            .and_then(|s| s.formatted_value())
+            .map(|v| format!("SET {v}"))
+            .unwrap_or_else(|| "SET PEND.".to_string());
+        Some(match note {
+            Some(n) if !n.trim().is_empty() => format!("{sp_text} | {}", n.trim()),
+            _ => sp_text,
+        })
+    }
+
+    /// Resolves Rupture Disc burst pressure strictly separately from PSV setpoints.
+    pub fn rupture_disc_resolved_setting(&self) -> Option<PressureSetting> {
+        match self {
+            Self::RuptureDisc {
+                burst_pressure,
+                burst_setting,
+            } => burst_setting
+                .clone()
+                .or_else(|| PressureSetting::parse_explicit(burst_pressure)),
+            _ => None,
+        }
+    }
+
+    /// Formats static SVG caption for a Rupture Disc (`BURST <num> <unit>` when confirmed, else `None`).
+    pub fn rupture_disc_display_caption(&self) -> Option<String> {
+        let Self::RuptureDisc { .. } = self else {
+            return None;
+        };
+        self.rupture_disc_resolved_setting()
+            .and_then(|s| s.formatted_value())
+            .map(|v| format!("BURST {v}"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -202,9 +911,19 @@ pub struct ValveNode {
     #[serde(default)]
     pub order: u32,
     #[serde(default)]
-    pub normal_state: Option<String>, // e.g. "NC", "LO", "LC"
+    pub normal_state: Option<String>, // e.g. "NC", "LO", "LC" — strictly separate from fail_mode
     #[serde(default)]
     pub spec_break: Option<String>, // e.g. "380 barg (G2) | 16 barg (A2)"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<SafetyClassification>,
+}
+
+impl ValveNode {
+    pub fn effective_safety(&self) -> SafetyClassification {
+        self.safety
+            .clone()
+            .unwrap_or_else(SafetyClassification::unknown)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -221,7 +940,10 @@ pub enum PipeClass {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AttachmentRef {
+    /// Default safe state: instrument/element has NO confirmed hydraulic/equipment association yet.
+    /// Layout must NOT draw a confirmed hydraulic impulse connection until explicitly assigned.
     #[default]
+    Unassigned,
     MainSuction,
     MainDischarge,
     RecycleLine,
@@ -249,8 +971,12 @@ pub struct InstrumentNode {
     pub unit: String, // ex: "barg", "°C", "m³/h", "bar", "mm/s"
     #[serde(default)]
     pub alarms: Vec<String>, // ex: ["PAHH", "PAL", "PALL"]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm_limits: Option<StructuredAlarmLimits>,
     #[serde(default)]
-    pub is_psd: bool, // true -> badge PSD/SIS
+    pub is_psd: bool, // legacy compatibility flag — strictly synced with confirmed safety
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<SafetyClassification>,
     #[serde(default)]
     pub is_local_gauge: bool, // true -> circular local field gauge (e.g. PG-104)
     #[serde(default)]
@@ -261,6 +987,17 @@ pub struct InstrumentNode {
     pub attached_to: AttachmentRef,
     #[serde(default)]
     pub controls_valve: Option<String>, // ex: FIC-103 -> FV-103
+}
+
+impl InstrumentNode {
+    pub fn effective_safety(&self) -> SafetyClassification {
+        SafetyClassification::resolve(self.safety.as_ref(), self.is_psd)
+    }
+
+    /// True ONLY when safety classification explicitly confirms PSD/ESD/shutdown.
+    pub fn has_confirmed_shutdown(&self) -> bool {
+        self.effective_safety().is_confirmed_shutdown()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -325,13 +1062,20 @@ pub struct SignalEdge {
 
 /// Simple flat instrument row used to synthesize an `HmiModel` directly from an already-imported
 /// P&ID desktop project (offline deterministic conversion without requiring a VLM API key).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SimpleInstrumentInput {
     pub tag: String,
     pub function: String,
     pub unit: String,
     pub description: String,
     pub alarms: Vec<String>,
+    pub alarm_limits: Option<StructuredAlarmLimits>,
+    pub safety: Option<SafetyClassification>,
+    pub attached_to: Option<AttachmentRef>,
+    pub fail_mode: Option<FailMode>,
+    pub normal_state: Option<String>,
+    pub relief_setting: Option<PressureSetting>,
+    pub solenoid_ways: Option<u8>,
     pub layer: String,
     /// Optional normalized horizontal position `[0.0, 1.0]` from the original P&ID (left → right).
     pub x_norm: Option<f64>,
@@ -617,6 +1361,16 @@ pub fn model_from_simple_instruments(
             equipment_rating: "ISA-101 / EXPERION PKS 4K".to_string(),
         },
         topology_confidence: TopologyConfidence::Inferred,
+        topology_verification: TopologyVerification {
+            source: TopologySource::OfflineHeuristic,
+            extraction_coverage: ExtractionCoverage::OfflineFlat,
+            conflict_count: 0,
+            conflicts: Vec::new(),
+            structural_validation_passed: None,
+            human_reviewed: false,
+            reviewed_by: None,
+            invalidated_reason: None,
+        },
         topology_notes: vec![
             "Topologia inferida heuristicamente a partir da lista de tags/coordenadas — não recuperada de grafo vetorial do P&ID."
                 .to_string(),
@@ -655,62 +1409,101 @@ pub fn model_from_simple_instruments(
         let layer_up = item.layer.to_ascii_uppercase();
         let x_pos = item.x_norm.filter(|v| v.is_finite());
         let y_pos = item.y_norm.filter(|v| v.is_finite());
-        let has_safety_alarm = item.alarms.iter().any(|a| {
-            let au = a.to_ascii_uppercase();
-            au.ends_with("HH")
-                || au.ends_with("LL")
-                || au.contains("PSD")
-                || au.contains("ESD")
-                || au.contains("TRIP")
-                || au.contains("SIS")
+
+        // SEG-P01: Never confirm PSD automatically from HH/LL alarms, prefixes (XV/ZS/ZSC/ZSO),
+        // description text, or layer names. Use explicit safety classification if provided;
+        // otherwise attach at most a non-confirming pending heuristic suggestion (`is_psd = false`).
+        let safety = item.safety.clone().unwrap_or_else(|| {
+            suggest_safety_heuristic(&eff_prefix, &item.description, &item.layer)
         });
-        let is_psd = matches!(
-            eff_prefix.as_str(),
-            "XV" | "SDV"
-                | "BDV"
-                | "ESDV"
-                | "SSV"
-                | "PAHH"
-                | "PALL"
-                | "TAHH"
-                | "TALL"
-                | "LAHH"
-                | "LALL"
-                | "FAHH"
-                | "FALL"
-                | "VAHH"
-                | "XAHH"
-                | "UZ"
-                | "XY"
-                | "UY"
-                | "ZS"
-                | "ZSC"
-                | "ZSO"
-                | "SHH"
-                | "SLL"
-        ) || eff_prefix.starts_with("ESD")
-            || eff_prefix.starts_with("PSD")
-            || eff_prefix.starts_with("SIS")
-            || eff_prefix.ends_with("HH")
-            || eff_prefix.ends_with("LL")
-            || eff_prefix.ends_with('Z')
-            || has_safety_alarm
-            || desc_up.contains("ESD")
-            || desc_up.contains("PSD")
-            || desc_up.contains("SIS")
-            || desc_up.contains("SHUTDOWN")
-            || desc_up.contains("TRIP")
-            || layer_up.contains("SIS")
-            || layer_up.contains("PSD")
-            || layer_up.contains("ESD");
+        let is_psd = safety.is_confirmed_shutdown();
+
+        let explicit_fail_mode = item
+            .fail_mode
+            .as_ref()
+            .map(|fm| fm.short_code().to_string())
+            .unwrap_or_default();
+        let explicit_normal_state = item
+            .normal_state
+            .as_ref()
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty());
 
         let spatial_discharge = x_pos.is_some_and(|x| x >= 0.52);
 
-        // 1. Shutdown / ESD / Blowdown actuated valves
-        if matches!(
-            eff_prefix.as_str(),
-            "XV" | "SDV" | "BDV" | "ESDV" | "SSV" | "MOV" | "SOV"
-        ) {
+        // 1a. Motor-Operated Valves (MOV) — preserved as MotorOperated (never coerced to ShutdownActuated)
+        if eff_prefix == "MOV" {
+            let lane_hint = if layer_up.contains("FLARE") {
+                LaneHint::Flare
+            } else if layer_up.contains("RECYC") || desc_up.contains("RECYCLE") {
+                LaneHint::Recycle
+            } else {
+                LaneHint::Main
+            };
+            valves.push(ValveNode {
+                tag,
+                kind: ValveKind::MotorOperated {
+                    fail_mode: explicit_fail_mode,
+                    size: String::new(),
+                },
+                line_ref: if layer_up.contains("DISCH")
+                    || desc_up.contains("DISCHARGE")
+                    || spatial_discharge
+                {
+                    "DISCHARGE".to_string()
+                } else {
+                    "MAIN PROCESS".to_string()
+                },
+                lane_hint,
+                order: (idx as u32) + 1,
+                normal_state: explicit_normal_state,
+                spec_break: None,
+                safety: Some(safety),
+            });
+            continue;
+        }
+
+        // 1b. Solenoid Valves (SOV) — preserved as SolenoidTwoWay / SolenoidThreeWay (never ShutdownActuated)
+        if eff_prefix == "SOV" {
+            let is_three_way = item.solenoid_ways == Some(3)
+                || desc_up.contains("3-WAY")
+                || desc_up.contains("3 WAY")
+                || desc_up.contains("THREE-WAY")
+                || desc_up.contains("THREE WAY")
+                || desc_up.contains("3 VIAS");
+            let kind = if is_three_way {
+                ValveKind::SolenoidThreeWay {
+                    fail_mode: explicit_fail_mode,
+                    size: String::new(),
+                }
+            } else {
+                ValveKind::SolenoidTwoWay {
+                    fail_mode: explicit_fail_mode,
+                    size: String::new(),
+                }
+            };
+            valves.push(ValveNode {
+                tag,
+                kind,
+                line_ref: if layer_up.contains("DISCH")
+                    || desc_up.contains("DISCHARGE")
+                    || spatial_discharge
+                {
+                    "DISCHARGE".to_string()
+                } else {
+                    "MAIN PROCESS".to_string()
+                },
+                lane_hint: LaneHint::Main,
+                order: (idx as u32) + 1,
+                normal_state: explicit_normal_state,
+                spec_break: None,
+                safety: Some(safety),
+            });
+            continue;
+        }
+
+        // 1c. Shutdown / On-Off / Blowdown actuated valves — NEVER fabricate FC/FO without explicit evidence
+        if matches!(eff_prefix.as_str(), "XV" | "SDV" | "BDV" | "ESDV" | "SSV") {
             let lane_hint = if eff_prefix == "BDV" || layer_up.contains("FLARE") {
                 LaneHint::Flare
             } else if layer_up.contains("RECYC") || desc_up.contains("RECYCLE") {
@@ -721,7 +1514,7 @@ pub fn model_from_simple_instruments(
             valves.push(ValveNode {
                 tag,
                 kind: ValveKind::ShutdownActuated {
-                    fail_mode: if eff_prefix == "BDV" { "FO" } else { "FC" }.to_string(),
+                    fail_mode: explicit_fail_mode,
                     size: String::new(),
                     solenoid_tag: None,
                 },
@@ -735,16 +1528,17 @@ pub fn model_from_simple_instruments(
                 },
                 lane_hint,
                 order: (idx as u32) + 1,
-                normal_state: None,
+                normal_state: explicit_normal_state,
                 spec_break: None,
+                safety: Some(safety),
             });
             continue;
         }
 
-        // 2. Modulating control valves
+        // 2. Modulating control valves — NEVER fabricate FO without explicit evidence
         if matches!(
             eff_prefix.as_str(),
-            "FV" | "PV" | "LV" | "TV" | "CV" | "PCV" | "FCV" | "LCV" | "TCV"
+            "FV" | "PV" | "LV" | "TV" | "CV" | "PCV" | "FCV" | "LCV" | "TCV" | "AOV"
         ) {
             let lane_hint = if layer_up.contains("RECYC")
                 || desc_up.contains("RECYCLE")
@@ -758,7 +1552,7 @@ pub fn model_from_simple_instruments(
             valves.push(ValveNode {
                 tag,
                 kind: ValveKind::ControlModulating {
-                    fail_mode: "FO".to_string(),
+                    fail_mode: explicit_fail_mode,
                     size: String::new(),
                 },
                 line_ref: if spatial_discharge || lane_hint == LaneHint::Main {
@@ -768,8 +1562,9 @@ pub fn model_from_simple_instruments(
                 },
                 lane_hint,
                 order: (idx as u32) + 1,
-                normal_state: None,
+                normal_state: explicit_normal_state,
                 spec_break: None,
+                safety: Some(safety),
             });
             continue;
         }
@@ -785,8 +1580,9 @@ pub fn model_from_simple_instruments(
                 line_ref: "DISCHARGE".to_string(),
                 lane_hint: LaneHint::Main,
                 order: (idx as u32) + 1,
-                normal_state: None,
+                normal_state: explicit_normal_state,
                 spec_break: None,
+                safety: None,
             });
             continue;
         }
@@ -805,13 +1601,19 @@ pub fn model_from_simple_instruments(
             } else {
                 LaneHint::Main
             };
-            let normal_state = if desc_up.contains("LOCKED OPEN") || desc_up.contains(" LO") {
-                Some("LO".to_string())
-            } else if desc_up.contains("NORMALLY CLOSED") || desc_up.contains(" NC") {
-                Some("NC".to_string())
-            } else {
-                None
-            };
+            let normal_state = explicit_normal_state.or_else(|| {
+                if desc_up.contains("LOCKED OPEN") || desc_up.contains(" LO") {
+                    Some("LO".to_string())
+                } else if desc_up.contains("LOCKED CLOSED") || desc_up.contains(" LC") {
+                    Some("LC".to_string())
+                } else if desc_up.contains("NORMALLY CLOSED") || desc_up.contains(" NC") {
+                    Some("NC".to_string())
+                } else if desc_up.contains("NORMALLY OPEN") || desc_up.contains(" NO") {
+                    Some("NO".to_string())
+                } else {
+                    None
+                }
+            });
             valves.push(ValveNode {
                 tag,
                 kind: ValveKind::ManualIsolation,
@@ -827,44 +1629,66 @@ pub fn model_from_simple_instruments(
                 order: (idx as u32) + 1,
                 normal_state,
                 spec_break: None,
+                safety: None,
             });
             continue;
         }
 
-        // 5. Pressure / Thermal safety relief valves
+        // 5. Pressure / Thermal safety relief valves — NEVER use bare unit or "RELIEF" as numeric setpoint
         if matches!(eff_prefix.as_str(), "PSV" | "PRV" | "TSV" | "RV") {
-            let sp = if !item.unit.trim().is_empty() {
-                item.unit.trim().to_string()
-            } else {
-                "RELIEF".to_string()
-            };
+            let setting = item
+                .relief_setting
+                .clone()
+                .or_else(|| PressureSetting::parse_explicit(&item.unit));
+            let confirmed_sp = setting
+                .as_ref()
+                .and_then(|s| s.formatted_value())
+                .unwrap_or_default();
             valves.push(ValveNode {
                 tag,
                 kind: ValveKind::PressureSafetyAngle {
-                    setpoint: sp,
+                    setpoint: confirmed_sp,
+                    setting,
                     note: None,
                 },
                 line_ref: "RELIEF HEADER".to_string(),
                 lane_hint: LaneHint::Flare,
                 order: (idx as u32) + 1,
-                normal_state: None,
+                normal_state: explicit_normal_state,
                 spec_break: None,
+                safety: Some(SafetyClassification::confirmed(
+                    vec![SafetyFunction::Relief],
+                    SafetyProvenance::ImportedExplicitField,
+                )),
             });
             continue;
         }
 
-        // 5b. Rupture discs (PSE / RD)
+        // 5b. Rupture discs (PSE / RD) — burst pressure strictly separate from PSV setpoint & bare unit
         if matches!(eff_prefix.as_str(), "PSE" | "RD") || desc_up.contains("RUPTURE DISC") {
+            let burst_setting = item
+                .relief_setting
+                .clone()
+                .or_else(|| PressureSetting::parse_explicit(&item.unit));
+            let confirmed_bp = burst_setting
+                .as_ref()
+                .and_then(|s| s.formatted_value())
+                .unwrap_or_default();
             valves.push(ValveNode {
                 tag,
                 kind: ValveKind::RuptureDisc {
-                    burst_pressure: item.unit.trim().to_string(),
+                    burst_pressure: confirmed_bp,
+                    burst_setting,
                 },
                 line_ref: "RELIEF HEADER".to_string(),
                 lane_hint: LaneHint::Flare,
                 order: (idx as u32) + 1,
-                normal_state: None,
+                normal_state: explicit_normal_state,
                 spec_break: None,
+                safety: Some(SafetyClassification::confirmed(
+                    vec![SafetyFunction::Relief],
+                    SafetyProvenance::ImportedExplicitField,
+                )),
             });
             continue;
         }
@@ -923,9 +1747,13 @@ pub fn model_from_simple_instruments(
             continue;
         }
 
-        // 8. Field gauges & DCS/SIS instrument data boxes (using P&ID spatial coordinates when available)
+        // 8. Field gauges & DCS/SIS instrument data boxes
+        // TOP-P02: Preserve explicit AttachmentRef when provided; leave Unassigned when neither
+        // explicit attachment nor spatial/layer hint is present (never fabricate via round-robin).
         let is_local_gauge = matches!(eff_prefix.as_str(), "PG" | "TG" | "LG" | "FG");
-        let attached_to = if layer_up.contains("AUX")
+        let attached_to = if let Some(explicit_att) = &item.attached_to {
+            explicit_att.clone()
+        } else if layer_up.contains("AUX")
             || layer_up.contains("VMS")
             || layer_up.contains("VIB")
             || eff_prefix.starts_with('V')
@@ -968,17 +1796,24 @@ pub fn model_from_simple_instruments(
             } else {
                 AttachmentRef::MainDischarge
             }
-        } else if insts.len() % 3 == 0 {
-            AttachmentRef::MainSuction
         } else {
-            AttachmentRef::MainDischarge
+            AttachmentRef::Unassigned
         };
 
         let tx_code = concise_transmitter_code(&eff_prefix, &fn_up);
-        let alarms = if item.alarms.is_empty() {
-            infer_tag_alarm_codes(&eff_prefix)
-        } else {
+        let alarm_limits = item.alarm_limits.clone().or_else(|| {
+            if !item.alarms.is_empty() {
+                StructuredAlarmLimits::from_codes(&item.alarms, item.unit.trim(), "simple_input")
+            } else {
+                None
+            }
+        });
+        let alarms = if let Some(ref lim) = alarm_limits {
+            lim.to_isa_codes(&tag)
+        } else if !item.alarms.is_empty() {
             item.alarms.clone()
+        } else {
+            infer_tag_alarm_codes(&eff_prefix)
         };
 
         insts.push(InstrumentNode {
@@ -986,7 +1821,9 @@ pub fn model_from_simple_instruments(
             transmitter_tag: tx_code,
             unit: item.unit.trim().to_string(),
             alarms,
+            alarm_limits,
             is_psd,
+            safety: Some(safety),
             is_local_gauge,
             detail_note: if item.description.trim().is_empty() {
                 None
@@ -1219,6 +2056,14 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
     "project_name": "PROCESS PLANT HMI",
     "equipment_rating": "API 610"
   },
+  "topology_confidence": "confirmed",
+  "topology_verification": {
+    "source": "synthetic_reference",
+    "extraction_coverage": { "kind": "unknown" },
+    "conflict_count": 0,
+    "structural_validation_passed": true,
+    "human_reviewed": true
+  },
   "equipment": [
     {
       "tag": "P-101A",
@@ -1262,12 +2107,13 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "tag": "VMS-101A",
       "title": "MACHINERY MONITORING",
       "subtitle": "VIBRATION & BEARING TEMP",
-      "extra_lines": ["RADIAL / AXIAL PROBES", "PSD 2oo3 VOTING"],
+      "extra_lines": ["RADIAL / AXIAL PROBES", "INTERLOCK REF. DOC"],
       "target_sheet": "003",
       "show_nav_button": true,
       "zone_hint": "top_left",
       "is_motor_panel": false,
       "is_psd": true,
+      "safety": { "functions": ["psd"], "provenance": "source_document", "confirmation": "confirmed" },
       "status_chips": []
     },
     {
@@ -1280,6 +2126,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "zone_hint": "top_mid",
       "is_motor_panel": false,
       "is_psd": false,
+      "safety": { "functions": ["process_control"], "provenance": "source_document", "confirmation": "confirmed" },
       "status_chips": []
     },
     {
@@ -1292,6 +2139,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "zone_hint": "main_process",
       "is_motor_panel": true,
       "is_psd": true,
+      "safety": { "functions": ["process_control", "psd"], "provenance": "source_document", "confirmation": "confirmed" },
       "status_chips": ["RUN / STOP", "PSD TRIP"]
     }
   ],
@@ -1312,16 +2160,18 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "lane_hint": "main",
       "order": 2,
       "normal_state": null,
-      "spec_break": null
+      "spec_break": null,
+      "safety": { "functions": ["psd"], "provenance": "source_document", "confirmation": "confirmed" }
     },
     {
       "tag": "PSV-101",
-      "kind": { "type": "pressure_safety_angle", "setpoint": "25.0 barg", "note": "THERMAL / OVERPRESSURE" },
+      "kind": { "type": "pressure_safety_angle", "setpoint": "25.0 barg", "setting": { "value": 25.0, "unit": "barg" }, "note": "THERMAL / OVERPRESSURE" },
       "line_ref": "04-FL-1005-A1",
       "lane_hint": "flare",
       "order": 3,
       "normal_state": null,
-      "spec_break": null
+      "spec_break": null,
+      "safety": { "functions": ["relief"], "provenance": "source_document", "confirmation": "confirmed" }
     },
     {
       "tag": "FV-103",
@@ -1330,7 +2180,8 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "lane_hint": "recycle",
       "order": 4,
       "normal_state": null,
-      "spec_break": "25 barg (B2) | 10 barg (A1)"
+      "spec_break": "25 barg (B2) | 10 barg (A1)",
+      "safety": { "functions": ["process_control"], "provenance": "source_document", "confirmation": "confirmed" }
     },
     {
       "tag": "NRV-102",
@@ -1348,7 +2199,8 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "lane_hint": "main",
       "order": 6,
       "normal_state": null,
-      "spec_break": null
+      "spec_break": null,
+      "safety": { "functions": ["psd"], "provenance": "source_document", "confirmation": "confirmed" }
     },
     {
       "tag": "HV-102",
@@ -1394,6 +2246,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "unit": "mm/s",
       "alarms": ["VAH", "VAHH"],
       "is_psd": true,
+      "safety": { "functions": ["alarm", "psd"], "provenance": "source_document", "confirmation": "confirmed" },
       "is_local_gauge": false,
       "detail_note": "DE BEARING VIBRATION",
       "linked_to": "P-101A",
@@ -1406,6 +2259,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "unit": "°C",
       "alarms": ["TAH", "TAHH"],
       "is_psd": true,
+      "safety": { "functions": ["alarm", "psd"], "provenance": "source_document", "confirmation": "confirmed" },
       "is_local_gauge": false,
       "detail_note": "BEARING TEMPERATURE",
       "linked_to": "P-101A",
@@ -1418,6 +2272,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "unit": "%",
       "alarms": ["LALL", "LAL", "LAH"],
       "is_psd": false,
+      "safety": { "functions": ["alarm"], "provenance": "source_document", "confirmation": "confirmed" },
       "is_local_gauge": false,
       "detail_note": "SEAL OIL RESERVOIR LEVEL",
       "linked_to": "V-102",
@@ -1430,6 +2285,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "unit": "bar",
       "alarms": ["PDAH", "PDAHH"],
       "is_psd": false,
+      "safety": { "functions": ["alarm"], "provenance": "source_document", "confirmation": "confirmed" },
       "is_local_gauge": false,
       "detail_note": "STRAINER DIFF PRESSURE",
       "linked_to": "F-101A/B",
@@ -1442,6 +2298,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "unit": "barg",
       "alarms": ["PALL", "PAL", "PAH"],
       "is_psd": true,
+      "safety": { "functions": ["alarm", "psd"], "provenance": "source_document", "confirmation": "confirmed" },
       "is_local_gauge": false,
       "detail_note": "PUMP SUCTION PRESSURE",
       "linked_to": null,
@@ -1454,6 +2311,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "unit": "°C",
       "alarms": ["TAH"],
       "is_psd": false,
+      "safety": { "functions": ["alarm"], "provenance": "source_document", "confirmation": "confirmed" },
       "is_local_gauge": false,
       "detail_note": "DISCHARGE TEMPERATURE",
       "linked_to": null,
@@ -1466,6 +2324,7 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
       "unit": "barg",
       "alarms": ["PAL", "PAH", "PAHH"],
       "is_psd": true,
+      "safety": { "functions": ["alarm", "psd"], "provenance": "source_document", "confirmation": "confirmed" },
       "is_local_gauge": false,
       "detail_note": "PUMP DISCHARGE PRESSURE",
       "linked_to": null,

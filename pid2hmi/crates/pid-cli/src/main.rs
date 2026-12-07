@@ -151,13 +151,10 @@ fn main() -> Result<()> {
                             .iter()
                             .map(|inst| pid_pipeline::SimpleInstrumentInput {
                                 tag: inst.full_code(),
-                                function: String::new(),
-                                unit: String::new(),
-                                description: String::new(),
-                                alarms: Vec::new(),
                                 layer: inst.layer.clone(),
                                 x_norm: Some(((inst.x - min_x) / dx).clamp(0.0, 1.0)),
                                 y_norm: Some((1.0 - ((inst.y - min_y) / dy)).clamp(0.0, 1.0)),
+                                ..Default::default()
                             })
                             .collect();
                         pid_pipeline::model_from_simple_instruments(title, None, &inputs)

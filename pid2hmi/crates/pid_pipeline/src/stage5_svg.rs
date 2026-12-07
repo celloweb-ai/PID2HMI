@@ -4,7 +4,10 @@
 //! strictly ordered in 9 `<g id="layer-...">` layers, validated with `quick-xml`, alongside
 //! the exact `OverlayManifest` (`*_overlay_map.json`) of all empty PI Vision value/status boxes.
 
-use crate::ir::{ConnectorDirection, EquipmentKind, PipeClass, ValveKind};
+use crate::ir::{
+    AttachmentRef, ConnectorDirection, EquipmentKind, PipeClass, SafetyClassification,
+    StructuredAlarmLimits, TopologyConfidence, TopologyVerification, ValveKind,
+};
 use crate::stage3_layout::{estimate_text_width, LayoutPlan, CANVAS_H, CANVAS_W, HEADER_H};
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -36,7 +39,7 @@ pub enum SvgError {
     XmlValidation(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OverlayKind {
     InstrumentValue,
@@ -59,7 +62,11 @@ pub struct OverlayBox {
     pub pi_vision_height: f64,
     pub unit: String,
     pub alarms: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm_limits: Option<StructuredAlarmLimits>,
     pub is_psd: bool,
+    #[serde(default)]
+    pub safety: SafetyClassification,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +80,10 @@ pub struct OverlayManifest {
     pub pi_vision_width: u32,
     pub pi_vision_height: u32,
     pub pi_vision_scale: f64,
+    #[serde(default)]
+    pub topology_confidence: TopologyConfidence,
+    #[serde(default)]
+    pub topology_verification: TopologyVerification,
     pub overlays: Vec<OverlayBox>,
 }
 
@@ -214,8 +225,10 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         h: f64,
                         unit: &str,
                         alarms: &[String],
-                        is_psd: bool| {
+                        alarm_limits: Option<StructuredAlarmLimits>,
+                        safety: SafetyClassification| {
         let s = 3072.0 / 3840.0; // 0.8 exact uniform scale
+        let is_psd = safety.is_confirmed_shutdown();
         list.push(OverlayBox {
             tag: tag.to_string(),
             kind,
@@ -229,7 +242,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             pi_vision_height: round1(h * s),
             unit: unit.to_string(),
             alarms: alarms.to_vec(),
+            alarm_limits,
             is_psd,
+            safety,
         });
     };
 
@@ -930,16 +945,11 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     for pkg in &plan.nav_packages {
         let r = pkg.rect;
         let nav_gid = unique_svg_id(format!("nav-{}", sanitize_id(&pkg.node.tag)), &mut used_ids);
-        let hdr_fill = if pkg.node.is_psd {
-            "#6A5A5A"
-        } else {
-            "#555F69"
-        };
-        let title_max_w = if pkg.node.is_psd {
-            r.w - 72.0
-        } else {
-            r.w - 24.0
-        };
+        let eff_safety = pkg.node.effective_safety();
+        let badge_lbl = eff_safety.confirmed_badge_label();
+        let has_badge = badge_lbl.is_some();
+        let hdr_fill = if has_badge { "#6A5A5A" } else { "#555F69" };
+        let title_max_w = if has_badge { r.w - 72.0 } else { r.w - 24.0 };
         let title_fs = fit_font_size(&pkg.node.title, 16.0, 12.0, title_max_w, true);
         writeln!(
             svg,
@@ -961,16 +971,17 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         )
         .ok();
 
-        if pkg.node.is_psd {
+        if let Some(badge) = badge_lbl {
             writeln!(
                 svg,
                 r##"      <rect x="{bx:.1}" y="{by:.1}" width="44" height="20" rx="2" fill="#463C3C"/>
-      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="13" font-weight="700" fill="#F2F4F6">PSD</text>"##,
+      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="13" font-weight="700" fill="#F2F4F6">{badge}</text>"##,
                 bx = r.max_x() - 50.0,
                 by = r.y + 6.0,
                 btx = r.max_x() - 28.0,
                 bty = r.y + 20.5,
                 font = FONT_STACK,
+                badge = esc(badge),
             )
             .ok();
         }
@@ -1076,7 +1087,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 chip_h,
                 "",
                 &[],
-                pkg.node.is_psd,
+                None,
+                eff_safety.clone(),
             );
         }
 
@@ -1117,6 +1129,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let cx = v.cx;
         let cy = v.cy;
         let v_gid = unique_svg_id(format!("valve-{}", sanitize_id(&v.node.tag)), &mut used_ids);
+        let v_safety = v.node.effective_safety();
         writeln!(svg, r##"    <g id="{gid}">"##, gid = esc(&v_gid)).ok();
 
         match &v.node.kind {
@@ -1246,7 +1259,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         chip.h,
                         "",
                         &[],
-                        true,
+                        None,
+                        v_safety.clone(),
                     );
                 }
             }
@@ -1312,7 +1326,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         chip.h,
                         "",
                         &[],
-                        true,
+                        None,
+                        v_safety.clone(),
                     );
                 }
             }
@@ -1409,7 +1424,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         chip.h,
                         "",
                         &[],
-                        true,
+                        None,
+                        v_safety.clone(),
                     );
                 }
             }
@@ -1498,22 +1514,18 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         chip.h,
                         "%",
                         &[],
-                        false,
+                        None,
+                        v_safety.clone(),
                     );
                 }
             }
-            ValveKind::PressureSafetyAngle { setpoint, note } => {
-                let sp_line = match note {
-                    Some(n) if !n.is_empty() => format!("SET {setpoint} | {n}"),
-                    _ => format!("SET {setpoint}"),
-                };
+            ValveKind::PressureSafetyAngle { .. } => {
                 writeln!(
                     svg,
                     r##"      <polygon points="{cx:.1},{cy:.1} {bx1:.1},{by2:.1} {bx2:.1},{by2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
       <polygon points="{cx:.1},{cy:.1} {ox:.1},{oy1:.1} {ox:.1},{oy2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
       <polyline points="{cx:.1},{cy:.1} {cx:.1},{s1:.1} {sl:.1},{s2:.1} {sr:.1},{s3:.1} {sl:.1},{s4:.1} {sr:.1},{s5:.1} {cx:.1},{s6:.1}" fill="none" stroke="#252B31" stroke-width="2.5"/>
-      <line x1="{sl:.1}" y1="{s6:.1}" x2="{sr:.1}" y2="{s6:.1}" stroke="#252B31" stroke-width="3"/>
-      <text x="{lx:.1}" y="{sy:.1}" text-anchor="{la}" font-family="{font}" font-size="14" font-weight="600" fill="#3A424A">{sp}</text>"##,
+      <line x1="{sl:.1}" y1="{s6:.1}" x2="{sr:.1}" y2="{s6:.1}" stroke="#252B31" stroke-width="3"/>"##,
                     cx = cx,
                     cy = cy,
                     bx1 = cx - 14.0,
@@ -1530,13 +1542,20 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     s6 = cy - 42.0,
                     sl = cx - 9.0,
                     sr = cx + 9.0,
-                    lx = v.label_x,
-                    sy = v.label_y + 18.0,
-                    la = esc(&v.label_anchor),
-                    font = FONT_STACK,
-                    sp = esc(&sp_line),
                 )
                 .ok();
+                if let Some(sp_line) = v.node.kind.psv_display_caption() {
+                    writeln!(
+                        svg,
+                        r##"      <text x="{lx:.1}" y="{sy:.1}" text-anchor="{la}" font-family="{font}" font-size="14" font-weight="600" fill="#3A424A">{sp}</text>"##,
+                        lx = v.label_x,
+                        sy = v.label_y + 18.0,
+                        la = esc(&v.label_anchor),
+                        font = FONT_STACK,
+                        sp = esc(&sp_line),
+                    )
+                    .ok();
+                }
             }
             ValveKind::SolenoidThreeWay { fail_mode, size } => {
                 let fm_trim = fail_mode.trim();
@@ -1604,11 +1623,12 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         chip.h,
                         "",
                         &[],
-                        true,
+                        None,
+                        v_safety.clone(),
                     );
                 }
             }
-            ValveKind::RuptureDisc { burst_pressure } => {
+            ValveKind::RuptureDisc { .. } => {
                 // ISA Rupture Disc symbol: twin flange plates with arched diaphragm chevron inside housing
                 writeln!(
                     svg,
@@ -1628,15 +1648,14 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     dt = cy - 9.0,
                 )
                 .ok();
-                let bp = burst_pressure.trim();
-                if !bp.is_empty() {
+                if let Some(bp) = v.node.kind.rupture_disc_display_caption() {
                     writeln!(
                         svg,
-                        r##"      <text x="{cx:.1}" y="{my:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="600" fill="#434B54">BURST {bp}</text>"##,
+                        r##"      <text x="{cx:.1}" y="{my:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="600" fill="#434B54">{bp}</text>"##,
                         cx = cx,
                         my = cy - 26.0,
                         font = FONT_STACK,
-                        bp = esc(bp),
+                        bp = esc(&bp),
                     )
                     .ok();
                 }
@@ -1788,12 +1807,17 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             format!("inst-{}", sanitize_id(&inst.node.tag)),
             &mut used_ids,
         );
+        let eff_safety = inst.node.effective_safety();
+        let attach_attr = if inst.node.attached_to == AttachmentRef::Unassigned {
+            r#" data-attachment="unassigned""#
+        } else {
+            ""
+        };
         if inst.node.is_local_gauge {
             // ISA Local Field Gauge (e.g. PG-104, TG-102, LG-101)
             // Stage 3 sets rect.y = gy - 42.0 so tag at gy - 26.0 is strictly inside rect!
             let gx = inst.rect.cx();
             let gy = inst.rect.min_y() + 42.0;
-            let tap_y = inst.tap_points.first().map(|p| p.1).unwrap_or(gy + 62.0);
             let (_, isa_letters, _) = crate::ir::extract_isa_parts(&inst.node.tag);
             let gauge_code = if isa_letters.is_empty() {
                 "PG"
@@ -1802,17 +1826,30 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             };
             writeln!(
                 svg,
-                r##"    <g id="{gid}">
-      <line x1="{gx:.1}" y1="{gyb:.1}" x2="{gx:.1}" y2="{ty:.1}" stroke="#252B31" stroke-width="2.6"/>
-      <circle cx="{gx:.1}" cy="{gy:.1}" r="20" fill="#E8EAEC" stroke="#252B31" stroke-width="2.6"/>
+                r##"    <g id="{gid}"{attach_attr}>"##,
+                gid = esc(&inst_gid),
+                attach_attr = attach_attr,
+            )
+            .ok();
+            // Only draw a process impulse stem if a real hydraulic tap exists (never for Unassigned gauges!)
+            if let Some(&(_, tap_y)) = inst.tap_points.first() {
+                writeln!(
+                    svg,
+                    r##"      <line x1="{gx:.1}" y1="{gyb:.1}" x2="{gx:.1}" y2="{ty:.1}" stroke="#252B31" stroke-width="2.6"/>"##,
+                    gx = gx,
+                    gyb = gy + 20.0,
+                    ty = tap_y,
+                )
+                .ok();
+            }
+            writeln!(
+                svg,
+                r##"      <circle cx="{gx:.1}" cy="{gy:.1}" r="20" fill="#E8EAEC" stroke="#252B31" stroke-width="2.6"/>
       <text x="{gx:.1}" y="{gty:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#1F252B">{gcode}</text>
       <text x="{gx:.1}" y="{ly:.1}" text-anchor="middle" font-family="{font}" font-size="14" font-weight="700" fill="#252B31">{tag}</text>
     </g>"##,
-                gid = esc(&inst_gid),
                 gx = gx,
                 gy = gy,
-                gyb = gy + 20.0,
-                ty = tap_y,
                 gty = gy + 5.0,
                 ly = gy - 26.0,
                 font = FONT_STACK,
@@ -1825,11 +1862,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
 
         let r = inst.rect;
         let tag_bar_h = 30.0;
-        let tag_bar_fill = if inst.node.is_psd {
-            "#6A5A5A"
-        } else {
-            "#555F69"
-        };
+        let badge_lbl = eff_safety.confirmed_badge_label();
+        let has_badge = badge_lbl.is_some();
+        let tag_bar_fill = if has_badge { "#6A5A5A" } else { "#555F69" };
         let val_x = r.x + 10.0;
         let val_y = r.y + tag_bar_h + 10.0;
         let val_w = r.w - 78.0;
@@ -1837,12 +1872,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let alarms_str = inst.node.alarms.join("/");
         let tx_raw = inst.node.transmitter_tag.as_deref().unwrap_or("");
 
-        // Auto-fit and safely truncate tag so long area-prefixed PSD tags never collide with PSD badge
-        let tag_avail_w = if inst.node.is_psd {
-            r.w - 64.0
-        } else {
-            r.w - 18.0
-        };
+        // Auto-fit and safely truncate tag so long area-prefixed tags never collide with confirmed safety badge
+        let tag_avail_w = if has_badge { r.w - 64.0 } else { r.w - 18.0 };
         let tag_fs = fit_font_size(&inst.node.tag, 17.0, 11.0, tag_avail_w, true);
         let tag_txt = truncate_to_width(&inst.node.tag, tag_fs, tag_avail_w, true);
 
@@ -1868,13 +1899,16 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let alarms_fs = fit_font_size(&alarms_str, 13.5, 10.0, alarms_avail_w, false);
         let alarms_txt = truncate_to_width(&alarms_str, alarms_fs, alarms_avail_w, false);
 
+        let safety_status = format!("{:?}", eff_safety.confirmation).to_ascii_lowercase();
         writeln!(
             svg,
-            r##"    <g id="{gid}">
+            r##"    <g id="{gid}" data-safety-status="{sstat}"{attach_attr}>
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="3" fill="#E8EAEC" stroke="#6E767E" stroke-width="2"/>
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{th:.1}" rx="3" fill="{bar}"/>
       <text x="{tx:.1}" y="{ty:.1}" font-family="{font}" font-size="{tfs:.1}" font-weight="700" fill="#F2F4F6">{tag}</text>"##,
             gid = esc(&inst_gid),
+            sstat = esc(&safety_status),
+            attach_attr = attach_attr,
             tag = esc(&tag_txt),
             x = r.x,
             y = r.y,
@@ -1889,16 +1923,17 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         )
         .ok();
 
-        if inst.node.is_psd {
+        if let Some(badge) = badge_lbl {
             writeln!(
                 svg,
                 r##"      <rect x="{bx:.1}" y="{by:.1}" width="44" height="20" rx="2" fill="#463C3C"/>
-      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="700" fill="#F2F4F6">PSD</text>"##,
+      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="700" fill="#F2F4F6">{badge}</text>"##,
                 bx = r.max_x() - 49.0,
                 by = r.y + 5.0,
                 btx = r.max_x() - 27.0,
                 bty = r.y + 19.5,
                 font = FONT_STACK,
+                badge = esc(badge),
             )
             .ok();
         }
@@ -1945,7 +1980,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             val_h,
             &inst.node.unit,
             &inst.node.alarms,
-            inst.node.is_psd,
+            inst.node.alarm_limits.clone(),
+            eff_safety,
         );
     }
     writeln!(svg, "  </g>").ok();
@@ -2117,6 +2153,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         pi_vision_width: 3072,
         pi_vision_height: 1806,
         pi_vision_scale: 3072.0 / 3840.0,
+        topology_confidence: plan.model.topology_confidence,
+        topology_verification: plan.model.topology_verification.clone(),
         overlays,
     };
 

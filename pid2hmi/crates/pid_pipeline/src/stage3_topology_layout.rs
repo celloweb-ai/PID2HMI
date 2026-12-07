@@ -1333,13 +1333,16 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
             inst_rect_by_id.insert(in_node.id.clone(), rect);
             node_pos.insert(in_node.id.clone(), (rect.cx(), rect.cy()));
             node_rect_map.insert(in_node.id.clone(), rect);
+            let eff_safety = in_node.effective_safety();
             instruments.push(PlacedInstrument {
                 node: InstrumentNode {
                     tag: in_node.tag.clone(),
                     transmitter_tag: in_node.transmitter_tag.clone(),
                     unit: in_node.unit.clone(),
                     alarms: in_node.alarms.clone(),
-                    is_psd: in_node.is_psd,
+                    alarm_limits: in_node.alarm_limits.clone(),
+                    is_psd: eff_safety.is_confirmed_shutdown(),
+                    safety: Some(eff_safety),
                     is_local_gauge: in_node.is_local_gauge,
                     detail_note: in_node.detail_note.clone(),
                     linked_to: None,
@@ -2214,18 +2217,37 @@ fn graph_node_to_valve_node(n: &GraphNode) -> ValveNode {
     let kind = match n.subtype {
         NodeSubtype::ManualValve => ValveKind::ManualIsolation,
         NodeSubtype::CheckValve => ValveKind::CheckNonReturn,
+        NodeSubtype::ShutdownValve => ValveKind::ShutdownActuated {
+            fail_mode: n.fail_mode.clone().unwrap_or_default(),
+            size: n.size.clone(),
+            solenoid_tag: None,
+        },
         NodeSubtype::Mov => ValveKind::MotorOperated {
             fail_mode: n.fail_mode.clone().unwrap_or_default(),
             size: n.size.clone(),
         },
         NodeSubtype::Aov => ValveKind::ControlModulating {
-            fail_mode: n.fail_mode.clone().unwrap_or_else(|| "I/P".to_string()),
+            // Never fabricate "I/P" or "FC"/"FO" as a fail mode when omitted in the source.
+            fail_mode: n.fail_mode.clone().unwrap_or_default(),
             size: n.size.clone(),
         },
-        NodeSubtype::Psv => ValveKind::PressureSafetyAngle {
-            setpoint: n.setpoint.clone().unwrap_or_else(|| "N/S".to_string()),
-            note: n.detail_note.clone(),
-        },
+        NodeSubtype::Psv => {
+            // Never fabricate "N/S" as a numeric relief setpoint.
+            let setting = n.pressure_setting.clone().or_else(|| {
+                n.setpoint
+                    .as_deref()
+                    .and_then(crate::ir::PressureSetting::parse_explicit)
+            });
+            let setpoint = setting
+                .as_ref()
+                .and_then(|s| s.formatted_value())
+                .unwrap_or_default();
+            ValveKind::PressureSafetyAngle {
+                setpoint,
+                setting,
+                note: n.detail_note.clone(),
+            }
+        }
         NodeSubtype::Solenoid2Way => ValveKind::SolenoidTwoWay {
             fail_mode: n.fail_mode.clone().unwrap_or_default(),
             size: n.size.clone(),
@@ -2234,9 +2256,21 @@ fn graph_node_to_valve_node(n: &GraphNode) -> ValveNode {
             fail_mode: n.fail_mode.clone().unwrap_or_default(),
             size: n.size.clone(),
         },
-        NodeSubtype::RuptureDisc => ValveKind::RuptureDisc {
-            burst_pressure: n.setpoint.clone().unwrap_or_default(),
-        },
+        NodeSubtype::RuptureDisc => {
+            let burst_setting = n.pressure_setting.clone().or_else(|| {
+                n.setpoint
+                    .as_deref()
+                    .and_then(crate::ir::PressureSetting::parse_explicit)
+            });
+            let burst_pressure = burst_setting
+                .as_ref()
+                .and_then(|s| s.formatted_value())
+                .unwrap_or_default();
+            ValveKind::RuptureDisc {
+                burst_pressure,
+                burst_setting,
+            }
+        }
         _ => ValveKind::ManualIsolation,
     };
     ValveNode {
@@ -2247,6 +2281,7 @@ fn graph_node_to_valve_node(n: &GraphNode) -> ValveNode {
         order: 0,
         normal_state: n.normal_state.clone(),
         spec_break: None,
+        safety: Some(n.effective_safety()),
     }
 }
 
