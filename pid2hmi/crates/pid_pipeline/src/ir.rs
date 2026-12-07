@@ -45,6 +45,9 @@ pub struct HmiModel {
     pub control_signals: Vec<SignalEdge>,
     #[serde(default)]
     pub design_specs: Vec<(String, String)>,
+    /// Optional explicit typed Process Graph IR driving topology-first layout & QA Gate validation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_graph: Option<crate::process_graph::ProcessGraph>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -64,6 +67,7 @@ pub enum EquipmentKind {
     #[default]
     CentrifugalPump,
     DuplexFilter,
+    Tank,
     VerticalVessel,
     HorizontalVessel,
     HeatExchanger,
@@ -142,15 +146,37 @@ pub enum ValveKind {
         #[serde(default)]
         solenoid_tag: Option<String>,
     }, // XV
+    MotorOperated {
+        #[serde(default)]
+        fail_mode: String,
+        #[serde(default)]
+        size: String,
+    }, // MOV (circular 'M' actuator)
     ControlModulating {
         fail_mode: String,
         size: String,
-    }, // FV / PV / LV
+    }, // FV / PV / LV / AOV
     PressureSafetyAngle {
         setpoint: String,
         #[serde(default)]
         note: Option<String>,
     }, // PSV
+    SolenoidTwoWay {
+        #[serde(default)]
+        fail_mode: String,
+        #[serde(default)]
+        size: String,
+    }, // 2-way SOV
+    SolenoidThreeWay {
+        #[serde(default)]
+        fail_mode: String,
+        #[serde(default)]
+        size: String,
+    }, // 3-way SOV
+    RuptureDisc {
+        #[serde(default)]
+        burst_pressure: String,
+    }, // PSE / RD
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -188,6 +214,8 @@ pub enum PipeClass {
     MainProcess, // 8-9px #2A3036
     AuxReliefLube, // 5-6px #4E5760
     Drain,         // 5px #616A73
+    Utility,       // 4px dashed-dot utility (e.g. Instrument Air) — never mixed with ProcessPipe
+    Sample,        // 4px analyzer sample line
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -479,6 +507,7 @@ fn equipment_subtitle(kind: EquipmentKind, desc: &str) -> String {
         EquipmentKind::CentrifugalPump => "CENTRIFUGAL PUMP".to_string(),
         EquipmentKind::Compressor => "PROCESS COMPRESSOR".to_string(),
         EquipmentKind::HeatExchanger => "SHELL & TUBE EXCHANGER".to_string(),
+        EquipmentKind::Tank => "STORAGE TANK".to_string(),
         EquipmentKind::VerticalVessel => "PROCESS VESSEL".to_string(),
         EquipmentKind::HorizontalVessel => "HORIZONTAL STORAGE VESSEL".to_string(),
         EquipmentKind::DuplexFilter => "DUPLEX STRAINER / FILTER".to_string(),
@@ -824,11 +853,32 @@ pub fn model_from_simple_instruments(
             continue;
         }
 
-        // 6. Primary flow elements
-        if matches!(eff_prefix.as_str(), "FE" | "FO" | "RO") {
+        // 5b. Rupture discs (PSE / RD)
+        if matches!(eff_prefix.as_str(), "PSE" | "RD") || desc_up.contains("RUPTURE DISC") {
+            valves.push(ValveNode {
+                tag,
+                kind: ValveKind::RuptureDisc {
+                    burst_pressure: item.unit.trim().to_string(),
+                },
+                line_ref: "RELIEF HEADER".to_string(),
+                lane_hint: LaneHint::Flare,
+                order: (idx as u32) + 1,
+                normal_state: None,
+                spec_break: None,
+            });
+            continue;
+        }
+
+        // 6. Primary flow elements (Orifice / Venturi)
+        if matches!(eff_prefix.as_str(), "FE" | "FO" | "RO") || desc_up.contains("VENTURI") {
+            let element_type = if desc_up.contains("VENTURI") {
+                "VENTURI".to_string()
+            } else {
+                eff_prefix
+            };
             flow_elements.push(FlowElementNode {
                 tag,
-                element_type: eff_prefix,
+                element_type,
                 line_ref: "MAIN PROCESS".to_string(),
                 lane_hint: if layer_up.contains("RECYC") {
                     LaneHint::Recycle

@@ -9,9 +9,12 @@
 //! 6. [`stage6_export`] — Pure-Rust `resvg`/`tiny-skia` RGB8 PNG & JPG (`3840×2160` & `3072×1806`) + AVEVA PI Vision ZIP
 
 pub mod ir;
+pub mod process_graph;
+pub mod qa_gate;
 pub mod stage1_ingest;
 pub mod stage2_extract;
 pub mod stage3_layout;
+pub mod stage3_topology_layout;
 pub mod stage4_collision;
 pub mod stage5_svg;
 pub mod stage6_export;
@@ -23,13 +26,19 @@ pub use ir::{
     SignalEdge, SimpleInstrumentInput, TopologyConfidence, ValveKind, ValveNode, ZoneHint,
     DEMO_PROCESS_PUMP_JSON,
 };
+pub use process_graph::{
+    EdgeDomain, GraphEdge, GraphNode, NodeSubtype, PortRole, PortSpec, ProcessGraph,
+    TopologyAnalysis, TopologyKind,
+};
+pub use qa_gate::{validate_pre_render, QaGateReport, QaGateViolation, QaGateViolationKind};
 pub use stage1_ingest::{ingest_pid_file, IngestConfig, IngestError, IngestResult, TileKind};
 pub use stage2_extract::{
     extract_from_ingest_with_vlm, extract_offline_from_ingest, reconcile_and_validate_models,
     sanitize_error_text, sanitize_url_for_log, validate_vlm_endpoint, ExtractError,
     ExtractionAudit, VlmConfig,
 };
-pub use stage3_layout::{compute_layout, LayoutPlan, Rect};
+pub use stage3_layout::{compute_layout, LayoutPlan, PlacedBranchAnchor, Rect};
+pub use stage3_topology_layout::{compute_topology_layout, ROUTE_CLEARANCE_PX};
 pub use stage4_collision::{resolve_collisions, LayoutAudit, OverlapWarning};
 pub use stage5_svg::{
     render_experion_4k_svg, validate_svg_xml, OverlayBox, OverlayKind, OverlayManifest, SvgError,
