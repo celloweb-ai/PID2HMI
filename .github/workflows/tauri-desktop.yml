@@ -65,16 +65,16 @@ jobs:
 
       - name: Run Rust unit tests
         working-directory: pid2hmi/apps/pid-desktop/src-tauri
-        run: cargo test --workspace --all-targets
+        run: cargo test --locked --workspace --all-targets
 
       - name: Run Clippy (-D warnings)
         working-directory: pid2hmi/apps/pid-desktop/src-tauri
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   windows-bundle:
     name: Windows x64 — Tauri v2 Installers & Portable ZIP
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -101,8 +101,8 @@ jobs:
       - name: Test & Clippy Rust backend on Windows MSVC
         working-directory: pid2hmi/apps/pid-desktop/src-tauri
         run: |
-          cargo test --workspace --all-targets
-          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace --all-targets
+          cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Build Tauri v2 Windows installers (NSIS .exe + WiX .msi)
         working-directory: pid2hmi/apps/pid-desktop

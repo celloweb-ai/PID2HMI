@@ -37,6 +37,7 @@ static EMBEDDED_DEJAVU_REGULAR: &[u8] = include_bytes!("../assets/fonts/DejaVuSa
 static EMBEDDED_DEJAVU_BOLD: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf");
 
 static FONTDB_CACHE: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
+static FONT_RESOLVER_CACHE: OnceLock<usvg::FontdbResolver> = OnceLock::new();
 
 #[derive(Debug, Error)]
 pub enum ExportError {
@@ -88,14 +89,21 @@ pub fn shared_fontdb() -> Arc<fontdb::Database> {
         .clone()
 }
 
-/// Parses the SVG string into a `usvg::Tree` backed by `shared_fontdb()`.
+fn shared_font_resolver() -> &'static usvg::FontdbResolver {
+    FONT_RESOLVER_CACHE.get_or_init(|| usvg::FontdbResolver::new(shared_fontdb))
+}
+
+/// Parses the SVG string into a `usvg::Tree` backed by `shared_fontdb()` (`resvg 0.51` / `usvg 0.51`).
 pub fn parse_svg_tree(svg: &str) -> Result<usvg::Tree, ExportError> {
     let opts = usvg::Options {
-        fontdb: shared_fontdb(),
         font_family: "DejaVu Sans".to_string(),
         ..usvg::Options::default()
     };
-    usvg::Tree::from_str(svg, &opts).map_err(|e| ExportError::SvgParse(e.to_string()))
+    let resolvers = usvg::Resolvers {
+        font: shared_font_resolver(),
+        ..usvg::Resolvers::default()
+    };
+    usvg::Tree::from_str(svg, &opts, &resolvers).map_err(|e| ExportError::SvgParse(e.to_string()))
 }
 
 /// Renders a `usvg::Tree` into an RGB8 pixel buffer composited over solid `#C0C0C0` ASM silver.

@@ -56,6 +56,18 @@ enum Commands {
         /// Opcional: exportar também o JPG (3072×1806 se contiver 3072/pivision, senão 4K)
         #[arg(long)]
         export_jpg: Option<String>,
+        /// Opcional: exportar modelo semântico em DEXPI 2.0.1 XML (clean-room MIT via quick-xml)
+        #[arg(long)]
+        export_dexpi: Option<String>,
+        /// Opcional: exportar widget SVG dinâmico compatível com FUXA (>= 1.3.6, bloco //!export-start)
+        #[arg(long)]
+        export_fuxa: Option<String>,
+        /// Opcional: exportar SVG agrupado para AVEVA InTouch Industrial Graphics
+        #[arg(long)]
+        export_intouch: Option<String>,
+        /// Opcional: exportar esquema XML (.sch) para Rapid SCADA 6.x
+        #[arg(long)]
+        export_rapid_scada: Option<String>,
     },
 }
 
@@ -130,6 +142,10 @@ fn main() -> Result<()> {
             export_svg,
             export_png,
             export_jpg,
+            export_dexpi,
+            export_fuxa,
+            export_intouch,
+            export_rapid_scada,
         } => {
             let model = match input {
                 Some(ref p) => {
@@ -264,6 +280,37 @@ fn main() -> Result<()> {
                     pid_pipeline::rasterize_4k_jpg(tree)?
                 };
                 write(jpg_path, &bytes)?;
+            }
+            if let Some(ref dexpi_path) = export_dexpi {
+                let xml = pid_pipeline::export_dexpi_2_0_1_xml(&model)?;
+                write(dexpi_path, xml.as_bytes())?;
+            }
+            if let Some(ref fuxa_path) = export_fuxa {
+                let svg = pid_pipeline::export_fuxa_svg_widget(&model, &rendered.overlay_manifest)?;
+                write(fuxa_path, svg.as_bytes())?;
+            }
+            if let Some(ref intouch_path) = export_intouch {
+                let svg = pid_pipeline::export_intouch_grouped_svg(
+                    &model,
+                    &rendered.overlay_manifest,
+                    &rendered.svg,
+                )?;
+                write(intouch_path, svg.as_bytes())?;
+            }
+            if let Some(ref rapid_path) = export_rapid_scada {
+                let bg_name = export_svg
+                    .as_deref()
+                    .and_then(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        format!("{}_Experion_4K.svg", pid_pipeline::sanitize_stem(stem))
+                    });
+                let sch = pid_pipeline::export_rapid_scada_scheme_xml(
+                    &model,
+                    &rendered.overlay_manifest,
+                    &bg_name,
+                )?;
+                write(rapid_path, sch.as_bytes())?;
             }
 
             println!(
