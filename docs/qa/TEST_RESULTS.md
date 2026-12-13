@@ -162,4 +162,35 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 - **Renderização visual nativa Windows Tauri WebView2:** compilação e empacotamento validados via workflow `Release on Tag (Tauri v2)` em `windows-latest`, sem inspeção visual humana interativa em monitor físico neste ambiente headless.
 - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
 
+---
+
+## 6. Revisão `v0.14.1` — Alocador Multi-Zona Denso, Filtro AutoCAD SHX, Inspetor QA & Novo Ícone
+
+- **Commit base:** `d924e4f` (merge do PR #35 `fix/dense-pid-layout-shx-notes-and-app-icon` sobre `1335514`)
+- **Escopo:**
+  - Alocador multi-zona consciente de obstáculos (`stage3_layout.rs`), limites verticais por zona (`stage4_collision.rs`) e cards proporcionais compactos (`stage5_svg.rs`) para P&IDs densos offline com dezenas de tags `Unassigned` (mantendo boxes `#F2F4F6` vazios e alinhados 1:1 com `overlay_manifest`).
+  - Filtro de notas narrativas AutoCAD SHX (`NOTES:`, `HOLDS:`, carimbos `.DWG`) e limitação de altura em callouts multi-linha embrulhados (`src-tauri/src/pdf.rs` e `src/pdfExtract.ts`).
+  - Painel expansível de diagnóstico de violações bloqueantes e avisos do QA Gate na Prévia (`PreviewStep.tsx`).
+  - Novo ícone industrial de alta resolução (`.png` 32/128/256/512, `.ico` multi-tamanho e ícone da UI).
+- **Ambiente de execução:** Linux Ubuntu 24.04 headless (Rust `cargo --locked` / Node 22 / Vite 6.4.6; sem janela WebView2 Windows nem instância AVEVA PI Vision).
+- **Nota de preservação histórica:** As Seções 1–5 acima permanecem inalteradas em seus respectivos commits históricos.
+
+### 6.1. Comandos Executados no Ciclo `v0.14.1`
+
+| # | Comando | Exit Code | Resultado Real |
+| --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | **215 passed, 0 failed, 1 ignored** (inclui novo `dense_offline_80_unassigned_tags_zero_overlaps_and_qa_gate_passes` e `neu_01_to_neu_04`) |
+| 4 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 5 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 6 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | **59 passed, 0 failed, 1 ignored** (inclui novo `shx_narrative_notes_and_wrapped_callouts_do_not_emit_false_tags_or_tall_bboxes`) |
+| 7 | `npm --prefix pid2hmi/apps/pid-desktop run build` (`tsc -b && vite build`) | `0` | Build TypeScript + Vite concluído (1651 módulos) |
+
+### 6.2. Escopo Não Executado (`v0.14.1`)
+
+- **Workflows GitHub Actions (`CI`, `PID2HMI Desktop`, `Release on Tag`):** sujeitos à disponibilidade de cota de minutos de runners GitHub Actions na conta para gerar e anexar os instaladores Windows (`.exe`, `.msi`, `-portable.zip`).
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real homologado em bancada (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+
+
 
