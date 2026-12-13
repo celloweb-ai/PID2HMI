@@ -53,6 +53,7 @@ const NON_INSTRUMENT_ABBREVS: &[&str] = &[
     "TRIP", "STOP", "LINK", "PART", "TYPE", "DATA", "MAIN", "SEAL", "LUBE", "FIRE", "FUEL", "HOLD",
     "DONE", "AUTO", "HAND", "CLASS", "STAGE", "TRAIN", "ALLOY", "WATER", "VALVE", "SPARE", "QUILL",
     "ICSS", "HPV", "LPD", "RS", "PL", "DRAIN", "FLARE", "STEAM", "COND", "NOZZ", "BLIND", "CONN",
+    "VMS", "ASU",
 ];
 
 /// Prefixos industriais amplamente usados em P&IDs (ISA-5.1 + segurança/válvulas/equipamentos).
@@ -97,9 +98,9 @@ const KNOWN_INDUSTRIAL_PREFIXES: &[&str] = &[
     "DT", "DIT", "DI", "DIC", "DS", "DA", "GT", "GIT", "GI", "MT", "MIT", "MI",
     // Equipamentos de processo (códigos 1-3 letras padrão P&ID: bombas, compressores, vasos, trocadores)
     "P", "K", "C", "E", "V", "D", "T", "R", "F", "M", "PMP", "CMP", "HX", "VES", "KOD", "HEX",
-    "SEP", "SCR", "FLR", "FLT", "STR", "PBE", "PBA", "PBB", "PBC", "PBD", "PBG", "KBA", "KBB",
-    "KBC", "KBE", "HBG", "HPL", "HBE", "HBC", "HBA", "HCA", "MBD", "MBK", "MBS", "MBA", "MBV",
-    "MBF", "ZZZ",
+    "SEP", "SCR", "FLR", "FLT", "STR", "PBE", "PBA", "PBB", "PBC", "PBD", "PBG", "PAT", "KBA",
+    "KBB", "KBC", "KBE", "CBA", "CBB", "CBC", "CBD", "CBE", "HBG", "HPL", "HBE", "HBC", "HBA",
+    "HCA", "MBD", "MBK", "MBS", "MBA", "MBV", "MBF", "MAJ", "MPC", "ZZZ",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -413,6 +414,18 @@ pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::Ala
     let mut limits = pid_tags::AlarmLimits::default();
     let mut has_alarm = false;
 
+    // 0. Remove sigla de sistema colada na frente de prefixo composto SHX (`VMSTI/VI/KI-12` -> `TI/VI/KI-12`).
+    for sys in ["VMS", "DCS", "UCP", "SIS", "PLC"] {
+        if let Some(rest) = clean.strip_prefix(sys) {
+            if let Some((first_part, _)) = rest.split_once('/') {
+                if KNOWN_INDUSTRIAL_PREFIXES.contains(&first_part) {
+                    clean = rest.to_string();
+                    break;
+                }
+            }
+        }
+    }
+
     // 1. Remove segmento final de pressão/dimensão acoplado por hífen a tag de equipamento
     //    (ex.: `HPL-1196B-20BARG16` -> `HPL-1196B`, `HPL-1440D-1025X` -> `HPL-1440D`).
     if let Some((head, tail)) = clean.rsplit_once('-') {
@@ -674,12 +687,12 @@ fn numeric_bubble(s: &str) -> bool {
 
 /// Verifica se o token parece ser a parte de sequência de uma bolha em 3 linhas
 /// (ex.: `PSV` / `2482` / `01A` ou `PIT` / `3326` / `-41`).
+/// Exige pelo menos 2 dígitos iniciais para nunca anexar diâmetros isolados (`2`, `4`, `6`)
+/// ou ordinais de estágio (`1ST`, `2ND`, `3RD`) sob equipamentos ou itens especiais (`SPS`/`SPD`/`MBF`).
 fn is_third_line_sequence(s: &str) -> bool {
     let s = strip_wrapper_punct(s).trim_start_matches('-');
-    !s.is_empty()
-        && s.len() <= 8
-        && s.bytes().next().is_some_and(|b| b.is_ascii_digit())
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/')
+    let lead_digits = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    lead_digits >= 2 && s.len() <= 8 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/')
 }
 
 /// Verifica se um token parece ser um prefixo de código de linha de tubulação (`3326-002`, `01-IA-410`).
@@ -775,10 +788,17 @@ pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
 
     if let Ok(parsed) = pid_isa::parse_tag(&upper) {
         let letters = parsed.function_letters();
-        // Prefixos de 1 letra (`S-6`, `S-1211-01`, `A-1`, `N-1`) só são aceitos quando pertencem
-        // explicitamente aos prefixos de equipamentos conhecidos (`P`, `K`, `C`, `E`, `V`, `D`, `T`, `R`, `F`, `M`).
+        let leading_digits = parsed
+            .suffix
+            .bytes()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        // Prefixos de 1 letra (`S-6`, `S-1211-01`, `D-2`, `A-1`, `N-1`) só são aceitos quando pertencem
+        // explicitamente aos prefixos de equipamentos conhecidos (`P`, `K`, `C`, `E`, `V`, `D`, `T`, `R`, `F`, `M`)
+        // e possuem pelo menos 2 dígitos iniciais (`P-01`, `V-100`, `M-1131-01`, nunca referência `D-2`).
         if NON_INSTRUMENT_ABBREVS.contains(&letters.as_str())
-            || (letters.len() == 1 && !KNOWN_INDUSTRIAL_PREFIXES.contains(&letters.as_str()))
+            || (letters.len() == 1
+                && (!KNOWN_INDUSTRIAL_PREFIXES.contains(&letters.as_str()) || leading_digits < 2))
             || is_piping_spec_or_reducer_suffix(&parsed.suffix)
         {
             return None;
@@ -1279,8 +1299,15 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
                 // Nunca funde dois identificadores numéricos completos lado a lado em bolhas DCS
                 // adjacentes (`1211-05` + `1211-15`), nem duas tags completas, nem dois prefixos
                 // distintos cuja junção não seja um prefixo válido (`PI` + `TI` ≠ `PITI`).
+                let prev_is_system_abbrev = prev.text.len() >= 3
+                    && NON_INSTRUMENT_ABBREVS.contains(
+                        &strip_wrapper_punct(&prev.text)
+                            .to_ascii_uppercase()
+                            .as_str(),
+                    );
                 let distinct_complete_tokens = !joiner_punct
                     && (is_glued_alarm_or_note_token(&w.text)
+                        || prev_is_system_abbrev
                         || (prev.text.contains('-') && w.text.contains('-'))
                         || (numeric(&prev.text) && numeric(&w.text))
                         || (whole_word_tag(&prev.text).is_some()
@@ -2788,6 +2815,66 @@ mod tests {
             assert!(
                 !tags.contains(&forbidden),
                 "forbidden noise/glued tag {forbidden} leaked into {tags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_single_digit_detail_refs_pipe_sizes_stage_ordinals_and_cleans_vms_compound() {
+        let p = extract_project_from_pages(
+            "synthetic_lote2_cleanup.pdf",
+            vec![page(vec![
+                // Detail/grid marker D-2 must be rejected, while real 1-letter equipment D-201 stays
+                word_box("D-2", 10.0, 20.0, 28.0, 28.0),
+                word_box("D-201", 40.0, 20.0, 72.0, 28.0),
+                // Utility air supply unit ASU must be rejected
+                word_box("ASU", 100.0, 20.0, 120.0, 28.0),
+                word_box("2232-002", 95.0, 32.0, 138.0, 40.0),
+                // 3-line specialty with 1-digit pipe nominal size below must NOT append -6 or -2
+                word_box("SPS", 180.0, 20.0, 200.0, 28.0),
+                word_box("223003", 174.0, 32.0, 208.0, 40.0),
+                word_box("6", 188.0, 44.0, 195.0, 52.0),
+                // Equipment with ordinal stage line `1ST` below must NOT append -1ST
+                word_box("MBF-2211B", 240.0, 20.0, 300.0, 28.0),
+                word_box("1ST", 260.0, 32.0, 280.0, 40.0),
+                // VMS glued onto compound TI/VI/KI bubble cleans to TI/VI/KI-12
+                word_box("VMSTI/VI/KI", 340.0, 20.0, 410.0, 28.0),
+                word_box("12", 365.0, 32.0, 382.0, 40.0),
+                // 3-letter rotating/mechanical equipment prefixes
+                word_box("MAJ-2490C", 10.0, 80.0, 72.0, 88.0),
+                word_box("PAT-2545B", 90.0, 80.0, 152.0, 88.0),
+                word_box("CBA-2210B", 170.0, 80.0, 232.0, 88.0),
+                word_box("MPC-2210A", 250.0, 80.0, 312.0, 88.0),
+            ])],
+        )
+        .expect("synthetic Lote 2 cleanup must succeed");
+
+        let tags: Vec<&str> = p.instruments.iter().map(|i| i.tag.as_str()).collect();
+        for expected in [
+            "D-201",
+            "SPS-223003",
+            "MBF-2211B",
+            "TI/VI/KI-12",
+            "MAJ-2490C",
+            "PAT-2545B",
+            "CBA-2210B",
+            "MPC-2210A",
+        ] {
+            assert!(
+                tags.contains(&expected),
+                "missing expected cleaned tag {expected} in {tags:?}"
+            );
+        }
+        for forbidden in [
+            "D-2",
+            "ASU-2232-002",
+            "SPS-223003-6",
+            "MBF-2211B-1ST",
+            "VMSTI/VI/KI-12",
+        ] {
+            assert!(
+                !tags.contains(&forbidden),
+                "forbidden artifact {forbidden} leaked into {tags:?}"
             );
         }
     }

@@ -2280,3 +2280,69 @@ fn dense_multi_valve_3letter_equipment_and_upward_fe_signal_passes_qa_gate() {
         qa.blocking_summary()
     );
 }
+
+#[test]
+fn rotating_and_vessel_3letter_equipment_promoted_over_zzz_packages() {
+    let inputs = vec![
+        SimpleInstrumentInput {
+            tag: "ZZZ-3010A".into(),
+            function: "ZZZ".into(),
+            ..Default::default()
+        },
+        SimpleInstrumentInput {
+            tag: "CBA-3010A".into(),
+            function: "CBA".into(),
+            ..Default::default()
+        },
+        SimpleInstrumentInput {
+            tag: "PAT-3020A".into(),
+            function: "PAT".into(),
+            ..Default::default()
+        },
+        SimpleInstrumentInput {
+            tag: "MAJ-3030A".into(),
+            function: "MAJ".into(),
+            ..Default::default()
+        },
+        SimpleInstrumentInput {
+            tag: "MPC-3040A".into(),
+            function: "MPC".into(),
+            ..Default::default()
+        },
+        SimpleInstrumentInput {
+            tag: "PI-3010-01".into(),
+            function: "PI".into(),
+            unit: "barg".into(),
+            ..Default::default()
+        },
+    ];
+    let model = model_from_simple_instruments("LOTE2_3LET_PRIORITY", None, &inputs);
+    assert_eq!(model.equipment.len(), 5);
+    assert_eq!(
+        model.metadata.primary_tag, "CBA-3010A",
+        "physical compressor CBA must be promoted ahead of ZZZ package"
+    );
+    assert!(model
+        .equipment
+        .iter()
+        .any(|e| e.tag == "CBA-3010A" && e.kind == pid_pipeline::EquipmentKind::Compressor));
+    assert!(model
+        .equipment
+        .iter()
+        .any(|e| e.tag == "PAT-3020A" && e.kind == pid_pipeline::EquipmentKind::CentrifugalPump));
+    assert!(model
+        .equipment
+        .iter()
+        .any(|e| e.tag == "MAJ-3030A" && e.kind == pid_pipeline::EquipmentKind::VerticalVessel));
+    assert!(model
+        .equipment
+        .iter()
+        .any(|e| e.tag == "MPC-3040A" && e.kind == pid_pipeline::EquipmentKind::Generic));
+
+    let mut plan = compute_layout(&model);
+    let audit = resolve_collisions(&mut plan);
+    assert!(audit.residual_overlaps.is_empty());
+    let rendered = render_experion_4k_svg(&plan).expect("render SVG");
+    let qa = pid_pipeline::validate_export_pre_write(&model, &plan, &audit, &rendered);
+    assert!(qa.passed, "QA Gate failed: {}", qa.blocking_summary());
+}
