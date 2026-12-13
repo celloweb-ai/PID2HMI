@@ -192,5 +192,36 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 - **Workflows GitHub Actions (`CI`, `PID2HMI Desktop`, `Release on Tag`):** sujeitos à disponibilidade de cota de minutos de runners GitHub Actions na conta para gerar e anexar os instaladores Windows (`.exe`, `.msi`, `-portable.zip`).
 - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real homologado em bancada (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
 
+---
+
+## 7. Revisão `v0.15.0` — Limpeza SHX, Equipamentos 3 Letras & Colisões em Linhas Multi-Válvulas
+
+- **Commit base:** `e3c0bbe` (merge do PR #36 `fix/shx-clean-tags-3letter-equip-and-layout-10of10` sobre `v0.14.1` `ff36b8a`)
+- **Escopo:**
+  - Roteamento pelo topo de sinais/tomadas de impulso quando o alvo está acima do card (`stage3_layout.rs`), evitando cruzamento sobre o interior da caixa de PV.
+  - Ampliação da grade de escalonamento de rótulos `valve-tag` horizontais em linhas densas com múltiplas válvulas atuadas (`stage4_collision.rs`).
+  - Reconhecimento de prefixos industriais de equipamentos de 3 letras (`HBG`, `HPL`, `HBE`, `HBC`, `HBA`, `HCA`, `MBD`, `MBK`, `MBS`, `MBA`, `MBV`, `MBF`, `PBA..PBG`, `KBA..KBE`) e promoção de equipamentos principais acima de filtros/itens especiais (`SPS`) e genéricos (`ir.rs`, `export.rs`).
+  - Separação determinística de sufixos colados de alarme/nota/pressão em AutoCAD SHX (`PAL`, `PALL`, `TAL`, `LAL`, `FAL`, `FALL`, `NOTE`, `VC*`, `BARG`, `*X`) preservando `AlarmLimits` estruturados sem confirmar PSD (`SEG-P01`), e filtro de materiais, reduções (`<d>X<d>`), classes de tubulação (`*-A2N-2RBC` / `*-A5DN-2RNX`) e marcadores de 1 letra fora da lista de equipamentos (`pdf.rs`).
+- **Ambiente de execução:** Linux Ubuntu 24.04 headless (Rust `cargo --locked`, cross-compile `x86_64-pc-windows-gnu` + `nsis` v3.09 / Node 22 / Vite 6.4.6; sem instância AVEVA PI Vision).
+- **Nota de preservação histórica:** As Seções 1–6 acima permanecem inalteradas em seus respectivos commits históricos.
+
+### 7.1. Comandos Executados no Ciclo `v0.15.0`
+
+| # | Comando | Exit Code | Resultado Real |
+| --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | **216 passed, 0 failed, 1 ignored** (inclui `dense_multi_valve_3letter_equipment_and_upward_fe_signal_passes_qa_gate` e `neu_01_to_neu_04`) |
+| 4 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 5 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 6 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | **60 passed, 0 failed, 1 ignored** (inclui `strips_glued_alarms_notes_and_rejects_piping_materials_specs_and_single_letter_noise`) |
+| 7 | `npm --prefix pid2hmi/apps/pid-desktop run build` (`tsc -b && vite build`) | `0` | Build TypeScript + Vite concluído |
+
+### 7.2. Escopo Não Executado (`v0.15.0`)
+
+- **Instalador WiX `.msi` nativo em runner Windows MSVC:** depende da disponibilidade de minutos/runners `windows-latest` no GitHub Actions; os artefatos Windows x64 publicados na release (`-setup.exe` NSIS + `-portable.zip`) foram compilados via cross-compile `x86_64-pc-windows-gnu` + `makensis`.
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+
+
 
 

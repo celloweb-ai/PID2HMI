@@ -78,7 +78,7 @@ CLI em `clap` 4 com os subcomandos:
 - `report`: gera relatório de cobertura a partir de `model.json`
 
 ### `apps/pid-desktop` — App Desktop Principal (Tauri v2 + React 19)
-Interface moderna (`v0.14.1`, Industrial Neumorphism Claro/Escuro) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
+Interface moderna (`v0.15.0`, Industrial Neumorphism Claro/Escuro) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
 - Fluxo guiado em 4 passos (**Importar → Revisar → Prévia e Experion 4K → Exportar PI Vision**) + **Base Excel** + **Qualidade**
 - Importação unificada de PDF, DXF, DWG, imagens, Excel (`.xlsx`), Registro HMI (`.csv`) e JSON (Catálogo de Unidades, Modelo `HmiModel`, Base de Tags)
 - Adição manual de tags (`+ Adicionar Tag`), tabela copiável **Boxes PI Vision** (CSV/JSON), ponte vetorial `pdfjs-dist` e OCR offline nativo (`Windows.Media.Ocr`, `oar-ocr` ou `tesseract`)
