@@ -66,18 +66,19 @@ O app tem quatro passos principais — **1. Importar P&ID**, **2. Revisar tags**
 
 ### 5.2 Revisar tags
 
-1. Percorra a lista de instrumentos e equipamentos extraídos (tag, função HMI, unidade canônica, classificação de segurança, vínculo hidráulico, origem e status).
-2. Edite inline `Function Tag`, unidade de engenharia (`bar ≠ bara ≠ barg`; `mm/s ≠ mm/s pk ≠ mm/s rms ≠ mm/s p-p`), descrição e **limites de alarme (`LL`, `L`, `H`, `HH` — validados quanto à ordem `LL < L < H < HH`, incluindo o botão *Limpar alarmes*)**.
+1. Percorra a lista de instrumentos e equipamentos extraídos (tag, função HMI, unidade canônica, classificação de segurança, vínculo hidráulico, origem e status). Use os controles de **paginação** (`25`/`50`/`100`/`Todos`) e **agrupamento** (*Lista plana*, *Por Camada* ou *Por Vínculo*) para navegar projetos grandes com facilidade.
+2. Edite inline `Function Tag` (com **validação ISA-5.1 em tempo real** pelo motor `pid-isa`, exibindo avisos de letras de escolha do usuário ou erros de sintaxe), unidade de engenharia (`bar ≠ bara ≠ barg`; `mm/s ≠ mm/s pk ≠ mm/s rms ≠ mm/s p-p`), descrição e **limites de alarme (`LL`, `L`, `H`, `HH` — validados quanto à ordem `LL < L < H < HH`, incluindo o botão *Limpar alarmes*)**.
 3. Revise explicitamente a **Classificação de Segurança** (`Processo`, `Alarme`, `PSD`, `ESD`, `F&G` ou `Limpar`, individual ou em lote): alarmes `HH`/`LL` ou prefixos como `XV`/`ZS` **nunca** confirmam PSD/ESD automaticamente.
 4. Defina a **Associação Hidráulica** (padrão = *Não associado / pendente*; o aplicativo não conecta instrumentos manuais silenciosamente à descarga principal).
-5. Caso algum instrumento de campo não tenha sido lido no desenho original, clique em **+ Adicionar Tag** para incluí-lo manualmente.
+5. Caso algum instrumento de campo não tenha sido lido no desenho original, clique em **+ Adicionar Tag** (com validação ISA-5.1 inline e sugestões opcionais de função/unidade) para incluí-lo manualmente.
 
 ### 5.3 Prévia e Experion 4K
 
 1. Em **Original + Tags** / **Somente Original**, confira o alinhamento espacial dos tags sobre o CAD, PDF ou imagem. Em PDFs híbridos ou com texto AutoCAD SHX traçado em curvas, clique em **Ler via OCR**.
 2. Alterne para **Experion 4K (PI Vision)** para inspecionar o sinótico normalizado (`3840×2160`, fundo `#C0C0C0`, 9 camadas), o resultado do **QA Gate bloqueante** (colisões, paridade SVG ↔ manifesto, caixas vazias, escala `0.8`, limites de alarme) e o status de **Topologia** (*Não verificada* por padrão até confirmação humana explícita via botão **Confirmar Topologia**).
-3. Ative **Guias PI Vision** para destacar as caixas vazias onde os valores vivos serão inseridos no AVEVA PI Vision.
-4. Abra o painel **Boxes PI Vision** para visualizar a tabela de coordenadas (`PI Vision X, Y, W × H` em `3072×1806`) e copiar em **CSV** ou **JSON** para agilizar a montagem final no PI Vision.
+3. Use o modo **Lado a Lado** para comparar visualmente o **P&ID Original** e o sinótico **Experion PKS 4K / PI Vision** simultaneamente com zoom e pan sincronizados.
+4. Ative **Guias PI Vision** para destacar as caixas vazias onde os valores vivos serão inseridos no AVEVA PI Vision.
+5. Abra o painel **Boxes PI Vision** para visualizar a tabela de coordenadas (`PI Vision X, Y, W × H` em `3072×1806`) e copiar em **CSV** ou **JSON** para agilizar a montagem final no PI Vision.
 
 ### 5.4 Exportar PI Vision
 
@@ -88,7 +89,7 @@ O app tem quatro passos principais — **1. Importar P&ID**, **2. Revisar tags**
 | PNG Lossless RGB8 | `3072×1806` (escala uniforme `0.8`, ancorada no topo + 78 px de margem inferior) e `3840×2160` |
 | JPG Alta Qualidade RGB8 | `3072×1806` e `3840×2160` (Q=96) |
 
-A exportação roda fora da thread da interface com barra de progresso em tempo real e reporta colisões residuais, conflitos de entidade ou extração parcial (quando aplicável). Caso configure um endpoint **VLM** opcional, o aplicativo exige **consentimento explícito** exibindo o URL de destino e os dados transmitidos (recortes PNG e dicas de texto vetorial), aceitando apenas endpoints `https://` remotos ou `localhost`/`127.0.0.1` locais. Ao abrir o fundo no AVEVA PI Vision, posicione os objetos *Value* / *Multistate* sobre as caixas vazias `#F2F4F6` usando o arquivo `*_overlay_map.json` como referência.
+A exportação roda fora da thread da interface com barra de progresso em tempo real e reporta colisões residuais, conflitos de entidade ou extração parcial (quando aplicável). Caso configure um endpoint **VLM** opcional, o aplicativo exige **consentimento explícito** exibindo o URL de destino e os dados transmitidos (recortes PNG e dicas de texto vetorial), aceitando apenas endpoints `https://` remotos ou `localhost`/`127.0.0.1` locais, com retry automático em backoff exponencial para erros transitórios (`429`/`5xx`). Ao abrir o fundo no AVEVA PI Vision, posicione os objetos *Value* / *Multistate* sobre as caixas vazias `#F2F4F6` usando o arquivo `*_overlay_map.json` como referência.
 
 ## 6. Base de Tags Excel
 
@@ -134,7 +135,7 @@ cargo run -p pid-cli -- template-xlsx -o ../templates/base_tags_modelo.xlsx
 | OCR não funciona no Linux/macOS | `tesseract` ausente | Instale o `tesseract` ou compile com `--features ocr` |
 | PDF não abre no backend PDFium | Biblioteca PDFium ausente | Informe a pasta da `pdfium.dll` / biblioteca compartilhada |
 | SVG acima de 2 MB | Desenho muito denso | Reduza o escopo de tags aprovados e reexporte |
-| Alterações perdidas ao fechar | Sem persistência de sessão (limitação conhecida) | Exporte o pacote ou a Base de Tags com frequência |
+| Sessão restaurada indesejada | Sessão anterior persistida em `session_project.json` | Clique em **Nova** no cabeçalho superior para limpar a sessão ativa |
 
 ## 10. Boas práticas e governança
 
@@ -145,8 +146,8 @@ cargo run -p pid-cli -- template-xlsx -o ../templates/base_tags_modelo.xlsx
 
 ## 11. Limitações conhecidas
 
-- Nenhum artefato foi comissionado em ambiente produtivo real.
-- `decision` ainda é texto; o projeto aberto não persiste entre sessões.
+- Nenhum artefato foi comissionado em ambiente produtivo real nem homologado em instância ativa do AVEVA PI Vision.
+- A persistência automática de sessão salva o projeto, o modelo sinótico, o registro e o catálogo em `session_project.json`, sem duplicar arquivos binários pesados de PDF/imagem (reabra o arquivo original caso deseje visualizar o fundo PDF/imagem após reiniciar).
 - A faixa de versões de DXF/DWG aceitas pelo `acadrust` varia conforme recursos proprietários do CAD; teste com seus arquivos.
 
 ## 12. Glossário

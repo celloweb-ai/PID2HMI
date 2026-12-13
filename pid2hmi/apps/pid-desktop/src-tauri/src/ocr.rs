@@ -596,7 +596,7 @@ pub fn candidates_to_project(name: String, candidates: &[OcrTagCandidate]) -> Pr
                 description: String::new(),
                 alarms: None,
                 assignment_source: String::new(),
-                decision: "pending".to_string(),
+                decision: crate::domain::ReviewDecision::Pending,
                 layer: if cand.rotated {
                     "OCR_ROTATED".to_string()
                 } else {

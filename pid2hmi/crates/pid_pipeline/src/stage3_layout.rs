@@ -13,37 +13,12 @@ use crate::ir::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const CANVAS_W: f64 = 3840.0;
-pub const CANVAS_H: f64 = 2160.0;
-
-pub const HEADER_H: f64 = 104.0;
-pub const OUTER_MARGIN: f64 = 40.0;
-pub const ZONE_GUTTER: f64 = 30.0;
-
-// Canonical Y-lanes (Stage 3 specification)
-pub const Y_FLARE: f64 = 215.0;
-pub const Y_RECYCLE: f64 = 570.0;
-pub const Y_MAIN: f64 = 1120.0;
-pub const Y_EQUIP: f64 = 1365.0;
-pub const Y_DRAIN_1: f64 = 1520.0;
-pub const Y_DRAIN_2: f64 = 1790.0;
-pub const Y_DRAIN_3: f64 = 1960.0;
-
-// Fixed connector horizontal bounds
-pub const X_IN_START: f64 = 40.0;
-pub const W_IN_CONN: f64 = 425.0;
-pub const X_IN_END: f64 = X_IN_START + W_IN_CONN; // 465.0
-
-pub const X_OUT_START: f64 = 3340.0;
-pub const W_OUT_CONN: f64 = 460.0; // ends at 3800.0
-
-// Minimum spacing guarantees
-pub const MIN_ACTUATED_VALVE_GAP: f64 = 170.0;
-pub const MIN_MANUAL_VALVE_GAP: f64 = 95.0;
-pub const DATA_BOX_W: f64 = 220.0;
-pub const DATA_BOX_H: f64 = 124.0;
-pub const MIN_DATA_BOX_GAP: f64 = 18.0;
-pub const MIN_MOTOR_LATERAL_GAP: f64 = 35.0;
+pub use crate::design_constants::{
+    CANVAS_H, CANVAS_W, DATA_BOX_H, DATA_BOX_W, HEADER_H, MIN_ACTUATED_VALVE_GAP, MIN_DATA_BOX_GAP,
+    MIN_MANUAL_VALVE_GAP, MIN_MOTOR_LATERAL_GAP, OUTER_MARGIN, ROUTE_CLEARANCE_PX, W_IN_CONN,
+    W_OUT_CONN, X_IN_END, X_IN_START, X_OUT_START, Y_DRAIN_1, Y_DRAIN_2, Y_DRAIN_3, Y_EQUIP,
+    Y_FLARE, Y_MAIN, Y_RECYCLE, ZONE_GUTTER,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
@@ -1750,7 +1725,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         rows: model.design_specs.clone(),
     };
 
-    LayoutPlan {
+    let mut plan = LayoutPlan {
         model: model.clone(),
         zones,
         equipment,
@@ -1767,7 +1742,116 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         node_positions: HashMap::new(),
         is_topology_driven: false,
         branch_anchors: Vec::new(),
+    };
+    finalize_layout_plan(&mut plan);
+    plan
+}
+
+/// Detects true T-junction dots where the endpoint of one pipe segment lands cleanly in the
+/// interior of another orthogonal pipe segment (without duplicating existing dots).
+pub fn detect_t_junction_dots(pipes: &[RoutedPipe], existing: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut dots = existing.to_vec();
+    let mut h_segs: Vec<(usize, f64, f64, f64)> = Vec::new();
+    let mut v_segs: Vec<(usize, f64, f64, f64)> = Vec::new();
+    let mut endpoints: Vec<(usize, f64, f64)> = Vec::new();
+
+    for (pi, pipe) in pipes.iter().enumerate() {
+        if let Some(&first) = pipe.points.first() {
+            endpoints.push((pi, first.0, first.1));
+        }
+        if let Some(&last) = pipe.points.last() {
+            if pipe.points.len() > 1 {
+                endpoints.push((pi, last.0, last.1));
+            }
+        }
+        for win in pipe.points.windows(2) {
+            let (x1, y1) = win[0];
+            let (x2, y2) = win[1];
+            if (y1 - y2).abs() < 1.0 && (x2 - x1).abs() > 10.0 {
+                h_segs.push((pi, x1.min(x2), x1.max(x2), y1));
+            } else if (x1 - x2).abs() < 1.0 && (y2 - y1).abs() > 10.0 {
+                v_segs.push((pi, x1, y1.min(y2), y1.max(y2)));
+            }
+        }
     }
+
+    let push_unique = |list: &mut Vec<(f64, f64)>, pt: (f64, f64)| {
+        if !list
+            .iter()
+            .any(|&(ox, oy)| (ox - pt.0).abs() < 6.0 && (oy - pt.1).abs() < 6.0)
+        {
+            list.push(pt);
+        }
+    };
+
+    for &(ep_pipe, ex, ey) in &endpoints {
+        for &(hp, hx1, hx2, hy) in &h_segs {
+            if ep_pipe != hp && (ey - hy).abs() < 4.0 && ex > hx1 + 8.0 && ex < hx2 - 8.0 {
+                push_unique(&mut dots, (ex, hy));
+            }
+        }
+        for &(vp, vx, vy1, vy2) in &v_segs {
+            if ep_pipe != vp && (ex - vx).abs() < 4.0 && ey > vy1 + 8.0 && ey < vy2 - 8.0 {
+                push_unique(&mut dots, (vx, ey));
+            }
+        }
+    }
+
+    dots
+}
+
+/// Finds orthogonal interior crossings between horizontal and vertical pipe segments
+/// that are NOT real T-junctions so the renderer can draw crisp line hops/gaps.
+pub fn compute_non_connecting_hops(
+    pipes: &[RoutedPipe],
+    junction_dots: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
+    let mut h_segs: Vec<(usize, f64, f64, f64)> = Vec::new(); // (pipe_idx, x1, x2, y)
+    let mut v_segs: Vec<(usize, f64, f64, f64)> = Vec::new(); // (pipe_idx, x, y1, y2)
+
+    for (pi, pipe) in pipes.iter().enumerate() {
+        for win in pipe.points.windows(2) {
+            let (x1, y1) = win[0];
+            let (x2, y2) = win[1];
+            if (y1 - y2).abs() < 1.0 && (x2 - x1).abs() > 16.0 {
+                h_segs.push((pi, x1.min(x2), x1.max(x2), y1));
+            } else if (x1 - x2).abs() < 1.0 && (y2 - y1).abs() > 16.0 {
+                v_segs.push((pi, x1, y1.min(y2), y1.max(y2)));
+            }
+        }
+    }
+
+    let mut hops = Vec::new();
+    for &(hp, hx1, hx2, hy) in &h_segs {
+        for &(vp, vx, vy1, vy2) in &v_segs {
+            if hp == vp {
+                continue;
+            }
+            // Strictly interior to BOTH segments (not an endpoint/T-junction)
+            if vx > hx1 + 10.0 && vx < hx2 - 10.0 && hy > vy1 + 10.0 && hy < vy2 - 10.0 {
+                let is_dot = junction_dots
+                    .iter()
+                    .any(|&(dx, dy)| (dx - vx).abs() < 8.0 && (dy - hy).abs() < 8.0);
+                if !is_dot
+                    && !hops.iter().any(|&(ox, oy): &(f64, f64)| {
+                        (ox - vx).abs() < 6.0 && (oy - hy).abs() < 6.0
+                    })
+                {
+                    hops.push((vx, hy));
+                }
+            }
+        }
+    }
+    hops
+}
+
+/// Unified Stage 3 post-processing pass shared by both canonical lane layout and topology-driven
+/// layout engines: reconciles true T-junction dots and orthogonal non-connecting line hops.
+pub fn finalize_layout_plan(plan: &mut LayoutPlan) {
+    if !plan.is_topology_driven {
+        plan.junction_dots = detect_t_junction_dots(&plan.pipes, &plan.junction_dots);
+    }
+    plan.line_hops = compute_non_connecting_hops(&plan.pipes, &plan.junction_dots);
 }
 
 fn is_differential_instrument(tag: &str) -> bool {

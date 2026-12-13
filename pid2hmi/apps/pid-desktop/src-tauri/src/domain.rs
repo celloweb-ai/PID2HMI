@@ -1,6 +1,71 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+/// Decisão tipada de revisão de engenharia para cada tag/instrumento (P2 #6).
+///
+/// Serializa como `"accepted"`, `"pending"` ou `"rejected"`. Na desserialização aceita
+/// sinônimos legados PT-BR/EN e aplica fallback seguro para `Pending`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewDecision {
+    Accepted,
+    #[default]
+    Pending,
+    Rejected,
+}
+
+impl ReviewDecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Pending => "pending",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    pub fn parse_str(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "accepted" | "aceito" | "aprovado" | "approved" => Self::Accepted,
+            "rejected" | "rejeitado" | "excluido" | "excluído" => Self::Rejected,
+            _ => Self::Pending,
+        }
+    }
+}
+
+impl std::fmt::Display for ReviewDecision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<&str> for ReviewDecision {
+    fn from(value: &str) -> Self {
+        Self::parse_str(value)
+    }
+}
+
+impl From<String> for ReviewDecision {
+    fn from(value: String) -> Self {
+        Self::parse_str(&value)
+    }
+}
+
+impl PartialEq<&str> for ReviewDecision {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl<'de> Deserialize<'de> for ReviewDecision {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Ok(Self::parse_str(&raw))
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Instrument {
     pub tag: String,
@@ -12,7 +77,8 @@ pub struct Instrument {
     pub alarms: Option<pid_tags::AlarmLimits>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub assignment_source: String,
-    pub decision: String,
+    #[serde(default)]
+    pub decision: ReviewDecision,
     pub layer: String,
     pub handle: String,
     pub x: Option<f64>,
@@ -33,6 +99,81 @@ pub struct Project {
     /// Distinguishes an uninitialized review session from an intentionally reviewed/emptied list (TOP-P03).
     #[serde(default)]
     pub review_initialized: bool,
+}
+
+/// Versão do esquema do arquivo de sessão persistida (`session_project.json`).
+pub const SESSION_SCHEMA_VERSION: u32 = 1;
+
+/// Estado persistido da sessão ativa do PID2HMI Desktop (P2 #5).
+/// Armazena projeto, modelo sinótico, registro, catálogo e preferências de atribuição
+/// sem gravar blobs binários pesados de prévia PDF/imagem.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PersistedSession {
+    pub schema_version: u32,
+    pub project: Project,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experion_model: Option<pid_pipeline::HmiModel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry: Vec<Mapping>,
+    #[serde(default)]
+    pub catalog: Catalog,
+    #[serde(default = "default_true")]
+    pub auto_assign_on_import: bool,
+    #[serde(default = "default_true")]
+    pub allow_isa_heuristic: bool,
+    #[serde(default = "default_true")]
+    pub auto_accept_resolved: bool,
+    #[serde(default)]
+    pub expand_registry_multiple: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_source_path: Option<String>,
+}
+
+/// Caminho padrão multiplataforma do arquivo de sessão (`<app_data>/pid2hmi/session_project.json`).
+pub fn default_session_path() -> std::path::PathBuf {
+    let db_path = pid_tags::default_database_path();
+    db_path
+        .parent()
+        .map(|p| p.join("session_project.json"))
+        .unwrap_or_else(|| std::path::PathBuf::from("session_project.json"))
+}
+
+/// Persiste a sessão de trabalho de forma atômica em `path`.
+pub fn save_session_to_path(
+    path: &std::path::Path,
+    session: &PersistedSession,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Falha ao criar diretório da sessão: {e}"))?;
+    }
+    let bytes = serde_json::to_vec_pretty(session)
+        .map_err(|e| format!("Falha ao serializar sessão: {e}"))?;
+    pid_pipeline::write_file_atomic(path, &bytes)
+        .map_err(|e| format!("Falha ao gravar sessão atomicamente: {e}"))
+}
+
+/// Carrega a sessão persistida de `path`, retornando `None` se o arquivo não existir,
+/// estiver corrompido ou não contiver trabalho ativo.
+pub fn load_session_from_path(path: &std::path::Path) -> Option<PersistedSession> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let session: PersistedSession = serde_json::from_str(&raw).ok()?;
+    if session.project.instruments.is_empty()
+        && session.experion_model.is_none()
+        && session.registry.is_empty()
+    {
+        return None;
+    }
+    Some(session)
+}
+
+/// Remove o arquivo de sessão persistida em `path` (idempotente se já ausente).
+pub fn clear_session_at_path(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Falha ao limpar arquivo de sessão: {e}")),
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Unit {
@@ -324,7 +465,7 @@ pub fn enrich(project: &Project, rows: &[Mapping], expand: bool) -> Project {
                     }
                 }
                 n.assignment_source = "registry".into();
-                n.decision = "pending".into();
+                n.decision = ReviewDecision::Pending;
                 out.instruments.push(n);
             }
         } else {
@@ -636,9 +777,9 @@ pub fn auto_assign_hmi_and_units(
                 expanded.assignment_source =
                     combine_source(&expanded.assignment_source, "registry");
                 expanded.decision = if options.auto_accept_resolved {
-                    "accepted".into()
+                    ReviewDecision::Accepted
                 } else {
-                    "pending".into()
+                    ReviewDecision::Pending
                 };
                 if used_db {
                     report.from_tag_db += 1;
@@ -687,8 +828,11 @@ pub fn auto_assign_hmi_and_units(
             }
         }
 
-        if options.auto_accept_resolved && !inst.function.is_empty() && inst.decision == "pending" {
-            inst.decision = "accepted".into();
+        if options.auto_accept_resolved
+            && !inst.function.is_empty()
+            && inst.decision == ReviewDecision::Pending
+        {
+            inst.decision = ReviewDecision::Accepted;
         }
 
         if used_db {
@@ -807,11 +951,10 @@ pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) ->
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| "TAG_DB".to_string());
             let decision = match rec.status {
-                pid_tags::TagStatus::Active => "accepted",
-                pid_tags::TagStatus::Struck => "rejected",
-                _ => "pending",
-            }
-            .to_string();
+                pid_tags::TagStatus::Active => ReviewDecision::Accepted,
+                pid_tags::TagStatus::Struck => ReviewDecision::Rejected,
+                _ => ReviewDecision::Pending,
+            };
             let unit = catalog
                 .normalize(&rec.engineering_unit)
                 .unwrap_or_else(|| rec.engineering_unit.trim().to_string());
@@ -900,7 +1043,7 @@ fn drawing_to_project_inner(
                         description: String::new(),
                         alarms: None,
                         assignment_source: String::new(),
-                        decision: "pending".into(),
+                        decision: ReviewDecision::Pending,
                         layer: entity.layer.clone(),
                         handle: entity.handle.clone(),
                         x: entity.start_x,
@@ -1140,7 +1283,7 @@ fn drawing_to_project_inner(
                     description: String::new(),
                     alarms: None,
                     assignment_source: String::new(),
-                    decision: "pending".into(),
+                    decision: ReviewDecision::Pending,
                     layer: ent.layer.clone(),
                     handle: ent.handle.clone(),
                     x: Some((px + nx) * 0.5),

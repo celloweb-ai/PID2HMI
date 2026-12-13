@@ -21,17 +21,10 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-pub const PNG_4K_WIDTH: u32 = 3840;
-pub const PNG_4K_HEIGHT: u32 = 2160;
-
-pub const PNG_PIVISION_WIDTH: u32 = 3072;
-pub const PNG_PIVISION_HEIGHT: u32 = 1806;
-
-pub const DEFAULT_JPG_QUALITY: u8 = 96;
-
-pub const ASM_SILVER_R: u8 = 0xC0;
-pub const ASM_SILVER_G: u8 = 0xC0;
-pub const ASM_SILVER_B: u8 = 0xC0;
+pub use crate::design_constants::{
+    ASM_SILVER_B, ASM_SILVER_G, ASM_SILVER_R, DEFAULT_JPG_QUALITY, PNG_4K_HEIGHT, PNG_4K_WIDTH,
+    PNG_PIVISION_HEIGHT, PNG_PIVISION_WIDTH, PRIMARY_FONT_FAMILY,
+};
 
 static EMBEDDED_DEJAVU_REGULAR: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
 static EMBEDDED_DEJAVU_BOLD: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf");
@@ -74,8 +67,8 @@ pub struct ExportBundle {
     pub zip_bytes: Vec<u8>,
 }
 
-/// Initializes a shared `fontdb::Database` with OS system fonts (including Windows 11 `Segoe UI`
-/// and `Arial`) plus embedded `DejaVu Sans` / `DejaVu Sans Bold` fallback bytes.
+/// Initializes a shared `fontdb::Database` with OS system fonts plus embedded `DejaVu Sans` /
+/// `DejaVu Sans Bold` fallback bytes, matching [`PRIMARY_FONT_FAMILY`] used in SVG generation.
 pub fn shared_fontdb() -> Arc<fontdb::Database> {
     FONTDB_CACHE
         .get_or_init(|| {
@@ -83,7 +76,7 @@ pub fn shared_fontdb() -> Arc<fontdb::Database> {
             db.load_system_fonts();
             db.load_font_data(EMBEDDED_DEJAVU_REGULAR.to_vec());
             db.load_font_data(EMBEDDED_DEJAVU_BOLD.to_vec());
-            db.set_sans_serif_family("DejaVu Sans");
+            db.set_sans_serif_family(PRIMARY_FONT_FAMILY);
             Arc::new(db)
         })
         .clone()
@@ -96,7 +89,7 @@ fn shared_font_resolver() -> &'static usvg::FontdbResolver {
 /// Parses the SVG string into a `usvg::Tree` backed by `shared_fontdb()` (`resvg 0.51` / `usvg 0.51`).
 pub fn parse_svg_tree(svg: &str) -> Result<usvg::Tree, ExportError> {
     let opts = usvg::Options {
-        font_family: "DejaVu Sans".to_string(),
+        font_family: PRIMARY_FONT_FAMILY.to_string(),
         ..usvg::Options::default()
     };
     let resolvers = usvg::Resolvers {

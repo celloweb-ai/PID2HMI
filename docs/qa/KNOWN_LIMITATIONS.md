@@ -17,8 +17,8 @@ Este documento registra limitações técnicas atuais, lacunas de validação fo
 1. **Topologia offline inferida (`TopologyConfidence::Inferred`):** Quando o aplicativo converte um DXF/DWG/PDF/Excel sem modelo semântico prévio e sem extração VLM, o motor offline (`model_from_simple_instruments`) sintetiza a topologia a partir de tags e coordenadas espaciais, sem reconstrução completa de grafo vetorial de tubulações. O modelo marca explicitamente `topology_confidence: "inferred"` e inclui avisos em `topology_notes` e no resumo de exportação.
 2. **Colisões residuais em desenhos muito densos:** O solucionador de colisões (`stage4_collision.rs`) executa até 8 iterações determinísticas e pode reportar colisões residuais em cenários de alta densidade (por exemplo, cruzamento de linha de sinal com cartão de instrumento em `M05`). O aplicativo **não** oculta esses avisos: a contagem de colisões residuais é exibida na prévia e no resumo da exportação (`ATENÇÃO`).
 3. **Limite de 200 tags na geração de tela a partir da Base Excel:** `generate_screen_from_tags` limita a geração automática a `200` tags ativos por tela, omitindo o excedente com registro explícito (`ATENÇÃO`) no log de eventos.
-4. **Persistência de sessão:** O projeto P&ID aberto em memória não é persistido automaticamente ao fechar a janela, e fechar a janela com edições não exportadas não exibe diálogo de confirmação. A Base de Tags (`.json` local) é persistida separadamente.
-5. **Tipagem do campo `decision`:** Na camada desktop (`domain::Instrument`), o campo `decision` ainda é representado como `String` (`"accepted"` / `"pending"` / `"rejected"`), com normalização centralizada na entrada.
+4. **Persistência de sessão e confirmação ao sair (RESOLVIDO na revisão pós-`v0.12.0`):** A sessão ativa agora é persistida atomicamente em `<app_data>/pid2hmi/session_project.json` (com restauração automática ao abrir e botões *Salvar* / *Nova* no cabeçalho) e fechar a janela com alterações não salvas/exportadas exibe confirmação explícita (`onCloseRequested` + `beforeunload`).
+5. **Tipagem do campo `decision` (RESOLVIDO na revisão pós-`v0.12.0`):** O campo `Instrument.decision` foi migrado para o enum tipado `ReviewDecision` (`Accepted` / `Pending` / `Rejected`) em Rust e TypeScript, mantendo desserialização tolerante para dados legados.
 6. **Dependência opcional `pdfium.dll` / OCR:** A renderização de alta resolução via PDFium no Stage 1 depende da biblioteca compartilhada `pdfium` em tempo de execução; sem ela, o Stage 1 usa fallback vetorial `pdf_oxide`. O OCR nativo depende de `Windows.Media.Ocr` (Windows 10/11), `tesseract` (Linux/macOS) ou compilação opcional `--features ocr`.
 
 ---
@@ -50,7 +50,20 @@ Conforme a **Regra 5**, estes crates **não** foram removidos nesta entrega porq
 1. **AVEVA PI Vision (`PIV-01`–`PIV-06`) — `NÃO EXECUTADO`:** Continua não homologado operacionalmente em instância real do AVEVA PI Vision (ambiente Linux headless sem servidor PI Vision). Consulte o roteiro de posicionamento manual de objetos *Value* / *Multistate* sobre os boxes vazios `#F2F4F6` em [`docs/qa/TEST_PLAN.md`](TEST_PLAN.md#5-fase-13--protocolo-executável-de-validação-operacional-no-aveva-pi-vision).
 2. **Escopo das verificações automatizadas do QA Gate:** A aprovação no `validate_export_pre_write` garante invariantes estruturais, semânticos e geométricos definidos no projeto (paridade de inventário/conexões, separação de domínios, caixas vazias, bijeção SVG × manifesto, escala `0.8`, limites de alarme ordenados, ausência de badges PSD/ESD não confirmados e escrita atômica), **sem** substituir revisão de engenharia de processo, matriz Causa & Efeito, estudo HAZOP/LOPA ou certificação formal ISA-101 / IEC 61511.
 3. **Topologia padrão `Unverified`:** Modelos carregados sem confirmação humana explícita ou extraídos via VLM (mesmo com 100% dos tiles bem-sucedidos) iniciam como `TopologyConfidence::Unverified` e exigem ação explícita **Confirmar Topologia**; edições materiais posteriores na revisão invalidam automaticamente essa confirmação até nova revisão.
-4. **Riscos residuais conhecidos:**
+4. **Riscos residuais conhecidos (histórico `v0.11.0`):**
    - Campo `Instrument.decision` permanece como `String` na camada desktop (normalizado na entrada) para compatibilidade de serialização; migração para enum tipado fica planejada em fase futura.
    - Em P&IDs extremamente densos ou com conectividade vetorial não estruturada (importação offline CAD/PDF/OCR sem `ProcessGraph`), o layout depende de revisão manual da associação hidráulica (`AttachmentRef::Unassigned` por padrão).
    - Crates `pid-pdf`, `pid-geom`, `pid-symbols`, `pid-assoc` e `pid-graph` continuam preservados e testados no workspace sem consumo direto pelo binário `pid-desktop`.
+
+---
+
+## 6. Atualização da Auditoria `v0.12.0` (`feat/v012-audit-p1-p2-p3-improvements`)
+
+1. **Itens da auditoria `v0.12.0` implementados (P1 #1–#3, P2 #4–#7, P3 #8–#10):**
+   - Constantes visuais/geométricas centralizadas em `pid_pipeline::design_constants`, alinhamento tipográfico SVG ↔ raster (`DejaVu Sans`) e finalização unificada do Stage 3 (`finalize_layout_plan` com `junction_dots` e `line_hops` compartilhados entre layout plano e topológico).
+   - Retry com backoff exponencial (respeitando `Retry-After`) para falhas transitórias HTTP (`408`/`429`/`5xx`) e rede no extrator VLM (`stage2_extract.rs`), sem nunca reenviar em `401`/`403` e sem vazar credenciais.
+   - Migração de `decision` para enum tipado `ReviewDecision`, persistência atômica de sessão (`session_project.json`) com restauração automática, confirmação ao sair com alterações pendentes, paginação e agrupamento por camada/vínculo na Revisão, comparação lado a lado (`P&ID Original × Experion 4K`) na Prévia e validação ISA-5.1 inline via `pid-isa`.
+2. **Escopo não executado / limitações remanescentes:**
+   - **AVEVA PI Vision (`PIV-01`–`PIV-06`) — `NÃO EXECUTADO`:** homologação em servidor real do AVEVA PI Vision continua pendente fora do ambiente automatizado.
+   - **P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`) — `NÃO EXECUTADO`:** suíte automatizada cobre exclusivamente fixtures sintéticas e modelos oficiais de `templates/`.
+   - **Reconstrução vetorial offline:** crates `pid-pdf`, `pid-geom`, `pid-symbols`, `pid-assoc` e `pid-graph` seguem preservados e testados para evolução futura de conectividade vetorial offline.

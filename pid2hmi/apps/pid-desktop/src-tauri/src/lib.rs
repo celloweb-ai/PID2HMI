@@ -16,7 +16,7 @@ pub mod preview;
 pub mod quality;
 pub mod symbols;
 
-use domain::{AutoAssignOptions, AutoAssignReport, Catalog, Mapping, Project};
+use domain::{AutoAssignOptions, AutoAssignReport, Catalog, Mapping, Project, ReviewDecision};
 use export::{ExportTarget, ALL_TARGETS};
 use pid_tags::{
     default_database_path, export_xlsx, generate_template_xlsx, import_xlsx_bytes,
@@ -40,6 +40,117 @@ pub struct ExperionPreviewDto {
     pub overlay_manifest: pid_pipeline::OverlayManifest,
     pub qa_report: pid_pipeline::ExportValidationReport,
     pub is_golden_demo: bool,
+}
+
+/// Resultado da validação ISA-5.1 inline para edição/inclusão de tags (P3 #10).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IsaTagValidationDto {
+    pub valid: bool,
+    pub normalized: String,
+    pub measured_variable: String,
+    pub function_letters: String,
+    pub suffix: String,
+    /// `"instrument"`, `"alarm_designation"` ou `"invalid"`.
+    pub kind: String,
+    pub warnings: Vec<String>,
+    pub error: Option<String>,
+    pub suggested_function: Option<String>,
+    pub suggested_unit: Option<String>,
+}
+
+/// Valida sintaxe e tabelas ISA-5.1 de uma tag de instrumento de forma síncrona e determinística.
+pub(crate) fn validate_isa_tag_sync(raw: &str, catalog: &Catalog) -> IsaTagValidationDto {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return IsaTagValidationDto {
+            valid: false,
+            normalized: String::new(),
+            measured_variable: String::new(),
+            function_letters: String::new(),
+            suffix: String::new(),
+            kind: "invalid".to_string(),
+            warnings: Vec::new(),
+            error: Some("Informe um tag ISA-5.1 (ex.: PIT-101, FIC-201, XV-301).".to_string()),
+            suggested_function: None,
+            suggested_unit: None,
+        };
+    }
+
+    match pid_isa::parse_tag(trimmed) {
+        Ok(parsed) => {
+            if let Err(err) = pid_isa::validator::validate_tag(&parsed) {
+                return IsaTagValidationDto {
+                    valid: false,
+                    normalized: parsed.full_code(),
+                    measured_variable: parsed.measured_variable,
+                    function_letters: String::new(),
+                    suffix: parsed.suffix,
+                    kind: "invalid".to_string(),
+                    warnings: Vec::new(),
+                    error: Some(err.to_string()),
+                    suggested_function: None,
+                    suggested_unit: None,
+                };
+            }
+            let report = pid_isa::validator::check_tag(&parsed);
+            let kind = match report.kind {
+                pid_isa::validator::TagKind::Instrument => "instrument",
+                pid_isa::validator::TagKind::AlarmDesignation => "alarm_designation",
+            }
+            .to_string();
+            let warnings: Vec<String> = report
+                .warnings
+                .into_iter()
+                .map(|w| match w {
+                    pid_isa::validator::TagWarning::UserChoiceFirstLetter { letter } => format!(
+                        "Primeira letra '{letter}' é de escolha do usuário na ISA-5.1 — confirme o significado."
+                    ),
+                    pid_isa::validator::TagWarning::UserChoiceSucceedingLetter {
+                        letter,
+                        position,
+                    } => format!(
+                        "Letra '{letter}' (pos. {}) é de escolha do usuário na ISA-5.1.",
+                        position + 1
+                    ),
+                    pid_isa::validator::TagWarning::LetterNotAllowedHere { letter, position } => {
+                        format!(
+                            "Letra '{letter}' (pos. {}) fora da tabela padrão ISA-5.1.",
+                            position + 1
+                        )
+                    }
+                })
+                .collect();
+            let normalized = parsed.full_code();
+            let function_letters = parsed.function_letters();
+            let suggested_function = domain::infer_isa_hmi_function(&normalized);
+            let suggested_unit = domain::infer_isa_default_unit(&normalized, catalog);
+
+            IsaTagValidationDto {
+                valid: true,
+                normalized,
+                measured_variable: parsed.measured_variable,
+                function_letters,
+                suffix: parsed.suffix,
+                kind,
+                warnings,
+                error: None,
+                suggested_function,
+                suggested_unit,
+            }
+        }
+        Err(err) => IsaTagValidationDto {
+            valid: false,
+            normalized: pid_pipeline::normalize_tag_canonical(trimmed),
+            measured_variable: String::new(),
+            function_letters: String::new(),
+            suffix: String::new(),
+            kind: "invalid".to_string(),
+            warnings: Vec::new(),
+            error: Some(err.to_string()),
+            suggested_function: None,
+            suggested_unit: None,
+        },
+    }
 }
 
 struct PendingXlsx {
@@ -144,6 +255,9 @@ struct BackendState {
     expand_registry_multiple: bool,
     tag_db: TagDatabase,
     tag_db_path: PathBuf,
+    session_path: PathBuf,
+    has_unsaved_changes: bool,
+    session_restored: bool,
     pending_xlsx: Option<PendingXlsx>,
     last_import_report: Option<ImportReportDto>,
     experion_model: Option<pid_pipeline::HmiModel>,
@@ -157,7 +271,8 @@ impl BackendState {
     fn new() -> Self {
         let tag_db_path = default_database_path();
         let tag_db = load_database(&tag_db_path).unwrap_or_default();
-        Self {
+        let session_path = domain::default_session_path();
+        let mut state = Self {
             project: Project::default(),
             previous_project: None,
             source_backdrop: SourceBackdrop::default(),
@@ -174,6 +289,9 @@ impl BackendState {
             expand_registry_multiple: false,
             tag_db,
             tag_db_path,
+            session_path: session_path.clone(),
+            has_unsaved_changes: false,
+            session_restored: false,
             pending_xlsx: None,
             last_import_report: None,
             experion_model: None,
@@ -184,7 +302,62 @@ impl BackendState {
                 "PID2HMI pronto (catálogo industrial ISA-5.1 + pipeline Experion 4K ativos)."
                     .to_string(),
             ],
+        };
+
+        if let Some(restored) = domain::load_session_from_path(&session_path) {
+            let tag_count = restored.project.instruments.len();
+            state.project = restored.project;
+            state.experion_model = restored.experion_model;
+            state.registry = restored.registry;
+            if restored.catalog.validate().is_ok() {
+                state.catalog = restored.catalog;
+            }
+            state.auto_assign_on_import = restored.auto_assign_on_import;
+            state.allow_isa_heuristic = restored.allow_isa_heuristic;
+            state.auto_accept_resolved = restored.auto_accept_resolved;
+            state.expand_registry_multiple = restored.expand_registry_multiple;
+            state.last_source_path = restored
+                .last_source_path
+                .map(PathBuf::from)
+                .filter(|p| p.exists());
+            state.session_restored = true;
+            state.has_unsaved_changes = false;
+            state.log(format!(
+                "Sessão anterior restaurada automaticamente ({tag_count} tags)."
+            ));
         }
+        state
+    }
+
+    fn to_persisted_session(&self) -> domain::PersistedSession {
+        domain::PersistedSession {
+            schema_version: domain::SESSION_SCHEMA_VERSION,
+            project: self.project.clone(),
+            experion_model: self.experion_model.clone(),
+            registry: self.registry.clone(),
+            catalog: self.catalog.clone(),
+            auto_assign_on_import: self.auto_assign_on_import,
+            allow_isa_heuristic: self.allow_isa_heuristic,
+            auto_accept_resolved: self.auto_accept_resolved,
+            expand_registry_multiple: self.expand_registry_multiple,
+            last_source_path: self
+                .last_source_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+        }
+    }
+
+    fn mark_dirty_and_autosave(&mut self) {
+        self.has_unsaved_changes = true;
+        let session = self.to_persisted_session();
+        let _ = domain::save_session_to_path(&self.session_path, &session);
+    }
+
+    fn mark_clean_and_save(&mut self) -> Result<(), String> {
+        let session = self.to_persisted_session();
+        domain::save_session_to_path(&self.session_path, &session)?;
+        self.has_unsaved_changes = false;
+        Ok(())
     }
 
     fn log(&mut self, msg: impl Into<String>) {
@@ -233,7 +406,7 @@ impl BackendState {
         self.experion_model = None;
         self.last_source_path = source_path;
         self.source_revision = self.source_revision.saturating_add(1);
-        if self.auto_assign_on_import && !raw.instruments.is_empty() {
+        let report = if self.auto_assign_on_import && !raw.instruments.is_empty() {
             let options = self.auto_assign_options();
             let (assigned, report) = domain::auto_assign_hmi_and_units(
                 &raw,
@@ -249,7 +422,10 @@ impl BackendState {
             self.project = raw;
             self.last_auto_assign = None;
             None
-        }
+        };
+        self.session_restored = false;
+        self.mark_dirty_and_autosave();
+        report
     }
 
     fn invalidate_topology_confirmation(&mut self, reason: &str) {
@@ -285,6 +461,8 @@ impl BackendState {
             project: self.project.clone(),
             can_undo: self.previous_project.is_some(),
             has_experion_model: self.experion_model.is_some(),
+            has_unsaved_changes: self.has_unsaved_changes,
+            session_restored: self.session_restored,
             topology_confidence,
             topology_verification,
             resolved_export_stem,
@@ -328,6 +506,8 @@ pub struct AppSnapshot {
     pub project: Project,
     pub can_undo: bool,
     pub has_experion_model: bool,
+    pub has_unsaved_changes: bool,
+    pub session_restored: bool,
     pub topology_confidence: pid_pipeline::TopologyConfidence,
     pub topology_verification: pid_pipeline::TopologyVerification,
     pub resolved_export_stem: String,
@@ -413,7 +593,7 @@ pub struct UpdateInstrumentInput {
     pub function: String,
     pub unit: String,
     pub description: String,
-    pub decision: String,
+    pub decision: ReviewDecision,
     /// When `true`, replaces `inst.alarms` using `alarm_ll`/`alarm_l`/`alarm_h`/`alarm_hh` (empty clears alarms).
     #[serde(default)]
     pub update_alarms: bool,
@@ -449,6 +629,46 @@ pub struct AddInstrumentInput {
 #[tauri::command]
 async fn get_state(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
     Ok(state.0.read().await.snapshot())
+}
+
+#[tauri::command]
+async fn save_session(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
+    let mut s = state.0.write().await;
+    s.mark_clean_and_save()?;
+    s.session_restored = false;
+    s.log("Sessão de trabalho salva no disco.");
+    Ok(s.snapshot())
+}
+
+#[tauri::command]
+async fn clear_session(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
+    let mut s = state.0.write().await;
+    s.project = Project::default();
+    s.previous_project = None;
+    s.source_backdrop = SourceBackdrop::default();
+    s.previous_backdrop = None;
+    s.pdf_diagnostics = None;
+    s.previous_pdf_diagnostics = None;
+    s.experion_model = None;
+    s.previous_experion_model = None;
+    s.last_source_path = None;
+    s.previous_source_path = None;
+    s.last_auto_assign = None;
+    s.has_unsaved_changes = false;
+    s.session_restored = false;
+    s.source_revision = s.source_revision.saturating_add(1);
+    let _ = domain::clear_session_at_path(&s.session_path);
+    s.log("Sessão reiniciada.");
+    Ok(s.snapshot())
+}
+
+#[tauri::command]
+async fn validate_isa_tag(
+    raw: String,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<IsaTagValidationDto, String> {
+    let catalog = state.0.read().await.catalog.clone();
+    Ok(validate_isa_tag_sync(&raw, &catalog))
 }
 
 #[tauri::command]
@@ -506,6 +726,7 @@ async fn set_project_name(
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
     s.project.name = name;
+    s.mark_dirty_and_autosave();
     Ok(s.snapshot())
 }
 
@@ -522,6 +743,8 @@ async fn set_auto_assign_settings(
     s.allow_isa_heuristic = allow_isa_heuristic;
     s.auto_accept_resolved = auto_accept_resolved;
     s.expand_registry_multiple = expand_registry_multiple;
+    let session = s.to_persisted_session();
+    let _ = domain::save_session_to_path(&s.session_path, &session);
     Ok(s.snapshot())
 }
 
@@ -1014,7 +1237,7 @@ pub(crate) fn project_from_hmi_model(
             description,
             alarms,
             assignment_source: source_tag.to_string(),
-            decision: "accepted".to_string(),
+            decision: ReviewDecision::Accepted,
             layer: if eff_safety.is_confirmed_shutdown() {
                 "SIS_PSD".to_string()
             } else {
@@ -1036,7 +1259,7 @@ pub(crate) fn project_from_hmi_model(
             description: v.line_ref.clone(),
             alarms: None,
             assignment_source: source_tag.to_string(),
-            decision: "accepted".to_string(),
+            decision: ReviewDecision::Accepted,
             layer: "VALVES".to_string(),
             handle: format!("MDL-V-{idx}"),
             x: Some(200.0 + (idx as f64) * 75.0),
@@ -1079,6 +1302,8 @@ async fn load_hmi_model_into_state(
     s.pdf_diagnostics = None;
     s.last_source_path = None;
     s.source_revision = s.source_revision.saturating_add(1);
+    s.session_restored = false;
+    s.mark_dirty_and_autosave();
     s.log(format!(
         "Modelo sinótico Experion '{primary}' carregado ({inst_count} instrumentos, {valve_count} válvulas, {conn_count} conectores)."
     ));
@@ -1136,6 +1361,7 @@ async fn undo_last_import(state: tauri::State<'_, ManagedState>) -> Result<AppSn
             s.last_source_path = prev_src;
         }
         s.last_auto_assign = None;
+        s.mark_dirty_and_autosave();
         s.log("Última alteração de projeto desfeita.");
     }
     Ok(s.snapshot())
@@ -1165,6 +1391,7 @@ async fn run_auto_assign(state: tauri::State<'_, ManagedState>) -> Result<AppSna
     s.project.review_initialized = true;
     s.invalidate_topology_confirmation("Atribuição automática alterou os tags do projeto");
     s.last_auto_assign = Some(report);
+    s.mark_dirty_and_autosave();
     Ok(s.snapshot())
 }
 
@@ -1177,6 +1404,7 @@ async fn run_registry_mapping(
     s.project = domain::enrich(&s.project, &s.registry, s.expand_registry_multiple);
     s.project.review_initialized = true;
     s.invalidate_topology_confirmation("Mapeamento do Registro HMI alterou os tags do projeto");
+    s.mark_dirty_and_autosave();
     s.log("Mapeamento do Registro HMI aplicado ao projeto.");
     Ok(s.snapshot())
 }
@@ -1185,7 +1413,7 @@ pub(crate) fn apply_instrument_update(
     project: &mut Project,
     catalog: &Catalog,
     input: &UpdateInstrumentInput,
-) -> Result<(String, String), String> {
+) -> Result<(String, ReviewDecision), String> {
     let Some(inst) = project.instruments.get_mut(input.index) else {
         return Err("Instrumento não encontrado.".into());
     };
@@ -1236,15 +1464,11 @@ pub(crate) fn apply_instrument_update(
     if let Some(next_attached) = &input.attached_to {
         inst.attached_to = next_attached.clone();
     }
-    inst.decision = match input.decision.as_str() {
-        "accepted" => "accepted".into(),
-        "rejected" => "rejected".into(),
-        _ => "pending".into(),
-    };
+    inst.decision = input.decision;
     if changed_assignment {
         inst.assignment_source = "manual".into();
     }
-    let res = (inst.tag.clone(), inst.decision.clone());
+    let res = (inst.tag.clone(), inst.decision);
     project.review_initialized = true;
     Ok(res)
 }
@@ -1252,17 +1476,13 @@ pub(crate) fn apply_instrument_update(
 pub(crate) fn apply_bulk_decision(
     project: &mut Project,
     indices: &[usize],
-    decision: &str,
-) -> (usize, &'static str) {
-    let normalized = match decision {
-        "accepted" => "accepted",
-        "rejected" => "rejected",
-        _ => "pending",
-    };
+    decision: impl Into<ReviewDecision>,
+) -> (usize, ReviewDecision) {
+    let normalized = decision.into();
     let mut count = 0usize;
     for &idx in indices {
         if let Some(inst) = project.instruments.get_mut(idx) {
-            inst.decision = normalized.to_string();
+            inst.decision = normalized;
             count += 1;
         }
     }
@@ -1300,6 +1520,7 @@ async fn update_instrument(
     let catalog = s.catalog.clone();
     let (tag, dec) = apply_instrument_update(&mut s.project, &catalog, &input)?;
     s.invalidate_topology_confirmation(&format!("Tag {tag} editado na revisão"));
+    s.mark_dirty_and_autosave();
     s.log(format!("Instrumento {tag} atualizado ({dec})."));
     Ok(s.snapshot())
 }
@@ -1342,7 +1563,7 @@ async fn add_instrument(
         description: input.description.trim().to_string(),
         alarms: None,
         assignment_source: "manual".to_string(),
-        decision: "accepted".to_string(),
+        decision: ReviewDecision::Accepted,
         layer,
         handle: format!("MAN-{idx}"),
         x: None,
@@ -1353,6 +1574,7 @@ async fn add_instrument(
     });
     s.project.review_initialized = true;
     s.invalidate_topology_confirmation(&format!("Tag manual {tag} adicionado"));
+    s.mark_dirty_and_autosave();
     s.log(format!("Tag {tag} adicionado manualmente ao projeto."));
     Ok(s.snapshot())
 }
@@ -1360,13 +1582,14 @@ async fn add_instrument(
 #[tauri::command]
 async fn bulk_set_decision(
     indices: Vec<usize>,
-    decision: String,
+    decision: ReviewDecision,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    let (count, normalized) = apply_bulk_decision(&mut s.project, &indices, &decision);
+    let (count, normalized) = apply_bulk_decision(&mut s.project, &indices, decision);
     if count > 0 {
         s.invalidate_topology_confirmation("Decisão em lote alterou escopo do projeto");
+        s.mark_dirty_and_autosave();
     }
     s.log(format!(
         "Decisão em lote aplicada: {count} tag(s) marcados como '{normalized}'."
@@ -1384,6 +1607,7 @@ async fn bulk_set_safety(
     let count = apply_bulk_safety(&mut s.project, &indices, &safety);
     if count > 0 {
         s.invalidate_topology_confirmation("Classificação de segurança alterada em lote");
+        s.mark_dirty_and_autosave();
     }
     s.log(format!(
         "Classificação de segurança aplicada em lote a {count} tag(s) ({:?}).",
@@ -1408,6 +1632,7 @@ async fn confirm_topology(
     if let Some(ref mut model) = s.experion_model {
         model.confirm_topology(note.clone());
     }
+    s.mark_dirty_and_autosave();
     s.log("Topologia confirmada explicitamente pelo revisor de engenharia.");
     Ok(s.snapshot())
 }
@@ -1430,6 +1655,7 @@ async fn load_registry_from_path_inner(
     let count = rows.len();
     let mut s = state.0.write().await;
     s.registry = rows;
+    s.mark_dirty_and_autosave();
     s.log(format!("Registro HMI CSV carregado ({count} linhas)."));
     Ok(s.snapshot())
 }
@@ -1466,6 +1692,7 @@ async fn load_units_from_path_inner(
     let count = catalog.units.len();
     let mut s = state.0.write().await;
     s.catalog = catalog;
+    s.mark_dirty_and_autosave();
     s.log(format!(
         "Catálogo de unidades substituído ({count} unidades canônicas)."
     ));
@@ -1500,6 +1727,7 @@ async fn export_project(
     let result = export::export_via_dialog(project, target, accepted_only, experion_model).await?;
     if let Some(summary) = &result {
         let mut s = state.0.write().await;
+        let _ = s.mark_clean_and_save();
         s.log(format!("Exportado: {summary}"));
     }
     Ok(result)
@@ -1779,6 +2007,7 @@ async fn export_experion_pipeline_zip(
             s.project = synced_project;
             s.experion_model = Some(output.model);
         }
+        let _ = s.mark_clean_and_save();
         s.log(format!("Pipeline Experion 4K exportado: {summary}"));
     }
     Ok(Some(summary))
@@ -2012,6 +2241,7 @@ async fn enrich_project_from_db(
     s.project = enriched;
     s.project.review_initialized = true;
     s.invalidate_topology_confirmation("Projeto enriquecido a partir da Base de Tags");
+    s.mark_dirty_and_autosave();
     s.log(format!(
         "Projeto enriquecido com a Base de Tags ({matched} tag(s) atualizados)."
     ));
@@ -2035,6 +2265,8 @@ async fn generate_screen_from_tags(
     s.pdf_diagnostics = None;
     s.source_revision = s.source_revision.saturating_add(1);
     s.last_auto_assign = None;
+    s.session_restored = false;
+    s.mark_dirty_and_autosave();
     if omitted > 0 {
         s.log(format!(
             "ATENÇÃO: Tela normalizada gerada com limite de {MAX_TAGS_PER_GENERATED_SCREEN} tags ({count} incluídos, {omitted} omitido(s))."
@@ -2093,6 +2325,7 @@ fn apply_augmented_project(
     }
     let total = state.project.instruments.len();
     if added > 0 {
+        state.mark_dirty_and_autosave();
         state.log(format!(
             "{engine_label}: +{added} tag(s) recuperado(s) ({total} no total · {source_words} palavras analisadas)."
         ));
@@ -2237,6 +2470,9 @@ pub fn run() {
         .manage(ManagedState::new())
         .invoke_handler(tauri::generate_handler![
             get_state,
+            save_session,
+            clear_session,
+            validate_isa_tag,
             get_source_preview,
             get_static_metadata,
             set_project_name,

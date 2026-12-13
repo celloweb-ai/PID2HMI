@@ -575,7 +575,7 @@ fn emit(
             description: String::new(),
             alarms: None,
             assignment_source: String::new(),
-            decision: "pending".into(),
+            decision: crate::domain::ReviewDecision::Pending,
             layer: format!("PDF page {} — pt, top-left", s.page),
             handle: String::new(),
             x: Some(s.bbox[0]),

@@ -5,22 +5,25 @@
 //! manifolds, isolated utility headers (`IA`), instrument faceplate strips, T-junction dots, and
 //! non-connecting line hops strictly from [`ProcessGraph`].
 
+pub use crate::design_constants::ROUTE_CLEARANCE_PX;
+use crate::design_constants::{
+    FEED_COL_COMMON_W, FEED_COL_GAP, FEED_COL_UTILITY_W, PROCESS_TOP_NO_RELIEF_OFFSET,
+    RELIEF_BAND_H, RELIEF_BAND_TOP_OFFSET, RELIEF_LINE_OFFSET, RELIEF_TO_PROCESS_GAP,
+    SPECS_TO_PROCESS_GAP,
+};
 use crate::ir::{
     AttachmentRef, ConnectorDirection, EquipmentKind, EquipmentNode, FlowElementNode, HmiModel,
     InstrumentNode, LaneHint, OffPageConnector, PipeClass, ValveKind, ValveNode, ZoneHint,
 };
 use crate::process_graph::{EdgeDomain, GraphNode, NodeSubtype, ProcessGraph, TopologyKind};
 use crate::stage3_layout::{
-    build_placed_valve_ex, estimate_text_width, route_manhattan, text_rect, LayoutPlan,
-    PlacedBranchAnchor, PlacedConnector, PlacedEquipment, PlacedFloatingLabel as FloatingLabel,
-    PlacedFlowElement, PlacedInstrument, PlacedValve, Rect, RoutedPipe as PlacedPipe, RoutedSignal,
-    SpecsPanelLayout, ZoneBox, CANVAS_H, CANVAS_W, DATA_BOX_H, DATA_BOX_W, HEADER_H, OUTER_MARGIN,
+    build_placed_valve_ex, estimate_text_width, finalize_layout_plan, route_manhattan, text_rect,
+    LayoutPlan, PlacedBranchAnchor, PlacedConnector, PlacedEquipment,
+    PlacedFloatingLabel as FloatingLabel, PlacedFlowElement, PlacedInstrument, PlacedValve, Rect,
+    RoutedPipe as PlacedPipe, RoutedSignal, SpecsPanelLayout, ZoneBox, CANVAS_H, CANVAS_W,
+    DATA_BOX_H, DATA_BOX_W, HEADER_H, OUTER_MARGIN,
 };
 use std::collections::{HashMap, HashSet};
-
-/// Minimum orthogonal clearance (px) enforced between utility/signal routing corridors
-/// and zone borders, zone header title bars, and non-target instrument faceplates.
-pub const ROUTE_CLEARANCE_PX: f64 = 16.0;
 
 fn allocate_unique_sheet_ref(preferred: &str, used: &mut HashSet<String>) -> String {
     let base = preferred.trim().to_ascii_uppercase();
@@ -55,14 +58,14 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
     let has_common_source = !analysis.common_sources.is_empty();
     let has_utility = !analysis.utilities.is_empty();
 
-    // Vertical band allocation
-    let relief_top = HEADER_H + 22.0; // 126
-    let relief_h = 118.0; // 126..244
-    let y_relief = relief_top + 72.0; // 198
+    // Vertical band allocation (from design_constants.rs)
+    let relief_top = HEADER_H + RELIEF_BAND_TOP_OFFSET; // 126
+    let relief_h = RELIEF_BAND_H; // 126..244
+    let y_relief = relief_top + RELIEF_LINE_OFFSET; // 198
     let proc_top = if has_relief {
-        relief_top + relief_h + 18.0 // 258
+        relief_top + relief_h + RELIEF_TO_PROCESS_GAP // 258
     } else {
-        HEADER_H + 24.0 // 128
+        HEADER_H + PROCESS_TOP_NO_RELIEF_OFFSET // 128
     };
     let specs_h = if has_specs {
         (58.0 + (model.design_specs.len().min(6) as f64) * 30.0).clamp(165.0, 218.0)
@@ -70,20 +73,20 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         0.0
     };
     let proc_bot = if has_specs {
-        CANVAS_H - OUTER_MARGIN - specs_h - 18.0
+        CANVAS_H - OUTER_MARGIN - specs_h - SPECS_TO_PROCESS_GAP
     } else {
         CANVAS_H - OUTER_MARGIN
     };
 
     // Horizontal column allocation (34px vertical utility gutter guarantees >= 16px clearance on both sides!)
     let feed_col_w = if has_common_source {
-        360.0
+        FEED_COL_COMMON_W
     } else if has_utility {
-        310.0
+        FEED_COL_UTILITY_W
     } else {
         0.0
     };
-    let feed_col_gap = 34.0;
+    let feed_col_gap = FEED_COL_GAP;
     let train_zone_x = if feed_col_w > 0.0 {
         OUTER_MARGIN + feed_col_w + feed_col_gap
     } else {
@@ -2073,10 +2076,8 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         &zones,
     );
 
-    // 16. Detect orthogonal non-connecting pipe crossings (`line_hops`) automatically!
-    let line_hops = compute_non_connecting_hops(&pipes, &junction_dots);
-
-    LayoutPlan {
+    // 16. Unified Stage 3 post-processing (`line_hops` & junction consistency)
+    let mut plan = LayoutPlan {
         model: model.clone(),
         zones,
         equipment,
@@ -2089,11 +2090,13 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         signals,
         specs_panel,
         junction_dots,
-        line_hops,
+        line_hops: Vec::new(),
         node_positions: node_pos,
         is_topology_driven: true,
         branch_anchors,
-    }
+    };
+    finalize_layout_plan(&mut plan);
+    plan
 }
 
 /// Orientation-aware label placement for vertical valves (in bypass loops and crossovers).
@@ -2415,49 +2418,4 @@ fn place_inline_node(
         node_out_port.insert(n.id.clone(), (cx, cy));
         node_relief_port.insert(n.id.clone(), (cx, cy));
     }
-}
-
-/// Finds orthogonal interior crossings between horizontal and vertical pipe segments
-/// that are NOT real T-junctions so the renderer can draw crisp line hops/gaps.
-fn compute_non_connecting_hops(
-    pipes: &[PlacedPipe],
-    junction_dots: &[(f64, f64)],
-) -> Vec<(f64, f64)> {
-    let mut h_segs: Vec<(usize, f64, f64, f64)> = Vec::new(); // (pipe_idx, x1, x2, y)
-    let mut v_segs: Vec<(usize, f64, f64, f64)> = Vec::new(); // (pipe_idx, x, y1, y2)
-
-    for (pi, pipe) in pipes.iter().enumerate() {
-        for win in pipe.points.windows(2) {
-            let (x1, y1) = win[0];
-            let (x2, y2) = win[1];
-            if (y1 - y2).abs() < 1.0 && (x2 - x1).abs() > 12.0 {
-                h_segs.push((pi, x1.min(x2), x1.max(x2), y1));
-            } else if (x1 - x2).abs() < 1.0 && (y2 - y1).abs() > 12.0 {
-                v_segs.push((pi, x1, y1.min(y2), y1.max(y2)));
-            }
-        }
-    }
-
-    let mut hops = Vec::new();
-    for &(hp, hx1, hx2, hy) in &h_segs {
-        for &(vp, vx, vy1, vy2) in &v_segs {
-            if hp == vp {
-                continue;
-            }
-            // Strictly interior to BOTH segments (not an endpoint/T-junction)
-            if vx > hx1 + 10.0 && vx < hx2 - 10.0 && hy > vy1 + 10.0 && hy < vy2 - 10.0 {
-                let is_dot = junction_dots
-                    .iter()
-                    .any(|&(dx, dy)| (dx - vx).abs() < 8.0 && (dy - hy).abs() < 8.0);
-                if !is_dot
-                    && !hops.iter().any(|&(ox, oy): &(f64, f64)| {
-                        (ox - vx).abs() < 6.0 && (oy - hy).abs() < 6.0
-                    })
-                {
-                    hops.push((vx, hy));
-                }
-            }
-        }
-    }
-    hops
 }

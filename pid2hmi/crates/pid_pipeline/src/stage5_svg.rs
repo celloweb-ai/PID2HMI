@@ -16,10 +16,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use thiserror::Error;
 
-pub const FONT_STACK: &str = "Segoe UI, DejaVu Sans, Arial, Helvetica, sans-serif";
-
-/// AVEVA PI Vision recommends keeping imported static SVG backgrounds strictly under 2 MB.
-pub const MAX_PI_VISION_SVG_BYTES: usize = 2 * 1024 * 1024;
+pub use crate::design_constants::{FONT_STACK, MAX_PI_VISION_SVG_BYTES};
 
 pub const REQUIRED_LAYERS: [&str; 9] = [
     "layer-bg",

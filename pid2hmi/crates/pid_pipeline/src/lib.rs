@@ -8,6 +8,7 @@
 //! 5. [`stage5_svg`] — 9-layer Experion PKS SVG generator with 2.5D metallic gradients, XML/2 MB validation & `OverlayManifest`
 //! 6. [`stage6_export`] — Pure-Rust `resvg`/`tiny-skia` RGB8 PNG & JPG (`3840×2160` & `3072×1806`) + AVEVA PI Vision ZIP
 
+pub mod design_constants;
 pub mod ir;
 pub mod process_graph;
 pub mod qa_gate;
@@ -20,6 +21,10 @@ pub mod stage4_collision;
 pub mod stage5_svg;
 pub mod stage6_export;
 
+pub use design_constants::{
+    ASM_SILVER_HEX, EMPTY_SLOT_FILL_HEX, FONT_STACK, PI_VISION_SCALE, PRIMARY_FONT_FAMILY,
+    ROUTE_CLEARANCE_PX,
+};
 pub use ir::{
     classify_pipe_class, extract_isa_parts, model_from_simple_instruments, normalize_tag_canonical,
     sample_process_pump_model, suggest_safety_heuristic, AttachmentRef, DisplayMetadata,
@@ -49,8 +54,11 @@ pub use stage2_extract::{
     sanitize_error_text, sanitize_url_for_log, validate_vlm_endpoint, ExtractError,
     ExtractionAudit, VlmConfig,
 };
-pub use stage3_layout::{compute_layout, LayoutPlan, PlacedBranchAnchor, Rect};
-pub use stage3_topology_layout::{compute_topology_layout, ROUTE_CLEARANCE_PX};
+pub use stage3_layout::{
+    compute_layout, compute_non_connecting_hops, detect_t_junction_dots, finalize_layout_plan,
+    LayoutPlan, PlacedBranchAnchor, Rect,
+};
+pub use stage3_topology_layout::compute_topology_layout;
 pub use stage4_collision::{resolve_collisions, LayoutAudit, OverlapWarning};
 pub use stage5_svg::{
     render_experion_4k_svg, validate_svg_xml, OverlayBox, OverlayKind, OverlayManifest, SvgError,

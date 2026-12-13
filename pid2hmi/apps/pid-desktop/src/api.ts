@@ -6,8 +6,10 @@ import type {
   ExperionPreviewDto,
   ExportTarget,
   ExternalPdfPageInput,
+  IsaTagValidationDto,
   PdfAugmentResult,
   PdfOcrTileInput,
+  ReviewDecision,
   SafetyClassification,
   SmartImportResult,
   SourcePreviewPayload,
@@ -39,6 +41,9 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 
 export const api = {
   getState: () => call<AppSnapshot>("get_state"),
+  saveSession: () => call<AppSnapshot>("save_session"),
+  clearSession: () => call<AppSnapshot>("clear_session"),
+  validateIsaTag: (raw: string) => call<IsaTagValidationDto>("validate_isa_tag", { raw }),
   getSourcePreview: () => call<SourcePreviewPayload>("get_source_preview"),
   getStaticMetadata: () => call<StaticMetadata>("get_static_metadata"),
   setProjectName: (name: string) => call<AppSnapshot>("set_project_name", { name }),
@@ -63,7 +68,7 @@ export const api = {
     call<AppSnapshot>("add_instrument", { input }),
   updateInstrument: (input: UpdateInstrumentInput) =>
     call<AppSnapshot>("update_instrument", { input }),
-  bulkSetDecision: (indices: number[], decision: string) =>
+  bulkSetDecision: (indices: number[], decision: ReviewDecision) =>
     call<AppSnapshot>("bulk_set_decision", { indices, decision }),
   bulkSetSafety: (indices: number[], safety: SafetyClassification) =>
     call<AppSnapshot>("bulk_set_safety", { indices, safety }),

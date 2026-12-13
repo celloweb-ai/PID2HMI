@@ -417,7 +417,7 @@ pub fn export_fuxa_svg_widget(
     bg.push_attribute(("y", "0"));
     bg.push_attribute(("width", "3840"));
     bg.push_attribute(("height", "2160"));
-    bg.push_attribute(("fill", "#C0C0C0"));
+    bg.push_attribute(("fill", crate::design_constants::ASM_SILVER_HEX));
     writer.write_event(Event::Empty(bg)).map_err(map_xml_err)?;
 
     // Dynamic slots group
@@ -459,7 +459,7 @@ pub fn export_fuxa_svg_widget(
         rect.push_attribute(("y", y_s.as_str()));
         rect.push_attribute(("width", w_s.as_str()));
         rect.push_attribute(("height", h_s.as_str()));
-        rect.push_attribute(("fill", "#F2F4F6"));
+        rect.push_attribute(("fill", crate::design_constants::EMPTY_SLOT_FILL_HEX));
         rect.push_attribute(("stroke", "#46505A"));
         rect.push_attribute(("stroke-width", "2"));
         writer
@@ -473,7 +473,7 @@ pub fn export_fuxa_svg_widget(
         txt.push_attribute(("x", tx.as_str()));
         txt.push_attribute(("y", ty.as_str()));
         txt.push_attribute(("text-anchor", "middle"));
-        txt.push_attribute(("font-family", "DejaVu Sans, Arial, sans-serif"));
+        txt.push_attribute(("font-family", crate::design_constants::FONT_STACK));
         txt.push_attribute(("font-size", "18"));
         txt.push_attribute(("fill", "#1F2933"));
         writer.write_event(Event::Start(txt)).map_err(map_xml_err)?;

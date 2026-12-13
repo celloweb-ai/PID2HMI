@@ -190,7 +190,9 @@ jobs:
           } | Set-Content -Path "$out/SHA256SUMS.txt" -Encoding ASCII
           Get-Content "$out/SHA256SUMS.txt"
 
-      - name: Upload Windows Tauri installers & portable bundle
+      - name: Upload Windows Tauri installers & portable bundle (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: pid2hmi-tauri-windows-x64-installers
@@ -198,7 +200,9 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-      - name: Upload Windows Tauri portable ZIP artifact
+      - name: Upload Windows Tauri portable ZIP artifact (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: pid2hmi-tauri-windows-x64-portable

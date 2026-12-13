@@ -1,22 +1,31 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   CheckCheck,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FileUp,
+  Layers,
   Plus,
   Save,
   Search,
   Sparkles,
   X,
 } from "lucide-react";
+import { api, isTauriRuntime } from "../api";
 import {
   formatAlarmLimit,
   type ActiveNav,
   type AddInstrumentInput,
   type AppSnapshot,
   type AttachmentRef,
+  type IsaTagValidationDto,
+  type ReviewDecision,
   type SafetyClassification,
   type SafetyFunction,
   type UpdateInstrumentInput,
@@ -58,13 +67,69 @@ function attachmentFromKey(k: string): AttachmentRef {
   return UNASSIGNED_ATTACH;
 }
 
+function attachmentGroupLabel(a: AttachmentRef | undefined, lang: Lang): string {
+  const k = attachmentKey(a);
+  switch (k) {
+    case "unassigned":
+      return tr(lang, "Não associado / pendente", "Unassigned / pending");
+    case "main_suction":
+      return tr(lang, "Sucção principal", "Main suction");
+    case "main_discharge":
+      return tr(lang, "Descarga principal", "Main discharge");
+    case "recycle_line":
+      return tr(lang, "Linha de reciclo", "Recycle line");
+    case "flare_line":
+      return tr(lang, "Linha de alívio / flare", "Relief / flare line");
+    default:
+      return k;
+  }
+}
+
+function fallbackValidateIsaTag(raw: string): IsaTagValidationDto {
+  const trimmed = raw.trim().toUpperCase();
+  const m = trimmed.match(/^([A-Z])([A-Z]{0,4})[- ]?(\d+[A-Z0-9-]*)$/);
+  if (!m) {
+    return {
+      valid: false,
+      normalized: trimmed,
+      measured_variable: "",
+      function_letters: "",
+      suffix: "",
+      kind: "invalid",
+      warnings: [],
+      error: "Formato esperado ISA-5.1: letras de função + número de malha (ex.: PIT-101).",
+      suggested_function: null,
+      suggested_unit: null,
+    };
+  }
+  const letters = `${m[1]}${m[2]}`;
+  const isAlarm =
+    letters.length > 2 &&
+    (letters.endsWith("AHH") ||
+      letters.endsWith("ALL") ||
+      letters.endsWith("AH") ||
+      letters.endsWith("AL"));
+  return {
+    valid: true,
+    normalized: `${letters}-${m[3]}`,
+    measured_variable: m[1],
+    function_letters: letters,
+    suffix: m[3],
+    kind: isAlarm ? "alarm_designation" : "instrument",
+    warnings: [],
+    error: null,
+    suggested_function: null,
+    suggested_unit: null,
+  };
+}
+
 interface ReviewStepProps {
   snapshot: AppSnapshot;
   selectedIndex: number | null;
   onSelectIndex: (idx: number | null) => void;
   onAddInstrument: (input: AddInstrumentInput) => Promise<void>;
   onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
-  onBulkDecision: (indices: number[], decision: string) => Promise<void>;
+  onBulkDecision: (indices: number[], decision: ReviewDecision) => Promise<void>;
   onBulkSafety?: (indices: number[], safety: SafetyClassification) => Promise<void>;
   onRunAutoAssign: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
@@ -73,6 +138,7 @@ interface ReviewStepProps {
 }
 
 type StatusFilter = "all" | "pending" | "accepted" | "rejected" | "unmapped";
+type GroupMode = "none" | "layer" | "attachment";
 
 export function ReviewStep({
   snapshot,
@@ -89,8 +155,14 @@ export function ReviewStep({
 }: ReviewStepProps) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [groupBy, setGroupBy] = useState<GroupMode>("none");
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [page, setPage] = useState<number>(1);
   const [addOpen, setAddOpen] = useState(false);
   const [addErr, setAddErr] = useState<string | null>(null);
+  const [addTagValidation, setAddTagValidation] = useState<IsaTagValidationDto | null>(null);
+  const [editFnValidation, setEditFnValidation] = useState<IsaTagValidationDto | null>(null);
   const [addForm, setAddForm] = useState<AddInstrumentInput>({
     tag: "",
     function: "",
@@ -112,6 +184,38 @@ export function ReviewStep({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [addOpen]);
 
+  // Debounced live ISA-5.1 validation in Add Tag modal (P3 #10)
+  useEffect(() => {
+    if (!addOpen) {
+      setAddTagValidation(null);
+      return;
+    }
+    const raw = addForm.tag.trim();
+    if (!raw) {
+      setAddTagValidation(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (isTauriRuntime()) {
+        void api
+          .validateIsaTag(raw)
+          .then((res) => {
+            if (!cancelled) setAddTagValidation(res);
+          })
+          .catch(() => {
+            if (!cancelled) setAddTagValidation(fallbackValidateIsaTag(raw));
+          });
+      } else {
+        setAddTagValidation(fallbackValidateIsaTag(raw));
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [addOpen, addForm.tag]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return instruments
@@ -122,18 +226,52 @@ export function ReviewStep({
         if (filter === "rejected" && inst.decision !== "rejected") return false;
         if (filter === "unmapped" && inst.function.trim() !== "") return false;
         if (!q) return true;
-        return `${inst.tag} ${inst.function} ${inst.unit} ${inst.description ?? ""} ${inst.assignment_source ?? ""}`
+        return `${inst.tag} ${inst.function} ${inst.unit} ${inst.description ?? ""} ${inst.assignment_source ?? ""} ${inst.layer}`
           .toLowerCase()
           .includes(q);
       });
   }, [instruments, query, filter]);
 
+  // Reset pagination to page 1 when filters/grouping/pageSize change (P3 #8)
+  useEffect(() => {
+    setPage(1);
+  }, [query, filter, groupBy, pageSize]);
+
+  const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = pageSize === 0 ? 0 : (safePage - 1) * pageSize;
+  const pagedRows = useMemo(
+    () => (pageSize === 0 ? filtered : filtered.slice(pageStart, pageStart + pageSize)),
+    [filtered, pageStart, pageSize]
+  );
+
+  const groupedRows = useMemo(() => {
+    if (groupBy === "none") {
+      return [{ key: "__all__", label: "", rows: pagedRows }];
+    }
+    const buckets = new Map<string, typeof pagedRows>();
+    for (const row of pagedRows) {
+      const label =
+        groupBy === "layer"
+          ? row.inst.layer?.trim() || "DEFAULT"
+          : attachmentGroupLabel(row.inst.attached_to, lang);
+      const list = buckets.get(label);
+      if (list) list.push(row);
+      else buckets.set(label, [row]);
+    }
+    return Array.from(buckets.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([label, rows]) => ({ key: label, label, rows }));
+  }, [pagedRows, groupBy, lang]);
+
   const activeIdx =
     selectedIndex !== null && filtered.some(({ index }) => index === selectedIndex)
       ? selectedIndex
-      : filtered.length > 0
-        ? filtered[0].index
-        : null;
+      : pagedRows.length > 0
+        ? pagedRows[0].index
+        : filtered.length > 0
+          ? filtered[0].index
+          : null;
 
   const activeInst = activeIdx !== null ? instruments[activeIdx] : null;
 
@@ -173,8 +311,37 @@ export function ReviewStep({
     activeInst?.attached_to,
   ]);
 
+  // Debounced live ISA-5.1 validation on edited Function Tag in inspector (P3 #10)
+  useEffect(() => {
+    const raw = editFn.trim();
+    if (!raw || raw.toUpperCase() === "VALVE") {
+      setEditFnValidation(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (isTauriRuntime()) {
+        void api
+          .validateIsaTag(raw)
+          .then((res) => {
+            if (!cancelled) setEditFnValidation(res);
+          })
+          .catch(() => {
+            if (!cancelled) setEditFnValidation(fallbackValidateIsaTag(raw));
+          });
+      } else {
+        setEditFnValidation(fallbackValidateIsaTag(raw));
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [editFn]);
+
   const openAddModal = () => {
     setAddErr(null);
+    setAddTagValidation(null);
     setAddForm({
       tag: "",
       function: "",
@@ -261,6 +428,88 @@ export function ReviewStep({
               />
             </div>
           </div>
+
+          {/* Inline ISA-5.1 Validation Feedback (P3 #10) */}
+          {addTagValidation && (
+            <div
+              style={{
+                backgroundColor: !addTagValidation.valid
+                  ? "var(--hmi-danger-soft)"
+                  : addTagValidation.warnings.length > 0
+                    ? "var(--hmi-warning-soft)"
+                    : "var(--hmi-success-bg)",
+                borderColor: !addTagValidation.valid
+                  ? "var(--hmi-danger)"
+                  : addTagValidation.warnings.length > 0
+                    ? "var(--hmi-warning)"
+                    : "var(--hmi-emerald)",
+                color: !addTagValidation.valid
+                  ? "var(--hmi-danger)"
+                  : addTagValidation.warnings.length > 0
+                    ? "var(--hmi-warning)"
+                    : "var(--hmi-emerald)",
+              }}
+              className="space-y-1 rounded-lg border px-3 py-2 text-[11px]"
+            >
+              <div className="flex items-center gap-1.5 font-semibold">
+                {addTagValidation.valid ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>
+                  {addTagValidation.valid
+                    ? tr(
+                        lang,
+                        `ISA-5.1 OK · ${addTagValidation.normalized} (${addTagValidation.kind === "alarm_designation" ? "Designação de Alarme" : "Instrumento"})`,
+                        `ISA-5.1 OK · ${addTagValidation.normalized} (${addTagValidation.kind === "alarm_designation" ? "Alarm Designation" : "Instrument"})`
+                      )
+                    : addTagValidation.error ||
+                      tr(lang, "Tag fora do padrão ISA-5.1", "Tag does not match ISA-5.1 syntax")}
+                </span>
+              </div>
+              {addTagValidation.warnings.map((w, i) => (
+                <div key={i} className="text-[10.5px] opacity-90">
+                  • {w}
+                </div>
+              ))}
+              {addTagValidation.valid &&
+                (addTagValidation.suggested_function || addTagValidation.suggested_unit) && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {addTagValidation.suggested_function && !addForm.function.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAddForm((f) => ({
+                            ...f,
+                            function: addTagValidation.suggested_function ?? "",
+                          }))
+                        }
+                        className="rounded border border-current/35 px-1.5 py-0.5 font-mono-tech text-[10px] font-bold hover:bg-black/10"
+                      >
+                        + {tr(lang, "Usar função", "Use function")}:{" "}
+                        {addTagValidation.suggested_function}
+                      </button>
+                    )}
+                    {addTagValidation.suggested_unit && !addForm.unit.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAddForm((f) => ({
+                            ...f,
+                            unit: addTagValidation.suggested_unit ?? "",
+                          }))
+                        }
+                        className="rounded border border-current/35 px-1.5 py-0.5 font-mono-tech text-[10px] font-bold hover:bg-black/10"
+                      >
+                        + {tr(lang, "Usar unidade", "Use unit")}:{" "}
+                        {addTagValidation.suggested_unit}
+                      </button>
+                    )}
+                  </div>
+                )}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -424,7 +673,7 @@ export function ReviewStep({
       attachmentKey(editAttach) !== origAttachKey);
 
   const saveEdit = async (
-    decisionOverride?: string,
+    decisionOverride?: ReviewDecision,
     alarmsOverride?: { ll: string; l: string; h: string; hh: string },
     safetyOverride?: SafetyClassification,
     attachOverride?: AttachmentRef
@@ -445,6 +694,10 @@ export function ReviewStep({
       safety: safetyOverride ?? editSafety,
       attached_to: attachOverride ?? editAttach,
     });
+  };
+
+  const toggleGroupCollapse = (key: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   return (
@@ -468,7 +721,7 @@ export function ReviewStep({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={tr(lang, "Buscar tag, função, unidade…", "Search tag, function, unit…")}
-              className="hmi-input h-8 w-60 pl-8 pr-3 text-xs"
+              className="hmi-input h-8 w-56 pl-8 pr-3 text-xs"
             />
           </div>
 
@@ -495,6 +748,23 @@ export function ReviewStep({
               </button>
             ))}
           </div>
+
+          {/* Grouping Mode Selector (P3 #8) */}
+          <label className="inline-flex items-center gap-1.5 text-[11px]">
+            <Layers style={{ color: "var(--hmi-muted)" }} className="h-3.5 w-3.5" />
+            <select
+              aria-label={tr(lang, "Agrupar tags por", "Group tags by")}
+              value={groupBy}
+              onChange={(e) => setGroupBy(e.target.value as GroupMode)}
+              className="hmi-btn h-7 px-2 pr-6 text-[11px]"
+            >
+              <option value="none">{tr(lang, "Lista plana", "Flat list")}</option>
+              <option value="layer">{tr(lang, "Agrupar por Camada", "Group by Layer")}</option>
+              <option value="attachment">
+                {tr(lang, "Agrupar por Vínculo", "Group by Attachment")}
+              </option>
+            </select>
+          </label>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -548,91 +818,198 @@ export function ReviewStep({
 
       {/* Split Master-Detail Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left: Data Table */}
-        <div className="flex-1 overflow-y-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead
-              style={{
-                backgroundColor: "var(--hmi-subtle)",
-                borderBottom: "1px solid var(--hmi-border)",
-              }}
-              className="sticky top-0 z-10"
-            >
-              <tr
-                style={{ color: "var(--hmi-muted)" }}
-                className="text-[11px] font-bold uppercase tracking-wider"
+        {/* Left: Paginated & Groupable Data Table (P3 #8) */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex-1 overflow-y-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead
+                style={{
+                  backgroundColor: "var(--hmi-subtle)",
+                  borderBottom: "1px solid var(--hmi-border)",
+                }}
+                className="sticky top-0 z-10"
               >
-                <th className="px-4 py-2.5">Tag</th>
-                <th className="px-3 py-2.5">{tr(lang, "Função HMI", "HMI Function")}</th>
-                <th className="px-3 py-2.5">{tr(lang, "Unidade", "Unit")}</th>
-                <th className="px-3 py-2.5">{tr(lang, "Origem", "Source")}</th>
-                <th className="px-4 py-2.5 text-right">{tr(lang, "Status", "Status")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map(({ inst, index }) => {
-                const isSelected = index === activeIdx;
-                return (
-                  <tr
-                    key={`${inst.tag}-${index}`}
-                    onClick={() => onSelectIndex(index)}
-                    style={{
-                      backgroundColor: isSelected ? "var(--hmi-hover)" : undefined,
-                      borderBottom: "1px solid var(--hmi-border)",
-                    }}
-                    className="cursor-pointer transition-colors hover:bg-[var(--hmi-subtle)]"
-                  >
-                    <td className="font-mono-tech px-4 py-2.5 font-semibold">{inst.tag}</td>
-                    <td
-                      style={{ color: inst.function ? "var(--hmi-teal)" : "var(--hmi-muted)" }}
-                      className="font-mono-tech px-3 py-2.5 font-medium"
-                    >
-                      {inst.function || "—"}
-                    </td>
-                    <td className="font-mono-tech px-3 py-2.5">
-                      {inst.unit || <span style={{ color: "var(--hmi-muted)" }}>—</span>}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span
-                        style={{
-                          backgroundColor: "var(--hmi-subtle)",
-                          color: "var(--hmi-muted)",
-                        }}
-                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                      >
-                        {sourceLabel(lang, inst.assignment_source)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
-                      <span
-                        style={{
-                          backgroundColor:
-                            inst.decision === "accepted"
-                              ? "var(--hmi-success-bg)"
-                              : inst.decision === "rejected"
-                                ? "var(--hmi-danger-soft)"
-                                : "var(--hmi-warning-soft)",
-                          color:
-                            inst.decision === "accepted"
-                              ? "var(--hmi-emerald)"
-                              : inst.decision === "rejected"
-                                ? "var(--hmi-danger)"
-                                : "var(--hmi-warning)",
-                        }}
-                        className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
-                      >
-                        {decisionLabel(lang, inst.decision)}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                <tr
+                  style={{ color: "var(--hmi-muted)" }}
+                  className="text-[11px] font-bold uppercase tracking-wider"
+                >
+                  <th className="px-4 py-2.5">Tag</th>
+                  <th className="px-3 py-2.5">{tr(lang, "Função HMI", "HMI Function")}</th>
+                  <th className="px-3 py-2.5">{tr(lang, "Unidade", "Unit")}</th>
+                  <th className="px-3 py-2.5">{tr(lang, "Origem", "Source")}</th>
+                  <th className="px-4 py-2.5 text-right">{tr(lang, "Status", "Status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groupedRows.map((group) => {
+                  const isCollapsed = groupBy !== "none" && Boolean(collapsedGroups[group.key]);
+                  return (
+                    <Fragment key={group.key}>
+                      {groupBy !== "none" && (
+                        <tr
+                          onClick={() => toggleGroupCollapse(group.key)}
+                          style={{
+                            backgroundColor: "var(--hmi-subtle)",
+                            borderBottom: "1px solid var(--hmi-border)",
+                          }}
+                          className="cursor-pointer select-none"
+                        >
+                          <td colSpan={5} className="px-4 py-1.5">
+                            <div className="flex items-center justify-between text-[11px] font-bold">
+                              <span className="inline-flex items-center gap-1.5">
+                                {isCollapsed ? (
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                                <span style={{ color: "var(--hmi-text)" }}>{group.label}</span>
+                              </span>
+                              <span
+                                style={{ color: "var(--hmi-muted)" }}
+                                className="font-mono-tech text-[10px]"
+                              >
+                                {group.rows.length} {tr(lang, "tag(s)", "tag(s)")}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      {!isCollapsed &&
+                        group.rows.map(({ inst, index }) => {
+                          const isSelected = index === activeIdx;
+                          return (
+                            <tr
+                              key={`${inst.tag}-${index}`}
+                              onClick={() => onSelectIndex(index)}
+                              style={{
+                                backgroundColor: isSelected ? "var(--hmi-hover)" : undefined,
+                                borderBottom: "1px solid var(--hmi-border)",
+                              }}
+                              className="cursor-pointer transition-colors hover:bg-[var(--hmi-subtle)]"
+                            >
+                              <td className="font-mono-tech px-4 py-2.5 font-semibold">
+                                {inst.tag}
+                              </td>
+                              <td
+                                style={{
+                                  color: inst.function ? "var(--hmi-teal)" : "var(--hmi-muted)",
+                                }}
+                                className="font-mono-tech px-3 py-2.5 font-medium"
+                              >
+                                {inst.function || "—"}
+                              </td>
+                              <td className="font-mono-tech px-3 py-2.5">
+                                {inst.unit || <span style={{ color: "var(--hmi-muted)" }}>—</span>}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <span
+                                  style={{
+                                    backgroundColor: "var(--hmi-subtle)",
+                                    color: "var(--hmi-muted)",
+                                  }}
+                                  className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                                >
+                                  {sourceLabel(lang, inst.assignment_source)}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                <span
+                                  style={{
+                                    backgroundColor:
+                                      inst.decision === "accepted"
+                                        ? "var(--hmi-success-bg)"
+                                        : inst.decision === "rejected"
+                                          ? "var(--hmi-danger-soft)"
+                                          : "var(--hmi-warning-soft)",
+                                    color:
+                                      inst.decision === "accepted"
+                                        ? "var(--hmi-emerald)"
+                                        : inst.decision === "rejected"
+                                          ? "var(--hmi-danger)"
+                                          : "var(--hmi-warning)",
+                                  }}
+                                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                >
+                                  {decisionLabel(lang, inst.decision)}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
 
-          {filtered.length === 0 && (
-            <div style={{ color: "var(--hmi-muted)" }} className="p-10 text-center text-xs">
-              {tr(lang, "Nenhum tag corresponde ao filtro atual.", "No tags match the current filter.")}
+            {filtered.length === 0 && (
+              <div style={{ color: "var(--hmi-muted)" }} className="p-10 text-center text-xs">
+                {tr(lang, "Nenhum tag corresponde ao filtro atual.", "No tags match the current filter.")}
+              </div>
+            )}
+          </div>
+
+          {/* Pagination Bar (P3 #8) */}
+          {filtered.length > 0 && (
+            <div
+              style={{
+                backgroundColor: "var(--hmi-panel)",
+                borderTop: "1px solid var(--hmi-border)",
+              }}
+              className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[11px]"
+            >
+              <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech">
+                {tr(
+                  lang,
+                  `Exibindo ${pageStart + 1}–${pageStart + pagedRows.length} de ${filtered.length} tag(s)`,
+                  `Showing ${pageStart + 1}–${pageStart + pagedRows.length} of ${filtered.length} tag(s)`
+                )}
+              </span>
+
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5">
+                  <span style={{ color: "var(--hmi-muted)" }}>
+                    {tr(lang, "Por página:", "Per page:")}
+                  </span>
+                  <select
+                    aria-label={tr(lang, "Tags por página", "Tags per page")}
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                    className="hmi-btn h-6 px-2 pr-5 text-[11px]"
+                  >
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                    <option value={0}>{tr(lang, "Todos", "All")}</option>
+                  </select>
+                </label>
+
+                {totalPages > 1 && (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="hmi-btn h-6 w-6 justify-center p-0 disabled:opacity-40"
+                      title={tr(lang, "Página anterior", "Previous page")}
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="font-mono-tech px-1.5 font-semibold">
+                      {safePage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="hmi-btn h-6 w-6 justify-center p-0 disabled:opacity-40"
+                      title={tr(lang, "Próxima página", "Next page")}
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -741,6 +1118,38 @@ export function ReviewStep({
                     placeholder="PI-1001-08"
                     className="hmi-input font-mono-tech mt-1 w-full px-3 py-1.5 text-xs"
                   />
+                  {/* Live Inline ISA-5.1 Function Tag Validation (P3 #10) */}
+                  {editFnValidation && (
+                    <div
+                      style={{
+                        color: !editFnValidation.valid
+                          ? "var(--hmi-danger)"
+                          : editFnValidation.warnings.length > 0
+                            ? "var(--hmi-warning)"
+                            : "var(--hmi-emerald)",
+                      }}
+                      className="mt-1 space-y-0.5 text-[10.5px]"
+                    >
+                      <div className="flex items-center gap-1 font-semibold">
+                        {editFnValidation.valid ? (
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                        )}
+                        <span>
+                          {editFnValidation.valid
+                            ? `ISA-5.1 OK · ${editFnValidation.normalized}`
+                            : editFnValidation.error ||
+                              tr(lang, "Sintaxe ISA-5.1 inválida", "Invalid ISA-5.1 syntax")}
+                        </span>
+                      </div>
+                      {editFnValidation.warnings.map((w, i) => (
+                        <div key={i} className="pl-4 opacity-90">
+                          • {w}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div>
