@@ -246,6 +246,8 @@ mod tests {
             unit_canonical: unit.into(),
             description: "demo".into(),
             status: status.into(),
+            safety_class: String::new(),
+            safety_provenance: String::new(),
         }
     }
 

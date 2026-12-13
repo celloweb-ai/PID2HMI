@@ -610,14 +610,20 @@ fn imp_01_to_imp_09_excel_template_decimals_alarms_merge_preservation_and_replac
 fn imp_10_to_imp_16_csv_registry_multi_expansion_units_json_tag_db_and_200_cap() {
     let fixtures = repo_root().join("tests/fixtures/imports");
 
-    // IMP-12: Units catalog alias normalization WITHOUT numeric conversion (bar != barg!)
+    // IMP-12: Units catalog alias normalization WITHOUT numeric conversion (bara != bar != barg, Nm3/h != m3/h, mm/s != mm/s pk)
     let valid_units_raw = std::fs::read_to_string(fixtures.join("M07_units_valid.json")).unwrap();
     let catalog = domain::parse_units_catalog(&valid_units_raw).expect("IMP-12: valid units JSON");
     assert_eq!(catalog.normalize("bar g").as_deref(), Some("barg"));
-    assert_eq!(catalog.normalize("bara").as_deref(), Some("bar"));
+    assert_eq!(catalog.normalize("bara").as_deref(), Some("bara"));
+    assert_eq!(catalog.normalize("bar").as_deref(), Some("bar"));
     assert_ne!(catalog.normalize("bar g"), catalog.normalize("bara"));
+    assert_ne!(catalog.normalize("bara"), catalog.normalize("bar"));
     assert_eq!(catalog.normalize("°C").as_deref(), Some("degC"));
     assert_eq!(catalog.normalize("m³/h").as_deref(), Some("m3/h"));
+    assert_eq!(catalog.normalize("Nm³/h").as_deref(), Some("Nm3/h"));
+    assert_ne!(catalog.normalize("m³/h"), catalog.normalize("Nm³/h"));
+    assert_eq!(catalog.normalize("mm/s p").as_deref(), Some("mm/s pk"));
+    assert_ne!(catalog.normalize("mm/s"), catalog.normalize("mm/s pk"));
 
     // IMP-13: Alias collision across two canonical units rejected
     let bad_units_raw =
@@ -750,21 +756,155 @@ fn imp_10_to_imp_16_csv_registry_multi_expansion_units_json_tag_db_and_200_cap()
         "IMP-15: Struck tag must not be included in default active screen generation"
     );
 
-    // IMP-16: Verify all repo templates in templates/ exist and parse cleanly
+    // IMP-16 (TPL-P01): Parse ALL 6 official templates through the REAL parsers, verify metrology,
+    // CSV safety propagation, legacy 5-column CSV compatibility, and XLSX round-trip!
     let tpl_dir = repo_root().join("templates");
-    for fname in [
-        "registro_hmi_modelo.csv",
-        "catalogo_unidades_modelo.json",
+
+    // 1. Units catalog JSON (real parser + metrology separation)
+    let tpl_units_raw = std::fs::read_to_string(tpl_dir.join("catalogo_unidades_modelo.json"))
+        .expect("read templates/catalogo_unidades_modelo.json");
+    let tpl_catalog = domain::parse_units_catalog(&tpl_units_raw)
+        .expect("parse templates/catalogo_unidades_modelo.json");
+    assert_eq!(tpl_catalog.normalize("bar a").as_deref(), Some("bara"));
+    assert_eq!(tpl_catalog.normalize("bar g").as_deref(), Some("barg"));
+    assert_eq!(tpl_catalog.normalize("bar").as_deref(), Some("bar"));
+    assert_ne!(tpl_catalog.normalize("bara"), tpl_catalog.normalize("bar"));
+    assert_ne!(tpl_catalog.normalize("bara"), tpl_catalog.normalize("barg"));
+    assert_eq!(tpl_catalog.normalize("mm/s p").as_deref(), Some("mm/s pk"));
+    assert_eq!(
+        tpl_catalog.normalize("mm/s RMS").as_deref(),
+        Some("mm/s rms")
+    );
+    assert_eq!(
+        tpl_catalog.normalize("mm/s pk-pk").as_deref(),
+        Some("mm/s p-p")
+    );
+    assert_ne!(
+        tpl_catalog.normalize("mm/s"),
+        tpl_catalog.normalize("mm/s pk")
+    );
+
+    // 2. Registry CSV (real parser + genuine safety propagation + legacy 5-column compatibility)
+    let tpl_csv_raw = std::fs::read_to_string(tpl_dir.join("registro_hmi_modelo.csv"))
+        .expect("read templates/registro_hmi_modelo.csv");
+    let tpl_rows = domain::registry(&tpl_csv_raw, &tpl_catalog)
+        .expect("parse templates/registro_hmi_modelo.csv");
+    assert!(tpl_rows.len() >= 10);
+    let pit_row = tpl_rows
+        .iter()
+        .find(|r| r.tag_no_norm == "PIT-101")
+        .unwrap();
+    assert_eq!(pit_row.safety_class, "alarm+psd");
+    assert_eq!(pit_row.safety_provenance, "source_document");
+    // Blank safety columns remain Unknown/Unverified (never invented!)
+    let xv102_row = tpl_rows.iter().find(|r| r.tag_no_norm == "XV-102").unwrap();
+    assert!(xv102_row.to_safety_classification().is_none());
+
+    // Enrich genuinely consumes CSV safety columns
+    let p_enr = domain::enrich(
+        &Project {
+            name: "CSV Safety Test".into(),
+            instruments: vec![
+                Instrument {
+                    tag: "PIT-101".into(),
+                    decision: "pending".into(),
+                    layer: "INSTRUMENTS".into(),
+                    handle: "1".into(),
+                    ..Default::default()
+                },
+                Instrument {
+                    tag: "XV-102".into(),
+                    decision: "pending".into(),
+                    layer: "VALVES".into(),
+                    handle: "2".into(),
+                    ..Default::default()
+                },
+            ],
+            review_initialized: true,
+        },
+        &tpl_rows,
+        false,
+    );
+    assert!(p_enr.instruments[0].safety.is_confirmed_psd());
+    assert!(!p_enr.instruments[1].safety.is_confirmed_shutdown());
+
+    // Legacy 5-column CSV remains 100% compatible with unknown/unverified safety defaults
+    let legacy_5col = "tag_no_norm,function_tag_norm,unit_canonical,description,status\nPIT-101,PI-101,barg,Legacy row,active\n";
+    let legacy_rows =
+        domain::registry(legacy_5col, &tpl_catalog).expect("legacy 5-column CSV must still parse");
+    assert_eq!(legacy_rows.len(), 1);
+    assert!(legacy_rows[0].to_safety_classification().is_none());
+
+    // Invalid safety_class is rejected clearly
+    let bad_safety_csv = "tag_no_norm,function_tag_norm,unit_canonical,description,status,safety_class,safety_provenance\nPIT-101,PI-101,barg,Bad,active,sil3_auto,source_document\n";
+    assert!(domain::registry(bad_safety_csv, &tpl_catalog).is_err());
+
+    // 3. Experion HmiModel JSON (real parser + blocking QA Gate pass)
+    let tpl_model_raw = std::fs::read_to_string(tpl_dir.join("modelo_sinotico_experion.json"))
+        .expect("read templates/modelo_sinotico_experion.json");
+    let tpl_model: pid_pipeline::HmiModel = serde_json::from_str(&tpl_model_raw)
+        .expect("parse templates/modelo_sinotico_experion.json");
+    let (plan, audit, rendered) =
+        pid_pipeline::render_model_preview_sync(&tpl_model).expect("render template HmiModel");
+    let qa = pid_pipeline::validate_export_pre_write(&tpl_model, &plan, &audit, &rendered);
+    assert!(
+        qa.passed,
+        "template HmiModel must pass QA Gate: {:?}",
+        qa.blocking_violations
+    );
+
+    // 4. TagDatabase JSON (real parser)
+    let tpl_db_raw = std::fs::read_to_string(tpl_dir.join("base_tags_modelo.json"))
+        .expect("read templates/base_tags_modelo.json");
+    let tpl_db: TagDatabase =
+        serde_json::from_str(&tpl_db_raw).expect("parse templates/base_tags_modelo.json");
+    assert!(tpl_db.len() >= 5);
+
+    // 5. Excel .xlsx template (real import + round-trip export & re-import)
+    let tpl_xlsx_bytes = std::fs::read(tpl_dir.join("base_tags_modelo.xlsx"))
+        .expect("read templates/base_tags_modelo.xlsx");
+    let preview = inspect_xlsx_bytes(&tpl_xlsx_bytes, None).expect("inspect template xlsx");
+    assert!(!preview.needs_manual_mapping);
+    let mut xlsx_db = TagDatabase::new();
+    let rep = import_xlsx_bytes(
+        &mut xlsx_db,
+        &tpl_xlsx_bytes,
         "base_tags_modelo.xlsx",
-        "base_tags_modelo.json",
-        "modelo_sinotico_experion.json",
-        "pid_processo_modelo.dxf",
-    ] {
-        assert!(
-            tpl_dir.join(fname).exists(),
-            "IMP-16: missing template file templates/{fname}"
-        );
-    }
+        &ImportOptions {
+            sheet_name: Some(preview.selected_sheet.clone()),
+            mapping: Some(preview.suggested_mapping.clone()),
+            mode: ImportMode::Merge,
+            validation: ValidationConfig::default(),
+            user: Some("qa".into()),
+        },
+    )
+    .expect("import template xlsx");
+    assert_eq!(rep.rejected, 0);
+    assert!(rep.inserted >= 2);
+    let reexported = export_xlsx_bytes(&xlsx_db).expect("round-trip export xlsx");
+    let mut rt_db = TagDatabase::new();
+    let rt_preview = inspect_xlsx_bytes(&reexported, None).expect("inspect round-trip xlsx");
+    let rt_rep = import_xlsx_bytes(
+        &mut rt_db,
+        &reexported,
+        "roundtrip.xlsx",
+        &ImportOptions {
+            sheet_name: Some(rt_preview.selected_sheet),
+            mapping: Some(rt_preview.suggested_mapping),
+            mode: ImportMode::Replace,
+            validation: ValidationConfig::default(),
+            user: Some("qa".into()),
+        },
+    )
+    .expect("re-import round-trip xlsx");
+    assert_eq!(rt_rep.rejected, 0);
+    assert_eq!(rt_db.len(), xlsx_db.len());
+
+    // 6. DXF P&ID template (real parser)
+    let (dxf_proj, _) =
+        domain::parse_cad_file_with_drawing(&tpl_dir.join("pid_processo_modelo.dxf"))
+            .expect("parse templates/pid_processo_modelo.dxf");
+    assert!(dxf_proj.instruments.len() >= 6);
 }
 
 // ============================================================================

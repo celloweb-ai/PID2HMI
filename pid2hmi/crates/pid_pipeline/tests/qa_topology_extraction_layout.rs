@@ -1104,9 +1104,40 @@ fn decode_prohibited_patterns_from_m09() -> Vec<String> {
 
 fn find_prohibited_matches(text: &str, patterns: &[String]) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
+    let tokens: Vec<String> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.' | '/'))
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            t.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
+
     patterns
         .iter()
-        .filter(|pat| lower.contains(pat.as_str()))
+        .filter(|pat| {
+            let p_low = pat.as_str();
+            if lower.contains(p_low) {
+                return true;
+            }
+            let p_cmp: String = p_low
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect();
+            if tokens.iter().any(|t| t == &p_cmp) {
+                return true;
+            }
+            if p_cmp.len() >= 8
+                && tokens
+                    .windows(2)
+                    .any(|w| format!("{}{}", w[0], w[1]) == p_cmp)
+            {
+                return true;
+            }
+            false
+        })
         .cloned()
         .collect()
 }
@@ -1137,13 +1168,21 @@ fn neu_01_to_neu_04_neutrality_self_test_and_full_distributed_scan() {
     let patterns = decode_prohibited_patterns_from_m09();
     assert_eq!(patterns.len(), 4);
 
-    // Self-test positive detection on dynamically assembled synthetic tokens
+    // Self-test positive detection on dynamically assembled synthetic tokens & separator variants
     for pat in &patterns {
         let synthetic_hit = format!("HEADER {} FOOTER", pat.to_ascii_uppercase());
         assert!(
             !find_prohibited_matches(&synthetic_hit, &patterns).is_empty(),
             "NEU self-test failed to detect pattern"
         );
+        if pat.len() >= 5 {
+            let split_idx = pat.len() / 2;
+            let sep_hit = format!("{}_{}", &pat[..split_idx], &pat[split_idx..]);
+            assert!(
+                !find_prohibited_matches(&sep_hit, &patterns).is_empty(),
+                "NEU self-test failed to detect separator variant"
+            );
+        }
     }
     // Self-test clean controls (no false positives)
     let m09 = load_json_fixture("process/M09_neutrality_cases.json");

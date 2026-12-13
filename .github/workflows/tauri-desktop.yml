@@ -6,12 +6,16 @@ on:
     paths:
       - "pid2hmi/apps/pid-desktop/**"
       - "pid2hmi/crates/**"
+      - "templates/**"
+      - "tests/fixtures/**"
       - ".github/workflows/tauri-desktop.yml"
   pull_request:
     branches: [main]
     paths:
       - "pid2hmi/apps/pid-desktop/**"
       - "pid2hmi/crates/**"
+      - "templates/**"
+      - "tests/fixtures/**"
       - ".github/workflows/tauri-desktop.yml"
   workflow_dispatch:
 
@@ -150,7 +154,7 @@ jobs:
             "Recursos incluídos no executável único:"
             "  - Interface Tauri v2 + motor 100% Rust (ISA-5.1 / ISA-101)."
             "  - Prévia visual real para DXF/DWG, PDF multi-página (offline) e imagens."
-            "  - Catálogo embutido de 38 unidades de engenharia e exportação para 10 alvos HMI."
+            "  - Catálogo embutido de 50+ unidades de engenharia (bar ≠ bara ≠ barg; mm/s ≠ mm/s pk) e exportação exclusiva para AVEVA PI Vision (SVG 4K, PNG/JPG 4K & 3072×1806 e pacote ZIP com QA Gate bloqueante)."
             ""
             "Requisitos:"
             "  - Windows 10 / 11 (64 bits) com Microsoft Edge WebView2 Runtime (nativo no Windows)."

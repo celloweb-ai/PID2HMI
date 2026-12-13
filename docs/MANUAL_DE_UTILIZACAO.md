@@ -66,14 +66,16 @@ O app tem quatro passos principais — **1. Importar P&ID**, **2. Revisar tags**
 
 ### 5.2 Revisar tags
 
-1. Percorra a lista de instrumentos e equipamentos extraídos (tag, função HMI, unidade canônica, origem e status).
-2. Edite inline `Function Tag`, unidade de engenharia (`bar ≠ barg`), descrição e **limites de alarme (`LL`, `L`, `H`, `HH` — incluindo o botão *Limpar alarmes*)**; marque cada item como **Aceitar**, **Pendente** ou **Rejeitar** (ou use aprovação em lote).
-3. Caso algum instrumento de campo não tenha sido lido no desenho original, clique em **+ Adicionar Tag** para incluí-lo manualmente.
+1. Percorra a lista de instrumentos e equipamentos extraídos (tag, função HMI, unidade canônica, classificação de segurança, vínculo hidráulico, origem e status).
+2. Edite inline `Function Tag`, unidade de engenharia (`bar ≠ bara ≠ barg`; `mm/s ≠ mm/s pk ≠ mm/s rms ≠ mm/s p-p`), descrição e **limites de alarme (`LL`, `L`, `H`, `HH` — validados quanto à ordem `LL < L < H < HH`, incluindo o botão *Limpar alarmes*)**.
+3. Revise explicitamente a **Classificação de Segurança** (`Processo`, `Alarme`, `PSD`, `ESD`, `F&G` ou `Limpar`, individual ou em lote): alarmes `HH`/`LL` ou prefixos como `XV`/`ZS` **nunca** confirmam PSD/ESD automaticamente.
+4. Defina a **Associação Hidráulica** (padrão = *Não associado / pendente*; o aplicativo não conecta instrumentos manuais silenciosamente à descarga principal).
+5. Caso algum instrumento de campo não tenha sido lido no desenho original, clique em **+ Adicionar Tag** para incluí-lo manualmente.
 
 ### 5.3 Prévia e Experion 4K
 
 1. Em **Original + Tags** / **Somente Original**, confira o alinhamento espacial dos tags sobre o CAD, PDF ou imagem. Em PDFs híbridos ou com texto AutoCAD SHX traçado em curvas, clique em **Ler via OCR**.
-2. Alterne para **Experion 4K (PI Vision)** para inspecionar o sinótico normalizado (`3840×2160`, fundo `#C0C0C0`, 9 camadas) e o relatório de **auditoria de colisões residuais** da tela atual.
+2. Alterne para **Experion 4K (PI Vision)** para inspecionar o sinótico normalizado (`3840×2160`, fundo `#C0C0C0`, 9 camadas), o resultado do **QA Gate bloqueante** (colisões, paridade SVG ↔ manifesto, caixas vazias, escala `0.8`, limites de alarme) e o status de **Topologia** (*Não verificada* por padrão até confirmação humana explícita via botão **Confirmar Topologia**).
 3. Ative **Guias PI Vision** para destacar as caixas vazias onde os valores vivos serão inseridos no AVEVA PI Vision.
 4. Abra o painel **Boxes PI Vision** para visualizar a tabela de coordenadas (`PI Vision X, Y, W × H` em `3072×1806`) e copiar em **CSV** ou **JSON** para agilizar a montagem final no PI Vision.
 

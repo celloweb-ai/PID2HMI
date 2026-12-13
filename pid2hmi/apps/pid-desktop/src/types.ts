@@ -22,14 +22,15 @@ export type SafetyFunction =
   | "alarm"
   | "psd"
   | "esd"
-  | "fire_and_gas";
+  | "fgs"
+  | "relief";
 
 export type SafetyProvenance =
   | "unknown"
   | "source_document"
-  | "explicit_import"
+  | "imported_explicit_field"
   | "manual_review"
-  | "heuristic_pending"
+  | "heuristic_suggestion_pending"
   | "legacy_boolean_migration";
 
 export type SafetyConfirmation =
@@ -118,6 +119,8 @@ export interface MappingRow {
   unit_canonical: string;
   description: string;
   status: string;
+  safety_class?: string;
+  safety_provenance?: string;
 }
 
 export interface AutoAssignReport {

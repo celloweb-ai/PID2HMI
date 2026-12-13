@@ -46,8 +46,10 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         let values: &[(&str, &[&str])] = &[
+            // Pressure: NEVER collapse absolute (bara), gauge (barg), and differential/generic (bar).
             ("barg", &["bar g", "bar(g)", "Barg"]),
-            ("bar", &["bara", "bar(a)", "barA"]),
+            ("bara", &["bar a", "bar(a)", "barA"]),
+            ("bar", &[]),
             ("bar/min", &[]),
             ("mbar", &[]),
             ("mmWC", &[]),
@@ -76,7 +78,11 @@ impl Default for Catalog {
             ("RH", &[]),
             ("LEL%", &[]),
             ("LEL.m", &[]),
-            ("mm/s", &["mm/s pk", "mm/s p"]),
+            // Vibration: preserve amplitude convention (pk, rms, p-p) — NEVER silently collapse into generic mm/s.
+            ("mm/s", &[]),
+            ("mm/s pk", &["mm/s p", "mm/s peak"]),
+            ("mm/s rms", &["mm/s RMS"]),
+            ("mm/s p-p", &["mm/s pk-pk"]),
             ("dB", &[]),
             ("CPS", &[]),
             ("rpm", &["RPM"]),
@@ -142,7 +148,117 @@ pub struct Mapping {
     pub unit_canonical: String,
     pub description: String,
     pub status: String,
+    /// Optional explicit safety class(es): `""` / `"unknown"`, `"process_control"`, `"alarm"`,
+    /// `"psd"`, `"esd"`, `"fire_and_gas"`, or `+`-separated combinations (e.g. `"alarm+psd"`).
+    /// Legacy 5-column CSVs default to empty (unknown/unverified).
+    #[serde(default)]
+    pub safety_class: String,
+    /// Optional provenance: `""` / `"unknown"`, `"source_document"`, `"explicit_import"`,
+    /// `"manual_review"`, `"heuristic_pending"`.
+    #[serde(default)]
+    pub safety_provenance: String,
 }
+
+impl Mapping {
+    /// Converts the validated CSV safety columns into a typed `SafetyClassification`,
+    /// returning `None` when unspecified/unknown so defaults stay unverified.
+    pub fn to_safety_classification(&self) -> Option<pid_pipeline::SafetyClassification> {
+        let raw = self.safety_class.trim().to_ascii_lowercase();
+        if raw.is_empty() || raw == "unknown" {
+            return None;
+        }
+        let mut functions = Vec::new();
+        for part in raw.split('+').map(str::trim).filter(|s| !s.is_empty()) {
+            let f = match part {
+                "process_control" | "process" => pid_pipeline::SafetyFunction::ProcessControl,
+                "alarm" => pid_pipeline::SafetyFunction::Alarm,
+                "psd" => pid_pipeline::SafetyFunction::Psd,
+                "esd" => pid_pipeline::SafetyFunction::Esd,
+                "fire_and_gas" | "fgs" => pid_pipeline::SafetyFunction::Fgs,
+                "relief" => pid_pipeline::SafetyFunction::Relief,
+                "unknown" => continue,
+                _ => return None,
+            };
+            functions.push(f);
+        }
+        if functions.is_empty() {
+            return None;
+        }
+        let prov_raw = self.safety_provenance.trim().to_ascii_lowercase();
+        match prov_raw.as_str() {
+            "source_document" => Some(pid_pipeline::SafetyClassification::confirmed(
+                functions,
+                pid_pipeline::SafetyProvenance::SourceDocument,
+            )),
+            "explicit_import" | "imported_explicit_field" => {
+                Some(pid_pipeline::SafetyClassification::confirmed(
+                    functions,
+                    pid_pipeline::SafetyProvenance::ImportedExplicitField,
+                ))
+            }
+            "manual_review" => Some(pid_pipeline::SafetyClassification::confirmed(
+                functions,
+                pid_pipeline::SafetyProvenance::ManualReview,
+            )),
+            // Heuristic or missing provenance NEVER confirms PSD/ESD; stays SuggestedPending.
+            _ => Some(pid_pipeline::SafetyClassification {
+                functions: Vec::new(),
+                suggested_function: functions.first().copied(),
+                provenance: pid_pipeline::SafetyProvenance::HeuristicSuggestionPending,
+                confirmation: pid_pipeline::SafetyConfirmation::SuggestedPending,
+                note: Some(format!(
+                    "CSV registry entry '{raw}' pending provenance confirmation"
+                )),
+            }),
+        }
+    }
+}
+
+fn validate_mapping_safety(m: &mut Mapping) -> Result<(), String> {
+    let raw_cls = m.safety_class.trim().to_ascii_lowercase();
+    if !raw_cls.is_empty() && raw_cls != "unknown" {
+        let mut normalized_parts = Vec::new();
+        for part in raw_cls.split('+').map(str::trim).filter(|s| !s.is_empty()) {
+            let norm = match part {
+                "process_control" | "process" => "process_control",
+                "alarm" => "alarm",
+                "psd" => "psd",
+                "esd" => "esd",
+                "fire_and_gas" | "fgs" => "fgs",
+                "relief" => "relief",
+                "unknown" => "unknown",
+                other => {
+                    return Err(format!(
+                        "Unknown safety_class '{other}' for tag '{}' (expected: unknown, process_control, alarm, psd, esd, fgs, relief)",
+                        m.tag_no_norm
+                    ));
+                }
+            };
+            normalized_parts.push(norm);
+        }
+        m.safety_class = normalized_parts.join("+");
+    } else {
+        m.safety_class = String::new();
+    }
+
+    let raw_prov = m.safety_provenance.trim().to_ascii_lowercase();
+    m.safety_provenance = match raw_prov.as_str() {
+        "" | "unknown" => String::new(),
+        "source_document" | "manual_review" => raw_prov,
+        "explicit_import" | "imported_explicit_field" => "imported_explicit_field".to_string(),
+        "heuristic_pending" | "heuristic_suggestion_pending" => {
+            "heuristic_suggestion_pending".to_string()
+        }
+        other => {
+            return Err(format!(
+                "Unknown safety_provenance '{other}' for tag '{}' (expected: unknown, source_document, imported_explicit_field, manual_review, heuristic_suggestion_pending)",
+                m.tag_no_norm
+            ));
+        }
+    };
+    Ok(())
+}
+
 pub fn registry(source: &str, catalog: &Catalog) -> Result<Vec<Mapping>, String> {
     catalog.validate()?;
     let mut reader = csv::Reader::from_reader(source.trim_start_matches('\u{feff}').as_bytes());
@@ -169,6 +285,7 @@ pub fn registry(source: &str, catalog: &Catalog) -> Result<Vec<Mapping>, String>
             _ => return Err("Unknown status / Status desconhecido".into()),
         }
         .into();
+        validate_mapping_safety(&mut m)?;
         out.push(m);
     }
     if out.is_empty() {
@@ -198,6 +315,13 @@ pub fn enrich(project: &Project, rows: &[Mapping], expand: bool) -> Project {
                 n.unit = m.unit_canonical.clone();
                 if n.description.is_empty() && !m.description.is_empty() {
                     n.description = m.description.clone();
+                }
+                if n.safety.confirmation == pid_pipeline::SafetyConfirmation::Unverified
+                    && n.safety.functions.is_empty()
+                {
+                    if let Some(sc) = m.to_safety_classification() {
+                        n.safety = sc;
+                    }
                 }
                 n.assignment_source = "registry".into();
                 n.decision = "pending".into();
@@ -502,6 +626,13 @@ pub fn auto_assign_hmi_and_units(
                 if expanded.description.is_empty() && !m.description.is_empty() {
                     expanded.description = m.description.clone();
                 }
+                if expanded.safety.confirmation == pid_pipeline::SafetyConfirmation::Unverified
+                    && expanded.safety.functions.is_empty()
+                {
+                    if let Some(sc) = m.to_safety_classification() {
+                        expanded.safety = sc;
+                    }
+                }
                 expanded.assignment_source =
                     combine_source(&expanded.assignment_source, "registry");
                 expanded.decision = if options.auto_accept_resolved {
@@ -523,6 +654,13 @@ pub fn auto_assign_hmi_and_units(
                 .find(|m| m.function_tag_norm == inst.function && !m.unit_canonical.is_empty())
             {
                 inst.unit = m.unit_canonical.clone();
+                if inst.safety.confirmation == pid_pipeline::SafetyConfirmation::Unverified
+                    && inst.safety.functions.is_empty()
+                {
+                    if let Some(sc) = m.to_safety_classification() {
+                        inst.safety = sc;
+                    }
+                }
                 inst.assignment_source = combine_source(&inst.assignment_source, "registry");
                 used_registry = true;
             }
@@ -652,6 +790,7 @@ pub fn enrich_from_tag_database(
 /// Gera um `Project` normalizado diretamente a partir de registros da base de tags
 /// sem necessidade de cadastro manual de cada tag.
 pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) -> Project {
+    let catalog = Catalog::default();
     let cols = ((records.len() as f64).sqrt().ceil() as usize).max(1);
     let instruments = records
         .iter()
@@ -673,10 +812,13 @@ pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) ->
                 _ => "pending",
             }
             .to_string();
+            let unit = catalog
+                .normalize(&rec.engineering_unit)
+                .unwrap_or_else(|| rec.engineering_unit.trim().to_string());
             Instrument {
                 tag: rec.tag.clone(),
                 function: rec.function_tag().unwrap_or_default().to_string(),
-                unit: rec.engineering_unit.clone(),
+                unit,
                 description: rec.description.clone(),
                 alarms: rec.alarms.has_any().then(|| rec.alarms.clone()),
                 assignment_source: "tag_db".into(),
@@ -1093,6 +1235,8 @@ mod tests {
             unit_canonical: "barg".into(),
             description: String::new(),
             status: "future".into(),
+            safety_class: String::new(),
+            safety_provenance: String::new(),
         };
         assert!(candidates("PIT-1", &[m]).is_empty());
     }

@@ -877,7 +877,7 @@ export function ReviewStep({
                       ["alarm", tr(lang, "Alarme", "Alarm")],
                       ["psd", "PSD"],
                       ["esd", "ESD"],
-                      ["fire_and_gas", "F&G"],
+                      ["fgs", "F&G"],
                     ] as Array<[SafetyFunction, string]>
                   ).map(([fnId, lbl]) => {
                     const active = editSafety.functions.includes(fnId);

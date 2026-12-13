@@ -8,6 +8,15 @@
     "project_name": "PROCESS PLANT HMI",
     "equipment_rating": "API 610"
   },
+  "topology_confidence": "confirmed",
+  "topology_verification": {
+    "source": "synthetic_reference",
+    "extraction_coverage": { "kind": "unknown" },
+    "conflicts_count": 0,
+    "structural_validation_passed": true,
+    "human_reviewed": true,
+    "review_note": "Synthetic reference template reviewed for static PI Vision background"
+  },
   "equipment": [
     {
       "tag": "P-101A",
@@ -18,7 +27,10 @@
       "is_primary": true,
       "motor_tag": "M-101A",
       "motor_power": "450 kW",
-      "nozzles": ["N1", "N2"],
+      "nozzles": [
+        "N1",
+        "N2"
+      ],
       "zone_hint": "main_process"
     },
     {
@@ -30,7 +42,10 @@
       "is_primary": false,
       "motor_tag": null,
       "motor_power": null,
-      "nozzles": ["IN", "OUT"],
+      "nozzles": [
+        "IN",
+        "OUT"
+      ],
       "zone_hint": "main_process"
     },
     {
@@ -42,7 +57,10 @@
       "is_primary": false,
       "motor_tag": null,
       "motor_power": null,
-      "nozzles": ["SUP", "RET"],
+      "nozzles": [
+        "SUP",
+        "RET"
+      ],
       "zone_hint": "top_mid"
     }
   ],
@@ -51,19 +69,32 @@
       "tag": "VMS-101A",
       "title": "MACHINERY MONITORING",
       "subtitle": "VIBRATION & BEARING TEMP",
-      "extra_lines": ["RADIAL / AXIAL PROBES", "PSD 2oo3 VOTING"],
+      "extra_lines": [
+        "RADIAL / AXIAL PROBES",
+        "REF: CAUSE & EFFECT"
+      ],
       "target_sheet": "003",
       "show_nav_button": true,
       "zone_hint": "top_left",
       "is_motor_panel": false,
       "is_psd": true,
+      "safety": {
+        "functions": [
+          "psd"
+        ],
+        "provenance": "imported_explicit_field",
+        "confirmation": "confirmed"
+      },
       "status_chips": []
     },
     {
       "tag": "PKG-102",
       "title": "LUBE OIL CONSOLE",
       "subtitle": "API 614 AUXILIARY SKID",
-      "extra_lines": ["REF: PID-100-002", "DUAL COOLERS & FILTERS"],
+      "extra_lines": [
+        "REF: PID-100-002",
+        "DUAL COOLERS & FILTERS"
+      ],
       "target_sheet": "002",
       "show_nav_button": true,
       "zone_hint": "top_mid",
@@ -75,19 +106,33 @@
       "tag": "MCC-101A",
       "title": "MOTOR MCC / PSD",
       "subtitle": "M-101A · 6.6 kV · 450 kW",
-      "extra_lines": ["START / STOP INTERLOCK"],
+      "extra_lines": [
+        "START / STOP INTERLOCK"
+      ],
       "target_sheet": null,
       "show_nav_button": false,
       "zone_hint": "main_process",
       "is_motor_panel": true,
       "is_psd": true,
-      "status_chips": ["RUN / STOP", "PSD TRIP"]
+      "safety": {
+        "functions": [
+          "psd"
+        ],
+        "provenance": "imported_explicit_field",
+        "confirmation": "confirmed"
+      },
+      "status_chips": [
+        "RUN / STOP",
+        "PSD TRIP"
+      ]
     }
   ],
   "valves": [
     {
       "tag": "HV-101",
-      "kind": { "type": "manual_isolation" },
+      "kind": {
+        "type": "manual_isolation"
+      },
       "line_ref": "10-PR-1001-A1",
       "lane_hint": "main",
       "order": 1,
@@ -96,16 +141,32 @@
     },
     {
       "tag": "XV-101",
-      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "10\"", "solenoid_tag": "XY-101" },
+      "kind": {
+        "type": "shutdown_actuated",
+        "fail_mode": "FC",
+        "size": "10\"",
+        "solenoid_tag": "XY-101"
+      },
       "line_ref": "10-PR-1001-A1",
       "lane_hint": "main",
       "order": 2,
       "normal_state": null,
-      "spec_break": null
+      "spec_break": null,
+      "safety": {
+        "functions": [
+          "psd"
+        ],
+        "provenance": "imported_explicit_field",
+        "confirmation": "confirmed"
+      }
     },
     {
       "tag": "PSV-101",
-      "kind": { "type": "pressure_safety_angle", "setpoint": "25.0 barg", "note": "THERMAL / OVERPRESSURE" },
+      "kind": {
+        "type": "pressure_safety_angle",
+        "setpoint": "25.0 barg",
+        "note": "THERMAL / OVERPRESSURE"
+      },
       "line_ref": "04-FL-1005-A1",
       "lane_hint": "flare",
       "order": 3,
@@ -114,7 +175,11 @@
     },
     {
       "tag": "FV-103",
-      "kind": { "type": "control_modulating", "fail_mode": "FO", "size": "4\"" },
+      "kind": {
+        "type": "control_modulating",
+        "fail_mode": "FO",
+        "size": "4\""
+      },
       "line_ref": "04-PR-1003-B2",
       "lane_hint": "recycle",
       "order": 4,
@@ -123,7 +188,9 @@
     },
     {
       "tag": "NRV-102",
-      "kind": { "type": "check_non_return" },
+      "kind": {
+        "type": "check_non_return"
+      },
       "line_ref": "08-PR-1002-B2",
       "lane_hint": "main",
       "order": 5,
@@ -132,16 +199,30 @@
     },
     {
       "tag": "XV-102",
-      "kind": { "type": "shutdown_actuated", "fail_mode": "FC", "size": "8\"", "solenoid_tag": "XY-102" },
+      "kind": {
+        "type": "shutdown_actuated",
+        "fail_mode": "FC",
+        "size": "8\"",
+        "solenoid_tag": "XY-102"
+      },
       "line_ref": "08-PR-1002-B2",
       "lane_hint": "main",
       "order": 6,
       "normal_state": null,
-      "spec_break": null
+      "spec_break": null,
+      "safety": {
+        "functions": [
+          "psd"
+        ],
+        "provenance": "imported_explicit_field",
+        "confirmation": "confirmed"
+      }
     },
     {
       "tag": "HV-102",
-      "kind": { "type": "manual_isolation" },
+      "kind": {
+        "type": "manual_isolation"
+      },
       "line_ref": "08-PR-1002-B2",
       "lane_hint": "main",
       "order": 7,
@@ -150,7 +231,9 @@
     },
     {
       "tag": "HV-104",
-      "kind": { "type": "manual_isolation" },
+      "kind": {
+        "type": "manual_isolation"
+      },
       "line_ref": "02-DR-1010-A1",
       "lane_hint": "drain1",
       "order": 8,
@@ -159,7 +242,9 @@
     },
     {
       "tag": "HV-105",
-      "kind": { "type": "manual_isolation" },
+      "kind": {
+        "type": "manual_isolation"
+      },
       "line_ref": "02-DR-1011-A1",
       "lane_hint": "drain2",
       "order": 9,
@@ -181,96 +266,173 @@
       "tag": "VI-101A",
       "transmitter_tag": "VIT",
       "unit": "mm/s",
-      "alarms": ["VAH", "VAHH"],
+      "alarms": [
+        "VAH",
+        "VAHH"
+      ],
       "is_psd": true,
       "is_local_gauge": false,
       "detail_note": "DE BEARING VIBRATION",
       "linked_to": "P-101A",
-      "attached_to": { "kind": "aux_zone", "zone": "top_left" },
-      "controls_valve": null
+      "attached_to": {
+        "kind": "aux_zone",
+        "zone": "top_left"
+      },
+      "controls_valve": null,
+      "safety": {
+        "functions": [
+          "alarm",
+          "psd"
+        ],
+        "provenance": "imported_explicit_field",
+        "confirmation": "confirmed"
+      }
     },
     {
       "tag": "TI-101A",
       "transmitter_tag": "TIT",
       "unit": "°C",
-      "alarms": ["TAH", "TAHH"],
+      "alarms": [
+        "TAH",
+        "TAHH"
+      ],
       "is_psd": true,
       "is_local_gauge": false,
       "detail_note": "BEARING TEMPERATURE",
       "linked_to": "P-101A",
-      "attached_to": { "kind": "aux_zone", "zone": "top_left" },
-      "controls_valve": null
+      "attached_to": {
+        "kind": "aux_zone",
+        "zone": "top_left"
+      },
+      "controls_valve": null,
+      "safety": {
+        "functions": [
+          "alarm",
+          "psd"
+        ],
+        "provenance": "imported_explicit_field",
+        "confirmation": "confirmed"
+      }
     },
     {
       "tag": "LI-102",
       "transmitter_tag": "LIT",
       "unit": "%",
-      "alarms": ["LALL", "LAL", "LAH"],
+      "alarms": [
+        "LALL",
+        "LAL",
+        "LAH"
+      ],
       "is_psd": false,
       "is_local_gauge": false,
       "detail_note": "SEAL OIL RESERVOIR LEVEL",
       "linked_to": "V-102",
-      "attached_to": { "kind": "aux_zone", "zone": "top_mid" },
+      "attached_to": {
+        "kind": "aux_zone",
+        "zone": "top_mid"
+      },
       "controls_valve": null
     },
     {
       "tag": "PDI-101",
       "transmitter_tag": "PDIT",
       "unit": "bar",
-      "alarms": ["PDAH", "PDAHH"],
+      "alarms": [
+        "PDAH",
+        "PDAHH"
+      ],
       "is_psd": false,
       "is_local_gauge": false,
       "detail_note": "STRAINER DIFF PRESSURE",
       "linked_to": "F-101A/B",
-      "attached_to": { "kind": "main_suction" },
+      "attached_to": {
+        "kind": "main_suction"
+      },
       "controls_valve": null
     },
     {
       "tag": "PI-101",
       "transmitter_tag": "PIT",
       "unit": "barg",
-      "alarms": ["PALL", "PAL", "PAH"],
+      "alarms": [
+        "PALL",
+        "PAL",
+        "PAH"
+      ],
       "is_psd": true,
       "is_local_gauge": false,
       "detail_note": "PUMP SUCTION PRESSURE",
       "linked_to": null,
-      "attached_to": { "kind": "main_suction" },
-      "controls_valve": null
+      "attached_to": {
+        "kind": "main_suction"
+      },
+      "controls_valve": null,
+      "safety": {
+        "functions": [
+          "alarm",
+          "psd"
+        ],
+        "provenance": "imported_explicit_field",
+        "confirmation": "confirmed"
+      }
     },
     {
       "tag": "TI-102",
       "transmitter_tag": "TIT",
       "unit": "°C",
-      "alarms": ["TAH"],
+      "alarms": [
+        "TAH"
+      ],
       "is_psd": false,
       "is_local_gauge": false,
       "detail_note": "DISCHARGE TEMPERATURE",
       "linked_to": null,
-      "attached_to": { "kind": "main_discharge" },
+      "attached_to": {
+        "kind": "main_discharge"
+      },
       "controls_valve": null
     },
     {
       "tag": "PI-102",
       "transmitter_tag": "PIT",
       "unit": "barg",
-      "alarms": ["PAL", "PAH", "PAHH"],
+      "alarms": [
+        "PAL",
+        "PAH",
+        "PAHH"
+      ],
       "is_psd": true,
       "is_local_gauge": false,
       "detail_note": "PUMP DISCHARGE PRESSURE",
       "linked_to": null,
-      "attached_to": { "kind": "main_discharge" },
-      "controls_valve": null
+      "attached_to": {
+        "kind": "main_discharge"
+      },
+      "controls_valve": null,
+      "safety": {
+        "functions": [
+          "alarm",
+          "psd"
+        ],
+        "provenance": "imported_explicit_field",
+        "confirmation": "confirmed"
+      }
     },
     {
       "tag": "FIC-103",
       "transmitter_tag": "FIT",
       "unit": "m³/h",
-      "alarms": ["FALL", "FAL"],
+      "alarms": [
+        "FALL",
+        "FAL"
+      ],
       "is_psd": false,
       "is_local_gauge": false,
       "detail_note": "MINIMUM FLOW CONTROLLER",
       "linked_to": "FE-103",
-      "attached_to": { "kind": "main_discharge" },
+      "attached_to": {
+        "kind": "main_discharge"
+      },
       "controls_valve": "FV-103"
     },
     {
@@ -282,7 +444,9 @@
       "is_local_gauge": true,
       "detail_note": "LOCAL DISCHARGE GAUGE",
       "linked_to": null,
-      "attached_to": { "kind": "main_discharge" },
+      "attached_to": {
+        "kind": "main_discharge"
+      },
       "controls_valve": null
     }
   ],
@@ -427,11 +591,29 @@
     }
   ],
   "design_specs": [
-    ["EQUIPMENT TAG", "P-101A (CENTRIFUGAL PUMP)"],
-    ["DESIGN FLOW", "420 m³/h (2 × 100%)"],
-    ["DIFFERENTIAL HEAD", "18.5 bar"],
-    ["DRIVER RATING", "450 kW · 6.6 kV · 3-PHASE"],
-    ["DESIGN PRESSURE", "25.0 barg @ 85 °C"],
-    ["HMI STANDARD", "EXPERION PKS / ISA-101 · PI VISION BG"]
+    [
+      "EQUIPMENT TAG",
+      "P-101A (CENTRIFUGAL PUMP)"
+    ],
+    [
+      "DESIGN FLOW",
+      "420 m³/h (2 × 100%)"
+    ],
+    [
+      "DIFFERENTIAL HEAD",
+      "18.5 bar"
+    ],
+    [
+      "DRIVER RATING",
+      "450 kW · 6.6 kV · 3-PHASE"
+    ],
+    [
+      "DESIGN PRESSURE",
+      "25.0 barg @ 85 °C"
+    ],
+    [
+      "HMI STANDARD",
+      "EXPERION PKS / ISA-101 · PI VISION BG"
+    ]
   ]
 }
