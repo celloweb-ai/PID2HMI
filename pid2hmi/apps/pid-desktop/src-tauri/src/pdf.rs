@@ -671,6 +671,31 @@ fn pdf_rect_to_top_left(
     ([min_x, y_top, max_x, y_bot], (disp_w, disp_h))
 }
 
+/// Detecta blocos narrativos de notas de engenharia, carimbo, revisões ou selos de plotagem
+/// (`NOTES:`, `HOLDS:`, `GENERAL NOTES`, `*.DWG`, parágrafos longos com ≥ 12 palavras) que
+/// jamais correspondem a bolhas de instrumentos ISA-5.1 no fluxo do P&ID.
+pub(crate) fn is_narrative_drawing_note_or_stamp(trimmed: &str) -> bool {
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.starts_with("NOTES:")
+        || upper.starts_with("NOTE:")
+        || upper.starts_with("GENERAL NOTES")
+        || upper.starts_with("HOLDS:")
+        || upper.starts_with("HOLD:")
+        || upper.starts_with("LEGEND:")
+        || upper.starts_with("REVISION DESCRIPTION")
+        || upper.contains(".DWG")
+        || upper.contains("REFER VENDOR DOCUMENT")
+        || upper.contains("REFERENCE DRAWING")
+    {
+        return true;
+    }
+    let word_count = trimmed.split_whitespace().count();
+    if word_count >= 12 {
+        return true;
+    }
+    trimmed.len() >= 120 && (trimmed.contains(". ") || trimmed.contains("; "))
+}
+
 /// Extrai palavras a partir das anotações PDF da página (ex.: comentários `AutoCAD SHX Text`
 /// gerados por `PDFSHX=1`, `FreeText`, `Text`, etc.), preservando posição e múltiplas linhas.
 fn annotations_to_words(
@@ -704,6 +729,7 @@ fn annotations_to_words(
             || trimmed.starts_with("http://")
             || trimmed.starts_with("https://")
             || trimmed.starts_with("mailto:")
+            || is_narrative_drawing_note_or_stamp(trimmed)
         {
             continue;
         }
@@ -720,8 +746,51 @@ fn annotations_to_words(
         }
 
         let box_h = (y1 - y0).max(lines.len() as f64 * 6.0);
-        let line_h = (box_h / lines.len() as f64).max(4.0);
         let box_w = x1 - x0;
+
+        // AutoCAD SHX frequentemente exporta callouts multi-linha embrulhados sem `\n`
+        // (`lines.len() == 1` com `box_h > 28 pt` e múltiplas palavras). Em vez de atribuir
+        // `line_h = box_h` (o que gerava faixas verticais gigantes), distribui os tokens em
+        // linhas estimadas pela proporção do retângulo da anotação.
+        if lines.len() == 1 && box_h > 28.0 && box_w > 24.0 {
+            let parts: Vec<&str> = lines[0].split_whitespace().collect();
+            if parts.len() >= 2 {
+                let total_chars = lines[0].chars().count().max(1) as f64;
+                let est_row_h = ((box_w * box_h / total_chars) * 2.1)
+                    .sqrt()
+                    .clamp(8.0, 18.0);
+                let est_rows = (box_h / est_row_h).round().clamp(2.0, 12.0) as usize;
+                let row_h = (box_h / est_rows as f64).clamp(6.0, 22.0);
+                let chars_per_row = (total_chars / est_rows as f64).max(6.0);
+                let mut row_idx = 0usize;
+                let mut col_chars = 0usize;
+                for token in parts {
+                    let tlen = token.chars().count();
+                    if col_chars > 0
+                        && (col_chars + tlen) as f64 > chars_per_row * 1.15
+                        && row_idx + 1 < est_rows
+                    {
+                        row_idx += 1;
+                        col_chars = 0;
+                    }
+                    let start_frac = (col_chars as f64 / chars_per_row).min(0.95);
+                    let end_frac = ((col_chars + tlen) as f64 / chars_per_row).min(1.0);
+                    let tx0 = (x0 + box_w * start_frac).min(disp_w);
+                    let tx1 = (x0 + box_w * end_frac).max(tx0 + 2.0).min(disp_w);
+                    let ty0 = (y0 + row_idx as f64 * row_h).min(disp_h);
+                    let ty1 = (ty0 + row_h).min(disp_h);
+                    words.push(Word {
+                        text: token.to_string(),
+                        b: [tx0, ty0, tx1, ty1],
+                        rotated: Some(false),
+                    });
+                    col_chars += tlen + 1;
+                }
+                continue;
+            }
+        }
+
+        let line_h = (box_h / lines.len() as f64).max(4.0);
 
         for (li, line) in lines.iter().enumerate() {
             let ly0 = (y0 + li as f64 * line_h).min(disp_h);
@@ -2271,5 +2340,80 @@ mod tests {
             .find(|i| i.tag == "PI-1211-05")
             .unwrap();
         assert_eq!(pi.pdf_sources.len(), 2);
+    }
+
+    fn shx_annot(contents: &str, rect: [f64; 4]) -> pdf_oxide::annotations::Annotation {
+        pdf_oxide::annotations::Annotation {
+            annotation_type: "Annot".into(),
+            subtype: Some("Square".into()),
+            subtype_enum: pdf_oxide::annotation_types::AnnotationSubtype::Square,
+            contents: Some(contents.into()),
+            rect: Some(rect),
+            author: Some("AutoCAD SHX Text".into()),
+            creation_date: None,
+            modification_date: None,
+            subject: None,
+            destination: None,
+            action: None,
+            quad_points: None,
+            color: None,
+            opacity: None,
+            flags: pdf_oxide::annotation_types::AnnotationFlags::default(),
+            border: None,
+            interior_color: None,
+            field_type: None,
+            field_name: None,
+            field_value: None,
+            default_value: None,
+            field_flags: None,
+            options: None,
+            appearance_state: None,
+            raw_dict: None,
+        }
+    }
+
+    #[test]
+    fn shx_narrative_notes_and_wrapped_callouts_do_not_emit_false_tags_or_tall_bboxes() {
+        // 1. Narrative notes, holds, plot stamps, and multi-sentence prose must be filtered out
+        assert!(is_narrative_drawing_note_or_stamp(
+            "NOTES: 1. FOR PUMP P-101A REFER VENDOR DOCUMENT 100-VD-001 AND CHECK PI-999."
+        ));
+        assert!(is_narrative_drawing_note_or_stamp(
+            "HOLDS: 1. CONFIRM PSV-102 SETPOINT AFTER HYDRAULIC STUDY."
+        ));
+        assert!(is_narrative_drawing_note_or_stamp(
+            "C:\\PROJECTS\\DRAWINGS\\UNIT-100-PID-001.DWG"
+        ));
+        // Real short instrument tags and callouts must NOT be filtered out
+        assert!(!is_narrative_drawing_note_or_stamp("PI-101A"));
+        assert!(!is_narrative_drawing_note_or_stamp("PSV 2401-01"));
+        assert!(!is_narrative_drawing_note_or_stamp("PT-101A TI-101B"));
+
+        // 2. Tall SHX NOTES block with embedded tag-like strings produces zero words
+        let annots = vec![
+            shx_annot(
+                "NOTES: 1. FOR LINE 4\"-PG-1001 SEE VENDOR PACKAGE FOR PI-9999 AND PSV-9999.",
+                [20.0, 20.0, 384.0, 142.0],
+            ),
+            // Wrapped SHX callout (lines.len() == 1, box_h = 44 pt) without newlines
+            shx_annot("PT-101A TI-101B", [200.0, 300.0, 270.0, 344.0]),
+        ];
+        let words = annotations_to_words(&annots, (0.0, 0.0), (1190.0, 842.0), 0);
+        assert!(
+            words.iter().all(|w| !w.text.contains("9999")),
+            "narrative NOTES block must not emit false tags: {words:?}"
+        );
+        assert!(
+            words.iter().any(|w| w.text == "PT-101A") && words.iter().any(|w| w.text == "TI-101B"),
+            "wrapped callout tokens must still be extracted: {words:?}"
+        );
+        for w in &words {
+            assert!(
+                w.h() <= 22.0 + 1e-6,
+                "wrapped callout word '{}' must not produce a giant vertical highlight box (h={:.2})",
+                w.text,
+                w.h()
+            );
+        }
     }
 }

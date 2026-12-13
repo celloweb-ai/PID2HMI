@@ -128,8 +128,24 @@ export async function extractPdfJsPages(
       const annots = (await page.getAnnotations()) as PdfJsAnnotationLike[];
       for (const annot of annots) {
         const text = (annot.contentsObj?.str ?? annot.contents ?? "").trim();
+        const upper = text.toUpperCase();
+        const wordCount = text.split(/\s+/).filter(Boolean).length;
+        const isNarrativeNote =
+          upper.startsWith("NOTES:") ||
+          upper.startsWith("NOTE:") ||
+          upper.startsWith("GENERAL NOTES") ||
+          upper.startsWith("HOLDS:") ||
+          upper.startsWith("HOLD:") ||
+          upper.startsWith("LEGEND:") ||
+          upper.startsWith("REVISION DESCRIPTION") ||
+          upper.includes(".DWG") ||
+          upper.includes("REFER VENDOR DOCUMENT") ||
+          upper.includes("REFERENCE DRAWING") ||
+          wordCount >= 12 ||
+          (text.length >= 120 && (text.includes(". ") || text.includes("; ")));
         if (
           !text ||
+          isNarrativeNote ||
           text.startsWith("http://") ||
           text.startsWith("https://") ||
           text.startsWith("mailto:") ||
@@ -150,8 +166,37 @@ export async function extractPdfJsPages(
         if (lines.length === 0) continue;
 
         const boxH = Math.max(ay1 - ay0, lines.length * 6);
-        const lineH = Math.max(4, boxH / lines.length);
         const boxW = Math.max(ax1 - ax0, 4);
+
+        if (lines.length === 1 && boxH > 28 && boxW > 24) {
+          const parts = lines[0].split(/\s+/).filter(Boolean);
+          if (parts.length >= 2) {
+            const totalChars = Math.max(1, lines[0].length);
+            const estRowH = Math.min(18, Math.max(8, Math.sqrt(((boxW * boxH) / totalChars) * 2.1)));
+            const estRows = Math.min(12, Math.max(2, Math.round(boxH / estRowH)));
+            const rowH = Math.min(22, Math.max(6, boxH / estRows));
+            const charsPerRow = Math.max(6, totalChars / estRows);
+            let rowIdx = 0;
+            let colChars = 0;
+            for (const tok of parts) {
+              if (colChars > 0 && colChars + tok.length > charsPerRow * 1.15 && rowIdx + 1 < estRows) {
+                rowIdx += 1;
+                colChars = 0;
+              }
+              const sf = Math.min(0.95, colChars / charsPerRow);
+              const ef = Math.min(1, (colChars + tok.length) / charsPerRow);
+              const tx0 = Math.min(pageW, ax0 + boxW * sf);
+              const tx1 = Math.min(pageW, Math.max(tx0 + 2, ax0 + boxW * ef));
+              const ty0 = Math.min(pageH, ay0 + rowIdx * rowH);
+              const ty1 = Math.min(pageH, ty0 + rowH);
+              words.push({ text: tok, bbox: [tx0, ty0, tx1, ty1], rotated: false });
+              colChars += tok.length + 1;
+            }
+            continue;
+          }
+        }
+
+        const lineH = Math.max(4, boxH / lines.length);
 
         lines.forEach((line, li) => {
           const ly0 = Math.min(pageH, ay0 + li * lineH);
