@@ -38,6 +38,19 @@ pub const ASM_SILVER_G: u8 = 0xC0;
 pub const ASM_SILVER_B: u8 = 0xC0;
 pub const EMPTY_SLOT_FILL_HEX: &str = "#F2F4F6";
 
+/// ISA-101 / ASM low-saturation neutral palette for confirmed process safety differentiation.
+/// Strictly avoids active alarm colours (`#EE3124`, `#FF0000`, `#00FF00`) on static backgrounds.
+pub const CARD_HEADER_NORMAL_HEX: &str = "#555F69";
+pub const CARD_HEADER_FGS_HEX: &str = "#535E66";
+pub const CARD_HEADER_PSD_HEX: &str = "#6A5A5A";
+pub const CARD_HEADER_ESD_HEX: &str = "#4E3E40";
+pub const SAFETY_BADGE_PSD_HEX: &str = "#463C3C";
+pub const SAFETY_BADGE_ESD_HEX: &str = "#352B2D";
+pub const SIGNAL_STROKE_NORMAL_HEX: &str = "#4A525A";
+pub const SIGNAL_STROKE_FGS_HEX: &str = "#4B5860";
+pub const SIGNAL_STROKE_PSD_HEX: &str = "#5A4B4B";
+pub const SIGNAL_STROKE_ESD_HEX: &str = "#3D2F31";
+
 /// Global frame geometry (header, margins, zone gutters, routing clearance).
 pub const HEADER_H: f64 = 104.0;
 pub const OUTER_MARGIN: f64 = 40.0;

@@ -1259,18 +1259,36 @@ pub fn validate_export_pre_write(
         }
     }
 
-    // 5. Zero unconfirmed PSD/ESD/FGS badges.
+    // 5. Zero unconfirmed PSD/ESD/FGS badges (across nav panels, instruments, AND valves).
     let confirmed_badges = plan
         .nav_packages
         .iter()
-        .filter(|p| p.node.effective_safety().confirmed_badge_label().is_some())
+        .filter(|p| p.node.effective_safety().confirmed_badge_text().is_some())
         .count()
         + plan
             .instruments
             .iter()
-            .filter(|i| i.node.effective_safety().confirmed_badge_label().is_some())
+            .filter(|i| i.node.effective_safety().confirmed_badge_text().is_some())
+            .count()
+        + plan
+            .valves
+            .iter()
+            .filter(|v| v.node.effective_safety().confirmed_badge_text().is_some())
             .count();
-    let rendered_badges = svg.matches("fill=\"#463C3C\"").count();
+    let rendered_by_attr = svg.matches("data-safety-badge=").count();
+    let rendered_by_fill = svg
+        .matches(&format!(
+            "fill=\"{}\"",
+            crate::design_constants::SAFETY_BADGE_PSD_HEX
+        ))
+        .count()
+        + svg
+            .matches(&format!(
+                "fill=\"{}\"",
+                crate::design_constants::SAFETY_BADGE_ESD_HEX
+            ))
+            .count();
+    let rendered_badges = rendered_by_attr.max(rendered_by_fill);
     if rendered_badges > confirmed_badges {
         push(
             QaGateViolationKind::UnconfirmedSafetyBadge,

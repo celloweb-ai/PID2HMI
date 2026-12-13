@@ -226,6 +226,43 @@ impl SafetyClassification {
         }
     }
 
+    /// Returns the full combined confirmed safety badge text in strict hierarchy order
+    /// (`ESD`, `PSD`, `FGS`), e.g. `"ESD"`, `"PSD"`, `"FGS"`, `"ESD/PSD"`, or `None` when
+    /// unconfirmed or lacking a shutdown/F&G safety function.
+    pub fn confirmed_badge_text(&self) -> Option<String> {
+        if self.confirmation != SafetyConfirmation::Confirmed {
+            return None;
+        }
+        let mut parts = Vec::with_capacity(3);
+        if self.functions.contains(&SafetyFunction::Esd) {
+            parts.push("ESD");
+        }
+        if self.functions.contains(&SafetyFunction::Psd) {
+            parts.push("PSD");
+        }
+        if self.functions.contains(&SafetyFunction::Fgs) {
+            parts.push("FGS");
+        }
+        (!parts.is_empty()).then(|| parts.join("/"))
+    }
+
+    /// Returns the highest-severity confirmed signal safety tier for dashed interlock routing.
+    /// Unconfirmed suggestions ALWAYS resolve to `SignalSafetyKind::Normal`.
+    pub fn signal_safety_kind(&self) -> SignalSafetyKind {
+        if self.confirmation != SafetyConfirmation::Confirmed {
+            return SignalSafetyKind::Normal;
+        }
+        if self.functions.contains(&SafetyFunction::Esd) {
+            SignalSafetyKind::Esd
+        } else if self.functions.contains(&SafetyFunction::Psd) {
+            SignalSafetyKind::Psd
+        } else if self.functions.contains(&SafetyFunction::Fgs) {
+            SignalSafetyKind::Fgs
+        } else {
+            SignalSafetyKind::Normal
+        }
+    }
+
     pub fn confirm_suggestion(&mut self, note: Option<String>) {
         if let Some(func) = self.suggested_function.take() {
             if func != SafetyFunction::Unknown && !self.functions.contains(&func) {
@@ -360,6 +397,42 @@ pub fn suggest_safety_heuristic(
         );
     }
     SafetyClassification::unknown()
+}
+
+/// Signal-line safety tier for visually differentiating normal BPCS control signals
+/// from confirmed `FGS`, `PSD`, and `ESD` safety interlock signals on Experion static diagrams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalSafetyKind {
+    #[default]
+    Normal,
+    Fgs,
+    Psd,
+    Esd,
+}
+
+impl SignalSafetyKind {
+    /// Returns the higher-severity signal tier (`Esd > Psd > Fgs > Normal`).
+    pub fn merge(self, other: Self) -> Self {
+        if self >= other {
+            self
+        } else {
+            other
+        }
+    }
+
+    pub fn is_shutdown(self) -> bool {
+        matches!(self, Self::Psd | Self::Esd)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Fgs => "fgs",
+            Self::Psd => "psd",
+            Self::Esd => "esd",
+        }
+    }
 }
 
 /// Typed valve fail mode preserving `Unknown` / not-specified instead of fabricating `FC`/`FO`.
@@ -588,20 +661,7 @@ impl StructuredAlarmLimits {
     }
 
     pub fn to_isa_codes(&self, tag: &str) -> Vec<String> {
-        let (_, letters, _) = extract_isa_parts(tag);
-        let pfx = if letters.starts_with("PD") || letters.starts_with("DP") {
-            "PDA"
-        } else {
-            match letters.chars().next() {
-                Some('P') => "PA",
-                Some('T') => "TA",
-                Some('L') => "LA",
-                Some('F') => "FA",
-                Some('V') => "VA",
-                Some('A') => "AA",
-                _ => "",
-            }
-        };
+        let pfx = Self::isa_alarm_prefix(tag);
         let mut out = Vec::new();
         for (present, level) in [
             (self.ll.is_some(), "LL"),
@@ -618,6 +678,90 @@ impl StructuredAlarmLimits {
             }
         }
         out
+    }
+
+    fn isa_alarm_prefix(tag: &str) -> &'static str {
+        let (_, letters, _) = extract_isa_parts(tag);
+        if letters.starts_with("PD") || letters.starts_with("DP") {
+            "PDA"
+        } else {
+            match letters.chars().next() {
+                Some('P') => "PA",
+                Some('T') => "TA",
+                Some('L') => "LA",
+                Some('F') => "FA",
+                Some('V') => "VA",
+                Some('A') => "AA",
+                _ => "",
+            }
+        }
+    }
+
+    fn format_compact_number(v: f64) -> String {
+        if (v - v.round()).abs() < 1e-6 && v.abs() < 1e9 {
+            format!("{}", v.round() as i64)
+        } else {
+            let s = format!("{v:.3}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+    }
+
+    /// Formats alarm levels with ISA variable prefix and numeric setpoints when present
+    /// (e.g. `"PALL:1.5/PAL:3/PAH:12/PAHH:15"`), or bare ISA codes (`"PALL/PAHH"`) when
+    /// levels are only `Configured` without numeric values.
+    pub fn format_display_line(&self, tag: &str) -> String {
+        let pfx = Self::isa_alarm_prefix(tag);
+        self.format_line_with_prefix(pfx)
+    }
+
+    /// Compact level-only display format (`"LL:1.5/L:3/H:12/HH:15"` or `"LL/HH"`) used when
+    /// card width is too narrow for full ISA-prefixed numeric setpoints without clipping.
+    pub fn format_compact_line(&self) -> String {
+        self.format_line_with_prefix("")
+    }
+
+    fn format_line_with_prefix(&self, pfx: &str) -> String {
+        let mut parts = Vec::with_capacity(4);
+        for (level, lim) in [
+            ("LL", &self.ll),
+            ("L", &self.l),
+            ("H", &self.h),
+            ("HH", &self.hh),
+        ] {
+            let Some(l) = lim else { continue };
+            let code = if pfx.is_empty() {
+                level.to_string()
+            } else {
+                format!("{pfx}{level}")
+            };
+            match l {
+                StructuredAlarmLimit::Value(v) => {
+                    parts.push(format!("{code}:{}", Self::format_compact_number(*v)));
+                }
+                StructuredAlarmLimit::Configured => parts.push(code),
+            }
+        }
+        parts.join("/")
+    }
+
+    /// Machine-readable SVG `data-alarm-limits` summary (e.g. `"LL=1.5;L=3;H=12;HH=15"`).
+    pub fn format_data_attr(&self) -> String {
+        let mut parts = Vec::with_capacity(4);
+        for (level, lim) in [
+            ("LL", &self.ll),
+            ("L", &self.l),
+            ("H", &self.h),
+            ("HH", &self.hh),
+        ] {
+            let Some(l) = lim else { continue };
+            match l {
+                StructuredAlarmLimit::Value(v) => {
+                    parts.push(format!("{level}={}", Self::format_compact_number(*v)));
+                }
+                StructuredAlarmLimit::Configured => parts.push(format!("{level}=X")),
+            }
+        }
+        parts.join(";")
     }
 
     pub fn from_codes(

@@ -13,7 +13,8 @@ use crate::design_constants::{
 };
 use crate::ir::{
     AttachmentRef, ConnectorDirection, EquipmentKind, EquipmentNode, FlowElementNode, HmiModel,
-    InstrumentNode, LaneHint, OffPageConnector, PipeClass, ValveKind, ValveNode, ZoneHint,
+    InstrumentNode, LaneHint, OffPageConnector, PipeClass, SignalSafetyKind, ValveKind, ValveNode,
+    ZoneHint,
 };
 use crate::process_graph::{EdgeDomain, GraphNode, NodeSubtype, ProcessGraph, TopologyKind};
 use crate::stage3_layout::{
@@ -1773,6 +1774,17 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         let from_tag = from_node_opt
             .map(|n| n.tag.clone())
             .unwrap_or_else(|| edge.from_node.clone());
+        let from_sk = from_node_opt
+            .map(|n| n.effective_safety().signal_safety_kind())
+            .unwrap_or(SignalSafetyKind::Normal);
+        let to_sk = to_node_opt
+            .map(|n| n.effective_safety().signal_safety_kind())
+            .unwrap_or(SignalSafetyKind::Normal);
+        let mut sig_safety_kind = from_sk.merge(to_sk);
+        if sig_safety_kind == SignalSafetyKind::Normal && edge.is_psd {
+            sig_safety_kind = SignalSafetyKind::Psd;
+        }
+        let sig_is_shutdown = edge.is_psd || sig_safety_kind.is_shutdown();
 
         // Special physical rule: HeatExchanger -> TempInstrument anchors on INLET/OUTLET nozzle pipes (TE),
         // NEVER in the middle of the exchanger shell!
@@ -1815,13 +1827,15 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                         signals.push(RoutedSignal {
                             from_tag: format!("{from_tag}:IN"),
                             to_tag: to_tag.clone(),
-                            is_psd: edge.is_psd,
+                            is_psd: sig_is_shutdown,
+                            safety_kind: sig_safety_kind,
                             points: pts_in,
                         });
                         signals.push(RoutedSignal {
                             from_tag: format!("{from_tag}:OUT"),
                             to_tag,
-                            is_psd: edge.is_psd,
+                            is_psd: sig_is_shutdown,
+                            safety_kind: sig_safety_kind,
                             points: pts_out,
                         });
                         continue;
@@ -1840,7 +1854,8 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                         signals.push(RoutedSignal {
                             from_tag,
                             to_tag,
-                            is_psd: edge.is_psd,
+                            is_psd: sig_is_shutdown,
+                            safety_kind: sig_safety_kind,
                             points: pts,
                         });
                         continue;
@@ -2059,7 +2074,8 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         signals.push(RoutedSignal {
             from_tag,
             to_tag,
-            is_psd: edge.is_psd,
+            is_psd: sig_is_shutdown,
+            safety_kind: sig_safety_kind,
             points: pts,
         });
     }
