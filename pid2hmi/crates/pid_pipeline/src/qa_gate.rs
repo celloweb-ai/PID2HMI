@@ -40,6 +40,14 @@ pub enum QaGateViolationKind {
     InvalidSimplification,
     /// QA-P02: an expected IR connection (process/sample/control) was not rendered.
     MissingRenderedConnection,
+    /// EXP-P01: SVG <-> overlay manifest box parity, canvas bounds, scale or empty-box violation.
+    ExportIntegrity,
+    /// EXP-P01: a PSD/ESD/FGS badge is rendered without an explicitly confirmed safety function.
+    UnconfirmedSafetyBadge,
+    /// EXP-P01: live alarm colours baked into a static background.
+    BakedAlarmColor,
+    /// ALM-P01: numeric alarm limits not strictly ordered LL < L < H < HH.
+    AlarmLimitOrder,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -939,5 +947,391 @@ pub fn validate_pre_render(
         checked_edges: graph.edges.len(),
         checked_paths,
         violations,
+    }
+}
+
+// ============================================================================
+// EXP-P01 / ALM-P01 — UNIFIED BLOCKING PRE-WRITE EXPORT GATE
+// ============================================================================
+
+/// Result of the blocking pre-write export gate. Artifacts MUST NOT be written when
+/// `passed == false`. `warnings` are non-blocking but must be surfaced to the user.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ExportValidationReport {
+    pub passed: bool,
+    pub blocking_violations: Vec<QaGateViolation>,
+    pub warnings: Vec<String>,
+}
+
+impl ExportValidationReport {
+    /// One-line human summary of the blocking violations (for error messages).
+    pub fn blocking_summary(&self) -> String {
+        self.blocking_violations
+            .iter()
+            .take(12)
+            .map(|v| format!("[{:?}] {}", v.kind, v.message))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
+const PI_VISION_SCALE: f64 = 0.8;
+const SCALE_TOLERANCE_PX: f64 = 0.1 + 1e-6;
+const SVG_MANIFEST_TOLERANCE_PX: f64 = 0.11;
+const BAKED_ALARM_COLORS: [&str; 3] = ["#EE3124", "#FF0000", "#00FF00"];
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn xml_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let needle = format!(" {name}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let end = tag[start..].find('"')? + start;
+    Some(&tag[start..end])
+}
+
+fn xml_attr_f64(tag: &str, name: &str) -> Option<f64> {
+    xml_attr(tag, name).and_then(|v| v.trim().parse::<f64>().ok())
+}
+
+/// `(slot, x, y, w, h)` for every `<rect ... data-pi-vision-slot="...">` in the SVG.
+fn svg_value_slots(svg: &str) -> Vec<(String, f64, f64, f64, f64)> {
+    let mut out = Vec::new();
+    let mut rest = svg;
+    while let Some(pos) = rest.find("<rect ") {
+        let after = &rest[pos..];
+        let Some(end) = after.find('>') else { break };
+        let tag = &after[..end];
+        if let Some(slot) = xml_attr(tag, "data-pi-vision-slot") {
+            if let (Some(x), Some(y), Some(w), Some(h)) = (
+                xml_attr_f64(tag, "x"),
+                xml_attr_f64(tag, "y"),
+                xml_attr_f64(tag, "width"),
+                xml_attr_f64(tag, "height"),
+            ) {
+                out.push((xml_unescape(slot), x, y, w, h));
+            }
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// Approximate bounding boxes `(content, rect)` of every `<text>` element in the SVG.
+fn svg_text_boxes(svg: &str) -> Vec<(String, Rect)> {
+    let mut out = Vec::new();
+    let mut rest = svg;
+    while let Some(pos) = rest.find("<text ") {
+        let after = &rest[pos..];
+        let Some(end) = after.find('>') else { break };
+        let tag = &after[..end];
+        let body_start = end + 1;
+        let body_end = after[body_start..]
+            .find("</text>")
+            .map(|e| e + body_start)
+            .unwrap_or(body_start);
+        let content = xml_unescape(after[body_start..body_end].trim());
+        if let (Some(x), Some(y)) = (xml_attr_f64(tag, "x"), xml_attr_f64(tag, "y")) {
+            if !content.is_empty() {
+                let fs = xml_attr_f64(tag, "font-size").unwrap_or(14.0);
+                let bold = xml_attr(tag, "font-weight").is_some_and(|w| w.starts_with('7'));
+                let w = crate::stage3_layout::estimate_text_width(&content, fs, bold);
+                let x0 = match xml_attr(tag, "text-anchor") {
+                    Some("middle") => x - w * 0.5,
+                    Some("end") => x - w,
+                    _ => x,
+                };
+                out.push((content, Rect::new(x0, y - fs * 0.78, w, fs * 0.95)));
+            }
+        }
+        rest = &after[body_end.max(end)..];
+    }
+    out
+}
+
+fn seg_rect(a: (f64, f64), b: (f64, f64)) -> Rect {
+    Rect::new(
+        a.0.min(b.0) - 1.0,
+        a.1.min(b.1) - 1.0,
+        (a.0 - b.0).abs().max(1.0) + 2.0,
+        (a.1 - b.1).abs().max(1.0) + 2.0,
+    )
+}
+
+/// Blocking pre-write export gate (EXP-P01 / ALM-P01), applied to BOTH topology-driven and legacy
+/// models. Must run BEFORE any SVG/PNG/JPG/JSON/ZIP artifact is written to disk.
+pub fn validate_export_pre_write(
+    model: &crate::ir::HmiModel,
+    plan: &LayoutPlan,
+    audit: &LayoutAudit,
+    rendered: &crate::stage5_svg::SvgRenderOutput,
+) -> ExportValidationReport {
+    use crate::ir::{AttachmentRef, SafetyConfirmation, TopologyConfidence};
+
+    let mut blocking: Vec<QaGateViolation> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut push = |kind: QaGateViolationKind, subject: String, message: String| {
+        blocking.push(QaGateViolation {
+            kind,
+            subject,
+            message,
+        })
+    };
+
+    // 0. Topology QA Gate (only meaningful when a typed process graph exists).
+    let mut topo_violations = Vec::new();
+    if let Some(pg) = &model.process_graph {
+        topo_violations = validate_pre_render(pg, plan, audit).violations;
+    } else {
+        // Legacy models: residual overlaps are still blocking.
+        for ov in &audit.residual_overlaps {
+            push(
+                QaGateViolationKind::GeometricCollision,
+                format!("{} <-> {}", ov.a_id, ov.b_id),
+                format!(
+                    "Residual bounding-box overlap between '{}' and '{}' ({:.1} px²)",
+                    ov.a_id, ov.b_id, ov.area_px2
+                ),
+            );
+        }
+    }
+
+    let manifest = &rendered.overlay_manifest;
+    let svg = &rendered.svg;
+
+    // 1. Canvas & PI Vision geometry contract.
+    if manifest.canvas_width != 3840
+        || manifest.canvas_height != 2160
+        || manifest.pi_vision_width != 3072
+        || manifest.pi_vision_height != 1806
+        || (manifest.pi_vision_scale - PI_VISION_SCALE).abs() > 1e-9
+    {
+        push(
+            QaGateViolationKind::ExportIntegrity,
+            "manifest".into(),
+            format!(
+                "Manifest geometry {}x{} -> {}x{} @ {} differs from 3840x2160 -> 3072x1806 @ 0.8",
+                manifest.canvas_width,
+                manifest.canvas_height,
+                manifest.pi_vision_width,
+                manifest.pi_vision_height,
+                manifest.pi_vision_scale
+            ),
+        );
+    }
+    for ob in &manifest.overlays {
+        if ob.x < 0.0
+            || ob.y < 0.0
+            || ob.width <= 0.0
+            || ob.height <= 0.0
+            || ob.x + ob.width > 3840.0
+            || ob.y + ob.height > 2160.0
+        {
+            push(
+                QaGateViolationKind::ExportIntegrity,
+                ob.tag.clone(),
+                format!(
+                    "Overlay box '{}' ({:.1},{:.1},{:.1}x{:.1}) is not strictly inside the 3840x2160 canvas",
+                    ob.tag, ob.x, ob.y, ob.width, ob.height
+                ),
+            );
+        }
+        let scaled = [
+            (ob.pi_vision_x, ob.x),
+            (ob.pi_vision_y, ob.y),
+            (ob.pi_vision_width, ob.width),
+            (ob.pi_vision_height, ob.height),
+        ];
+        if scaled
+            .iter()
+            .any(|(pv, k4)| (pv - k4 * PI_VISION_SCALE).abs() > SCALE_TOLERANCE_PX)
+        {
+            push(
+                QaGateViolationKind::ExportIntegrity,
+                ob.tag.clone(),
+                format!(
+                    "Overlay box '{}' PI Vision coordinates are not a uniform 0.8 scale of the 4K box (±0.1 px)",
+                    ob.tag
+                ),
+            );
+        }
+        if let Some(limits) = &ob.alarm_limits {
+            if let Some(why) = limits.ordering_violation() {
+                push(
+                    QaGateViolationKind::AlarmLimitOrder,
+                    ob.tag.clone(),
+                    format!("Alarm limits of '{}' are inconsistent: {why}", ob.tag),
+                );
+            }
+        }
+    }
+
+    // 2. Bidirectional 1-to-1 parity SVG `data-pi-vision-slot` <-> manifest overlays.
+    let slots = svg_value_slots(svg);
+    let mut unmatched: Vec<bool> = vec![true; manifest.overlays.len()];
+    for (slot, x, y, w, h) in &slots {
+        let hit = manifest.overlays.iter().enumerate().position(|(i, ob)| {
+            unmatched[i]
+                && ob.tag == *slot
+                && (ob.x - x).abs() <= SVG_MANIFEST_TOLERANCE_PX
+                && (ob.y - y).abs() <= SVG_MANIFEST_TOLERANCE_PX
+                && (ob.width - w).abs() <= SVG_MANIFEST_TOLERANCE_PX
+                && (ob.height - h).abs() <= SVG_MANIFEST_TOLERANCE_PX
+        });
+        match hit {
+            Some(i) => unmatched[i] = false,
+            None => push(
+                QaGateViolationKind::ExportIntegrity,
+                slot.clone(),
+                format!(
+                    "SVG value box '{slot}' at ({x:.1},{y:.1}) has no matching overlay manifest entry"
+                ),
+            ),
+        }
+    }
+    for (i, ob) in manifest.overlays.iter().enumerate() {
+        if unmatched[i] {
+            push(
+                QaGateViolationKind::ExportIntegrity,
+                ob.tag.clone(),
+                format!(
+                    "Overlay manifest entry '{}' has no matching SVG value box (data-pi-vision-slot)",
+                    ob.tag
+                ),
+            );
+        }
+    }
+
+    // 3. Value boxes stay EMPTY: no baked text and no pipe/signal crossing their interior.
+    let texts = svg_text_boxes(svg);
+    for ob in &manifest.overlays {
+        let interior = Rect::new(ob.x, ob.y, ob.width, ob.height).expanded(-2.0);
+        if interior.w <= 0.0 || interior.h <= 0.0 {
+            continue;
+        }
+        for (content, tr) in &texts {
+            if tr.intersection_area(&interior) > tr.w * tr.h * 0.5 {
+                push(
+                    QaGateViolationKind::ExportIntegrity,
+                    ob.tag.clone(),
+                    format!(
+                        "Value box '{}' must stay empty for PI Vision, but contains baked text '{content}'",
+                        ob.tag
+                    ),
+                );
+            }
+        }
+        let pipe_segments = plan.pipes.iter().flat_map(|p| {
+            p.points
+                .windows(2)
+                .map(move |w| (p.id.as_str(), w[0], w[1]))
+        });
+        let signal_segments = plan.signals.iter().flat_map(|s| {
+            s.points
+                .windows(2)
+                .map(move |w| (s.from_tag.as_str(), w[0], w[1]))
+        });
+        for (id, a, b) in pipe_segments.chain(signal_segments) {
+            if seg_rect(a, b).intersection_area(&interior) > 1.0 {
+                push(
+                    QaGateViolationKind::GeometricCollision,
+                    format!("{id} <-> box:{}", ob.tag),
+                    format!("Line '{id}' crosses the interior of value box '{}'", ob.tag),
+                );
+            }
+        }
+    }
+
+    // 4. Zero live alarm colours in the static background.
+    let svg_upper = svg.to_ascii_uppercase();
+    for color in BAKED_ALARM_COLORS {
+        if svg_upper.contains(color) {
+            push(
+                QaGateViolationKind::BakedAlarmColor,
+                color.into(),
+                format!("Static background contains live alarm colour {color}"),
+            );
+        }
+    }
+
+    // 5. Zero unconfirmed PSD/ESD/FGS badges.
+    let confirmed_badges = plan
+        .nav_packages
+        .iter()
+        .filter(|p| p.node.effective_safety().confirmed_badge_label().is_some())
+        .count()
+        + plan
+            .instruments
+            .iter()
+            .filter(|i| i.node.effective_safety().confirmed_badge_label().is_some())
+            .count();
+    let rendered_badges = svg.matches("fill=\"#463C3C\"").count();
+    if rendered_badges > confirmed_badges {
+        push(
+            QaGateViolationKind::UnconfirmedSafetyBadge,
+            "svg".into(),
+            format!(
+                "SVG renders {rendered_badges} safety badge(s) but only {confirmed_badges} entity(ies) have an explicitly confirmed safety function"
+            ),
+        );
+    }
+    for ob in &manifest.overlays {
+        if ob.is_psd && !ob.safety.is_confirmed_shutdown() {
+            push(
+                QaGateViolationKind::UnconfirmedSafetyBadge,
+                ob.tag.clone(),
+                format!(
+                    "Overlay '{}' flagged is_psd without confirmed safety classification",
+                    ob.tag
+                ),
+            );
+        }
+    }
+
+    blocking.extend(topo_violations);
+
+    // Non-blocking, user-visible warnings (unknown/pending facts are surfaced, never hidden).
+    if model.topology_confidence != TopologyConfidence::Confirmed {
+        warnings.push(format!(
+            "Topology confidence is {:?}: process relations have not been confirmed by a human reviewer",
+            model.topology_confidence
+        ));
+    }
+    let pending: Vec<&str> = manifest
+        .overlays
+        .iter()
+        .filter(|o| o.safety.confirmation == SafetyConfirmation::SuggestedPending)
+        .map(|o| o.tag.as_str())
+        .collect();
+    if !pending.is_empty() {
+        warnings.push(format!(
+            "{} safety classification suggestion(s) pending review (not rendered as PSD/ESD): {}",
+            pending.len(),
+            pending.join(", ")
+        ));
+    }
+    let unassigned: Vec<&str> = plan
+        .instruments
+        .iter()
+        .filter(|i| i.node.attached_to == AttachmentRef::Unassigned)
+        .map(|i| i.node.tag.as_str())
+        .collect();
+    if !unassigned.is_empty() {
+        warnings.push(format!(
+            "{} instrument(s) without confirmed hydraulic attachment (drawn without tap): {}",
+            unassigned.len(),
+            unassigned.join(", ")
+        ));
+    }
+
+    ExportValidationReport {
+        passed: blocking.is_empty(),
+        blocking_violations: blocking,
+        warnings,
     }
 }

@@ -231,6 +231,46 @@ pub fn sanitize_stem(raw: &str) -> String {
     }
 }
 
+/// Writes `bytes` to `path` atomically: data goes to a uniquely named temporary file in the SAME
+/// directory, is flushed and `fsync`ed, then renamed over the target. On any failure the temporary
+/// file is removed and a pre-existing target is left untouched (never partially overwritten).
+pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let dir = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
+        })?
+        .to_string_lossy()
+        .to_string();
+    let tmp = dir.join(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    let result = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Executes full Stage 6: renders 4K and 3072×1806 surfaces once each, encodes lossless PNGs and
 /// high-quality JPGs, serializes the overlay JSON, and packages all 6 AVEVA PI Vision artifacts
 /// into a `.zip` archive in memory (`Deflated(9)` for SVG/JSON, `Stored` for PNG/JPG).

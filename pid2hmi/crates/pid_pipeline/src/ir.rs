@@ -560,6 +560,33 @@ impl StructuredAlarmLimits {
         self.ll.is_some() || self.l.is_some() || self.h.is_some() || self.hh.is_some()
     }
 
+    /// Returns a description of the first ordering inconsistency among the NUMERIC limits present
+    /// (`LL < L < H < HH`, strictly), or `None` when consistent. `Configured` levels without a
+    /// numeric value are not compared (their setpoint is unknown, never invented).
+    pub fn ordering_violation(&self) -> Option<String> {
+        let numeric: Vec<(&str, f64)> = [
+            ("LL", &self.ll),
+            ("L", &self.l),
+            ("H", &self.h),
+            ("HH", &self.hh),
+        ]
+        .into_iter()
+        .filter_map(|(lvl, v)| match v {
+            Some(StructuredAlarmLimit::Value(x)) => Some((lvl, *x)),
+            _ => None,
+        })
+        .collect();
+        for (lvl, x) in &numeric {
+            if !x.is_finite() {
+                return Some(format!("{lvl} limit is not a finite number"));
+            }
+        }
+        numeric.windows(2).find_map(|w| {
+            let ((a, va), (b, vb)) = (w[0], w[1]);
+            (va >= vb).then(|| format!("{a} ({va}) must be strictly below {b} ({vb})"))
+        })
+    }
+
     pub fn to_isa_codes(&self, tag: &str) -> Vec<String> {
         let (_, letters, _) = extract_isa_parts(tag);
         let pfx = if letters.starts_with("PD") || letters.starts_with("DP") {
