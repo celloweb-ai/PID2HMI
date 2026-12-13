@@ -196,6 +196,7 @@ jobs:
           name: pid2hmi-tauri-windows-x64-installers
           path: pid2hmi/apps/pid-desktop/dist-installers/*
           if-no-files-found: error
+          retention-days: 3
 
       - name: Upload Windows Tauri portable ZIP artifact
         uses: actions/upload-artifact@v4
@@ -205,3 +206,4 @@ jobs:
             pid2hmi/apps/pid-desktop/dist-installers/*-portable.zip
             pid2hmi/apps/pid-desktop/dist-installers/SHA256SUMS.txt
           if-no-files-found: error
+          retention-days: 3
