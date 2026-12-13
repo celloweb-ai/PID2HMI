@@ -109,6 +109,7 @@ export function PreviewStep({
   const [showOverlayGuides, setShowOverlayGuides] = useState(false);
   const [showOverlayTable, setShowOverlayTable] = useState(false);
   const [showOverlapDetails, setShowOverlapDetails] = useState(false);
+  const [showQaDetails, setShowQaDetails] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<string | null>(null);
 
@@ -777,7 +778,13 @@ export function PreviewStep({
                     {residualOverlaps.length} {tr(lang, "colisões", "overlaps")}
                   </button>
 
-                  <span
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!experionPreview.qa_report.passed || experionPreview.qa_report.warnings.length > 0) {
+                        setShowQaDetails((v) => !v);
+                      }
+                    }}
                     style={{
                       backgroundColor: experionPreview.qa_report.passed
                         ? "var(--hmi-success-bg)"
@@ -793,11 +800,17 @@ export function PreviewStep({
                       experionPreview.qa_report.passed
                         ? experionPreview.qa_report.warnings.join(" | ") ||
                           tr(lang, "QA Gate aprovado", "QA Gate passed")
-                        : experionPreview.qa_report.blocking_violations
-                            .map((v) => `[${v.kind}] ${v.message}`)
-                            .join(" | ")
+                        : tr(
+                            lang,
+                            "Clique para inspecionar as violações bloqueantes do QA Gate",
+                            "Click to inspect blocking QA Gate violations"
+                          )
                     }
-                    className="inline-flex h-7 items-center gap-1 rounded-full border px-2.5 font-mono-tech text-[11px] font-bold"
+                    className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 font-mono-tech text-[11px] font-bold ${
+                      !experionPreview.qa_report.passed || experionPreview.qa_report.warnings.length > 0
+                        ? "cursor-pointer"
+                        : "cursor-default"
+                    }`}
                   >
                     {experionPreview.qa_report.passed
                       ? tr(
@@ -810,7 +823,7 @@ export function PreviewStep({
                           `QA BLOQUEADO (${experionPreview.qa_report.blocking_violations.length})`,
                           `QA BLOCKED (${experionPreview.qa_report.blocking_violations.length})`
                         )}
-                  </span>
+                  </button>
 
                   {snapshot.topology_confidence !== "confirmed" && onConfirmTopology && (
                     <button
@@ -1071,6 +1084,89 @@ export function PreviewStep({
               </span>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Expandable QA Gate Blocking Violations & Warnings Drawer */}
+      {isExperionMode && showQaDetails && experionPreview && (
+        <div
+          style={{
+            backgroundColor: experionPreview.qa_report.passed
+              ? "var(--hmi-warning-soft)"
+              : "var(--hmi-danger-soft)",
+            borderBottom: `1px solid ${experionPreview.qa_report.passed ? "var(--hmi-warning)" : "var(--hmi-danger)"}`,
+            color: experionPreview.qa_report.passed ? "var(--hmi-warning)" : "var(--hmi-danger)",
+          }}
+          className="px-4 py-2.5 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold">
+              {experionPreview.qa_report.passed
+                ? tr(
+                    lang,
+                    `Avisos do QA Gate (${experionPreview.qa_report.warnings.length}):`,
+                    `QA Gate warnings (${experionPreview.qa_report.warnings.length}):`
+                  )
+                : tr(
+                    lang,
+                    `Violações bloqueantes do QA Gate (${experionPreview.qa_report.blocking_violations.length}):`,
+                    `Blocking QA Gate violations (${experionPreview.qa_report.blocking_violations.length}):`
+                  )}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowQaDetails(false)}
+              className="rounded-full p-0.5 hover:bg-black/10"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {experionPreview.qa_report.blocking_violations.length > 0 && (() => {
+            const byKind = new Map<string, number>();
+            for (const v of experionPreview.qa_report.blocking_violations) {
+              byKind.set(v.kind, (byKind.get(v.kind) ?? 0) + 1);
+            }
+            return (
+              <div className="mt-1.5 space-y-1.5">
+                <div className="flex flex-wrap gap-1.5 font-mono-tech text-[11px]">
+                  {Array.from(byKind.entries()).map(([kind, count]) => (
+                    <span
+                      key={kind}
+                      style={{
+                        backgroundColor: "var(--hmi-panel)",
+                        borderColor: "var(--hmi-danger)",
+                      }}
+                      className="rounded-full border px-2.5 py-0.5 font-bold"
+                    >
+                      {kind}: {count}
+                    </span>
+                  ))}
+                </div>
+                <div className="max-h-24 space-y-0.5 overflow-y-auto font-mono-tech text-[10.5px] opacity-95">
+                  {experionPreview.qa_report.blocking_violations.slice(0, 12).map((v, idx) => (
+                    <div key={idx}>
+                      • [{v.kind}] {v.subject}: {v.message}
+                    </div>
+                  ))}
+                  {experionPreview.qa_report.blocking_violations.length > 12 && (
+                    <div className="opacity-75">
+                      … +{experionPreview.qa_report.blocking_violations.length - 12}{" "}
+                      {tr(lang, "demais violações", "more violations")}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {experionPreview.qa_report.warnings.length > 0 && (
+            <div className="mt-1.5 max-h-20 space-y-0.5 overflow-y-auto text-[11px]">
+              {experionPreview.qa_report.warnings.map((w, idx) => (
+                <div key={idx}>• {w}</div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

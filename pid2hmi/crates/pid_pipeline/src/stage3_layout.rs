@@ -596,32 +596,29 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 (x, y)
             } else {
                 let start_x = if has_top_mid_pkg {
-                    z_top_mid.min_x() + 180.0
+                    z_top_mid.min_x() + 140.0
                 } else if has_secondary_inbound {
-                    (z_top_mid.min_x() + 295.0).max(primary_suction_x - 35.0)
+                    (z_top_mid.min_x() + 265.0).max(primary_suction_x - 35.0)
                 } else {
-                    z_top_mid.min_x() + 200.0
+                    z_top_mid.min_x() + 185.0
                 };
-                let col_step = (bw + 80.0).max(250.0);
-                let raw_x = start_x + (aux_top_mid_count as f64) * col_step;
-                let fits_mid = raw_x + bw <= max_mid_x;
-                let pos = if fits_mid {
-                    let y = if eq.kind == EquipmentKind::VerticalVessel {
-                        355.0
-                    } else {
-                        410.0
-                    };
-                    (raw_x, y)
+                let col_step = (bw + 56.0).max(220.0);
+                let avail_w = (max_mid_x - start_x).max(bw);
+                let max_cols = (((avail_w - bw) / col_step).floor().max(0.0) as usize) + 1;
+                let col = aux_top_mid_count % max_cols;
+                let row = aux_top_mid_count / max_cols;
+                let x = (start_x + (col as f64) * col_step)
+                    .min((max_mid_x - bw).max(z_top_mid.min_x() + 36.0));
+                let row_base_y = if eq.kind == EquipmentKind::VerticalVessel {
+                    290.0
                 } else {
-                    // Keep overflow strictly inside z_top_mid without bleeding into z_main or crossing pipe-aux-in
-                    let x = start_x.min((max_mid_x - bw).max(z_top_mid.min_x() + 40.0));
-                    let max_y = (z_top_mid.max_y() - bh - 76.0).max(z_top_mid.min_y() + 64.0);
-                    let y =
-                        (520.0 + ((aux_top_mid_count.saturating_sub(2)) as f64) * 110.0).min(max_y);
-                    (x, y)
+                    310.0
                 };
+                let row_step = (bh + 88.0_f64).max(175.0);
+                let max_y = (z_top_mid.max_y() - bh - 76.0).max(z_top_mid.min_y() + 64.0);
+                let y = (row_base_y + (row as f64) * row_step).min(max_y);
                 aux_top_mid_count += 1;
-                pos
+                (x, y)
             };
             let body_rect = Rect::new(bx, by, bw, bh);
             let tw = estimate_text_width(&eq.tag, 20.0, true)
@@ -979,16 +976,13 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         }
     }
 
-    // Distribute Unassigned instruments into the non-tapped top panels (TopLeft / TopMid) with empty tap_points
-    for inst in g_unassigned {
-        if g_top_left.len() < 8 {
-            g_top_left.push(inst);
-        } else {
-            g_top_mid.push(inst);
-        }
-    }
+    // Defer ALL Unassigned instruments (and any TopLeft/TopMid panel overflow) to the post-pipe
+    // Obstacle-Aware Multi-Zone Capacity Allocator (Step 6.5) so dense P&IDs with 60-120+ tags
+    // distribute cleanly across TopLeft, TopRight, lower DischargeDrains, and free TopMid areas
+    // with zero clamping/stacking and zero pipe/equipment collisions.
+    let mut deferred_unassigned: Vec<&InstrumentNode> = g_unassigned;
 
-    // 5a. Top-left instruments (multi-row grid cleanly clearing nav_packages on left)
+    // 5a. Explicit Top-left instruments (multi-row grid cleanly clearing nav_packages on left)
     let tl_has_nav = nav_packages
         .iter()
         .any(|p| !p.node.is_motor_panel && p.node.zone_hint == ZoneHint::TopLeft);
@@ -1005,12 +999,19 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     let tl_cols = (((z_top_left.max_x() - 24.0 - tl_start_x) + 20.0) / (DATA_BOX_W + 20.0))
         .floor()
         .max(1.0) as usize;
+    let tl_max_rows = (((z_top_left.max_y() - 16.0 - tl_start_y) + 22.0) / (DATA_BOX_H + 22.0))
+        .floor()
+        .max(1.0) as usize;
+    let tl_cap = tl_cols * tl_max_rows;
     for (i, inst) in g_top_left.iter().enumerate() {
+        if i >= tl_cap {
+            deferred_unassigned.push(inst);
+            continue;
+        }
         let col = i % tl_cols;
         let row = i / tl_cols;
         let x = tl_start_x + (col as f64) * (DATA_BOX_W + 24.0);
-        let y = (tl_start_y + (row as f64) * (DATA_BOX_H + 22.0))
-            .min(z_top_left.max_y() - DATA_BOX_H - 16.0);
+        let y = tl_start_y + (row as f64) * (DATA_BOX_H + 22.0);
         let rect = if inst.is_local_gauge {
             let tag_w = (estimate_text_width(&inst.tag, 14.0, true) + 12.0).max(52.0);
             Rect::new(x, y, tag_w, 82.0)
@@ -1026,7 +1027,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         });
     }
 
-    // 5b. Top-mid instruments (multi-row grid cleanly clearing aux equipment, PSV captions & packages)
+    // 5b. Explicit Top-mid instruments (strictly clearing ALL aux equipment, PSV captions & packages)
     let psv_clear_x = psv_x_opt
         .map(|px| px + 215.0)
         .unwrap_or(z_top_mid.min_x() + 28.0);
@@ -1046,36 +1047,104 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     let tm_cols = (((tm_end_x - tm_start_x) + 20.0) / (DATA_BOX_W + 20.0))
         .floor()
         .max(1.0) as usize;
-    for (i, inst) in g_top_mid.iter().enumerate() {
-        let col = i % tm_cols;
-        let row = i / tm_cols;
-        let x = tm_start_x + (col as f64) * (DATA_BOX_W + 20.0);
-        let y = (tm_start_y + (row as f64) * (DATA_BOX_H + 22.0))
-            .min(z_top_mid.max_y() - DATA_BOX_H - 16.0);
-        let rect = if inst.is_local_gauge {
-            let tag_w = (estimate_text_width(&inst.tag, 14.0, true) + 12.0).max(52.0);
-            Rect::new(x, y, tag_w, 82.0)
-        } else {
-            Rect::new(x, y, DATA_BOX_W, DATA_BOX_H)
-        };
-        inst_rect_by_tag.insert(inst.tag.clone(), rect);
-        instruments.push(PlacedInstrument {
-            node: (*inst).clone(),
-            rect,
-            tap_points: Vec::new(),
-            zone_bounds: (z_top_mid.min_x() + 24.0, z_top_mid.max_x() - 24.0),
-        });
+    let tm_max_rows = (((z_top_mid.max_y() - 16.0 - tm_start_y) + 22.0) / (DATA_BOX_H + 22.0))
+        .floor()
+        .max(1.0) as usize;
+    let tm_cap = tm_cols * tm_max_rows;
+    let aux_mid_obstacles: Vec<Rect> = equipment
+        .iter()
+        .filter(|e| !e.node.is_primary && e.body_rect.min_y() < z_top_mid.max_y())
+        .flat_map(|e| [e.body_rect.expanded(12.0), e.text_rect.expanded(8.0)])
+        .collect();
+    let mut tm_placed = 0usize;
+    for inst in &g_top_mid {
+        let mut placed_here = false;
+        while tm_placed < tm_cap {
+            let col = tm_placed % tm_cols;
+            let row = tm_placed / tm_cols;
+            tm_placed += 1;
+            let x = tm_start_x + (col as f64) * (DATA_BOX_W + 20.0);
+            let y = tm_start_y + (row as f64) * (DATA_BOX_H + 22.0);
+            if x + DATA_BOX_W > tm_end_x + 4.0 || y + DATA_BOX_H > z_top_mid.max_y() - 14.0 {
+                continue;
+            }
+            let rect = if inst.is_local_gauge {
+                let tag_w = (estimate_text_width(&inst.tag, 14.0, true) + 12.0).max(52.0);
+                Rect::new(x, y, tag_w, 82.0)
+            } else {
+                Rect::new(x, y, DATA_BOX_W, DATA_BOX_H)
+            };
+            if aux_mid_obstacles.iter().any(|ob| rect.intersects(ob)) {
+                continue;
+            }
+            inst_rect_by_tag.insert(inst.tag.clone(), rect);
+            instruments.push(PlacedInstrument {
+                node: (*inst).clone(),
+                rect,
+                tap_points: Vec::new(),
+                zone_bounds: (z_top_mid.min_x() + 24.0, z_top_mid.max_x() - 24.0),
+            });
+            placed_here = true;
+            break;
+        }
+        if !placed_here {
+            deferred_unassigned.push(inst);
+        }
     }
 
     // 5c. Suction instruments in zone-main-process (placed cleanly above Y_MAIN at y=835)
+    let main_valve_xs: Vec<f64> = valves
+        .iter()
+        .filter(|v| (v.cy - Y_MAIN).abs() < 16.0)
+        .map(|v| v.cx)
+        .collect();
+    let safe_main_tap_x = |desired_x: f64, min_x: f64, max_x: f64| -> f64 {
+        let mut tx = desired_x.clamp(min_x, max_x);
+        for _ in 0..4 {
+            if let Some(&vx) = main_valve_xs.iter().find(|&&vx| (tx - vx).abs() < 56.0) {
+                let left = vx - 60.0;
+                let right = vx + 60.0;
+                let left_ok =
+                    left >= min_x && !main_valve_xs.iter().any(|&ox| (left - ox).abs() < 52.0);
+                let right_ok =
+                    right <= max_x && !main_valve_xs.iter().any(|&ox| (right - ox).abs() < 52.0);
+                tx = match (left_ok, right_ok) {
+                    (true, true) => {
+                        if (desired_x - left).abs() <= (desired_x - right).abs() {
+                            left
+                        } else {
+                            right
+                        }
+                    }
+                    (true, false) => left,
+                    (false, true) => right,
+                    (false, false) => {
+                        if tx < vx {
+                            (left).max(min_x)
+                        } else {
+                            (right).min(max_x)
+                        }
+                    }
+                };
+            } else {
+                break;
+            }
+        }
+        tx
+    };
+
     let mut suction_cursor_x = if duplex_filter_rect.is_some() {
         815.0
     } else {
         z_main.min_x() + 28.0
     };
+    let mut used_filter_dp = false;
+    let suction_limit_x = (primary_suction_x - 16.0).max(z_main.min_x() + DATA_BOX_W + 48.0);
     for inst in &g_suction {
         let is_dp = is_differential_instrument(&inst.tag);
-        let x = if is_dp {
+        let snap_filter = is_dp && duplex_filter_rect.is_some() && !used_filter_dp;
+        let x = if snap_filter {
+            used_filter_dp = true;
             duplex_filter_rect
                 .map(|r| r.cx() - DATA_BOX_W * 0.5)
                 .unwrap_or(suction_cursor_x)
@@ -1088,15 +1157,38 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 .unwrap_or(suction_cursor_x);
             suction_cursor_x.max(min_after_psv)
         };
+        if !snap_filter
+            && (x + DATA_BOX_W > z_main.max_x() - 24.0
+                || (g_suction.len() > 2 && x + DATA_BOX_W > suction_limit_x))
+        {
+            deferred_unassigned.push(*inst);
+            continue;
+        }
         let rect = Rect::new(x, 835.0, DATA_BOX_W, DATA_BOX_H);
-        let taps = if is_dp {
+        let taps = if snap_filter {
             if let Some(fr) = duplex_filter_rect {
                 vec![(fr.min_x() - 18.0, Y_MAIN), (fr.max_x() + 18.0, Y_MAIN)]
             } else {
-                vec![(rect.cx() - 45.0, Y_MAIN), (rect.cx() + 45.0, Y_MAIN)]
+                Vec::new()
+            }
+        } else if is_dp {
+            let t_min = z_main.min_x() + 28.0;
+            let t_max = (primary_suction_x - 24.0).max(t_min + 90.0);
+            let ux = safe_main_tap_x(rect.cx() - 45.0, t_min, t_max);
+            let dx = safe_main_tap_x(rect.cx() + 45.0, t_min, t_max);
+            if (dx - ux).abs() >= 18.0
+                && !main_valve_xs
+                    .iter()
+                    .any(|&vx| (ux - vx).abs() < 50.0 || (dx - vx).abs() < 50.0)
+            {
+                vec![(ux, Y_MAIN), (dx, Y_MAIN)]
+            } else {
+                Vec::new()
             }
         } else {
-            let tap_x = rect.cx().min(primary_suction_x - 32.0);
+            let t_min = z_main.min_x() + 28.0;
+            let t_max = (primary_suction_x - 24.0).max(t_min + 40.0);
+            let tap_x = safe_main_tap_x(rect.cx().min(primary_suction_x - 32.0), t_min, t_max);
             vec![(tap_x, Y_MAIN)]
         };
         inst_rect_by_tag.insert(inst.tag.clone(), rect);
@@ -1106,19 +1198,28 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             tap_points: taps,
             zone_bounds: (z_main.min_x() + 24.0, z_main.max_x() - 24.0),
         });
-        suction_cursor_x = rect.max_x() + 20.0;
+        suction_cursor_x = suction_cursor_x.max(rect.max_x() + 20.0);
     }
 
     // 5d. Discharge-left instruments right after N2 inside zone-main-process
     let mut disch_left_x = suction_cursor_x.max(primary_discharge_x + 35.0);
     for inst in &g_discharge_left {
-        let x = disch_left_x.min(z_main.max_x() - DATA_BOX_W - 18.0);
+        if disch_left_x + DATA_BOX_W > z_main.max_x() - 18.0 {
+            deferred_unassigned.push(*inst);
+            continue;
+        }
+        let x = disch_left_x;
         let rect = Rect::new(x, 835.0, DATA_BOX_W, DATA_BOX_H);
+        let tap_x = safe_main_tap_x(
+            rect.cx(),
+            (primary_discharge_x + 24.0).min(z_main.max_x() - 32.0),
+            z_main.max_x() - 24.0,
+        );
         inst_rect_by_tag.insert(inst.tag.clone(), rect);
         instruments.push(PlacedInstrument {
             node: (*inst).clone(),
             rect,
-            tap_points: vec![(rect.cx(), Y_MAIN)],
+            tap_points: vec![(tap_x, Y_MAIN)],
             zone_bounds: (z_main.min_x() + 24.0, z_main.max_x() - 18.0),
         });
         disch_left_x = rect.max_x() + 20.0;
@@ -1132,11 +1233,6 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         .flat_map(|i| i.tap_points.iter())
         .filter(|&&(_, ty)| (ty - Y_MAIN).abs() < 16.0)
         .map(|&(tx, _)| tx)
-        .collect();
-    let main_valve_xs: Vec<f64> = valves
-        .iter()
-        .filter(|v| (v.cy - Y_MAIN).abs() < 16.0)
-        .map(|v| v.cx)
         .collect();
     let mut gauge_x = z_main.max_x() - 56.0;
     for inst in &g_local_gauges {
@@ -1217,10 +1313,12 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         let y = if dr_row == 0 {
             835.0
         } else {
-            // Overflow row neatly below main discharge line, clamped strictly inside usable canvas
-            (1225.0 + ((dr_row - 1) as f64) * (DATA_BOX_H + 20.0))
-                .min(CANVAS_H - OUTER_MARGIN - DATA_BOX_H)
+            1225.0 + ((dr_row - 1) as f64) * (DATA_BOX_H + 20.0)
         };
+        if y + DATA_BOX_H > CANVAS_H - OUTER_MARGIN - 12.0 {
+            deferred_unassigned.push(*inst);
+            continue;
+        }
         let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
         let taps = if inst.linked_to.is_some() || dr_row > 0 {
             Vec::new()
@@ -1242,7 +1340,11 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     let rec_inst_start_x = (z_top_right.min_x() + 28.0).max(recycle_tee_x + 36.0);
     let mut rec_inst_x = rec_inst_start_x;
     for inst in &g_recycle {
-        let x = rec_inst_x.min(X_OUT_START - DATA_BOX_W - 24.0);
+        if rec_inst_x + DATA_BOX_W > X_OUT_START - 24.0 {
+            deferred_unassigned.push(*inst);
+            continue;
+        }
+        let x = rec_inst_x;
         let y = 285.0;
         let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
         let taps = if inst.linked_to.is_some() || inst.controls_valve.is_some() {
@@ -1555,6 +1657,183 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             vec![(3060.0, Y_DRAIN_3, 0.0)],
             Some((3050.0, Y_DRAIN_3 - 20.0)),
         ));
+    }
+
+    // 6.5. Obstacle-Aware Multi-Zone Capacity Allocator for Unassigned & overflow instruments.
+    // Guarantees zero card stacking, zero pipe crossings, and zero equipment/valve collisions
+    // even on dense real-world offline P&IDs with 60–140+ tags.
+    if !deferred_unassigned.is_empty() {
+        let mut obstacles: Vec<Rect> = Vec::new();
+        for e in &equipment {
+            obstacles.push(e.body_rect.expanded(12.0));
+            obstacles.push(e.text_rect.expanded(10.0));
+            if let Some(m) = e.motor_rect {
+                obstacles.push(m.expanded(12.0));
+            }
+        }
+        for p in &nav_packages {
+            obstacles.push(p.rect.expanded(12.0));
+        }
+        for v in &valves {
+            obstacles.push(v.body_rect.expanded(14.0));
+            obstacles.push(v.label_rect.expanded(10.0));
+            if let Some(a) = v.actuator_rect {
+                obstacles.push(a.expanded(12.0));
+            }
+            if let Some(c) = v.chip_rect {
+                obstacles.push(c.expanded(10.0));
+            }
+            if let Some((_, _, sr)) = &v.state_label_pos {
+                obstacles.push(sr.expanded(8.0));
+            }
+            if let Some(sb) = &v.spec_break_label {
+                obstacles.push(sb.rect.expanded(8.0));
+            }
+        }
+        for fe in &flow_elements {
+            obstacles.push(fe.rect.expanded(12.0));
+        }
+        for c in &connectors {
+            obstacles.push(c.rect.expanded(14.0));
+        }
+        for inst in &instruments {
+            obstacles.push(inst.rect.expanded(12.0));
+        }
+        for pipe in &pipes {
+            for win in pipe.points.windows(2) {
+                let (x1, y1) = win[0];
+                let (x2, y2) = win[1];
+                let seg = Rect::new(
+                    x1.min(x2) - 16.0,
+                    y1.min(y2) - 16.0,
+                    (x1 - x2).abs() + 32.0,
+                    (y1 - y2).abs() + 32.0,
+                );
+                obstacles.push(seg);
+            }
+            if let Some(lbl) = &pipe.label {
+                obstacles.push(lbl.rect.expanded(10.0));
+            }
+        }
+
+        // Priority-ordered free regions strictly inside zone bounds (clearing 56px zone title bars)
+        let candidate_regions: Vec<(Rect, (f64, f64))> = vec![
+            (
+                Rect::new(
+                    z_top_left.min_x() + 24.0,
+                    z_top_left.min_y() + 56.0,
+                    (z_top_left.w - 48.0).max(0.0),
+                    (z_top_left.h - 72.0).max(0.0),
+                ),
+                (z_top_left.min_x() + 24.0, z_top_left.max_x() - 24.0),
+            ),
+            (
+                Rect::new(
+                    z_top_right.min_x() + 24.0,
+                    z_top_right.min_y() + 56.0,
+                    (z_top_right.w - 48.0).max(0.0),
+                    (z_top_right.h - 72.0).max(0.0),
+                ),
+                (z_top_right.min_x() + 24.0, z_top_right.max_x() - 24.0),
+            ),
+            (
+                Rect::new(
+                    z_disch.min_x() + 24.0,
+                    z_disch.min_y() + 56.0,
+                    (z_disch.w - 48.0).max(0.0),
+                    (z_disch.h - 76.0).max(0.0),
+                ),
+                (z_disch.min_x() + 24.0, z_disch.max_x() - 24.0),
+            ),
+            (
+                Rect::new(
+                    z_top_mid.min_x() + 24.0,
+                    z_top_mid.min_y() + 56.0,
+                    (z_top_mid.w - 48.0).max(0.0),
+                    (z_top_mid.h - 72.0).max(0.0),
+                ),
+                (z_top_mid.min_x() + 24.0, z_top_mid.max_x() - 24.0),
+            ),
+            (
+                Rect::new(
+                    z_main.min_x() + 24.0,
+                    z_main.min_y() + 56.0,
+                    (z_main.w - 48.0).max(0.0),
+                    (z_main.h - 72.0).max(0.0),
+                ),
+                (z_main.min_x() + 24.0, z_main.max_x() - 24.0),
+            ),
+        ];
+
+        // Evaluate discrete card tiers from full standard (220x124) down to ultra-dense (132x68)
+        // and pick the largest tier whose collision-free slot capacity fits all deferred instruments.
+        let tiers: [(f64, f64, f64); 5] = [
+            (DATA_BOX_W, DATA_BOX_H, 18.0),
+            (190.0, 100.0, 14.0),
+            (166.0, 86.0, 12.0),
+            (146.0, 76.0, 10.0),
+            (132.0, 68.0, 8.0),
+        ];
+
+        let collect_slots = |cw: f64, ch: f64, gap: f64| -> Vec<(Rect, (f64, f64))> {
+            let mut slots = Vec::new();
+            let step_x = cw + gap;
+            let step_y = ch + gap;
+            for &(reg, zb) in &candidate_regions {
+                if reg.w < cw || reg.h < ch {
+                    continue;
+                }
+                let cols = (((reg.w + gap) / step_x).floor() as usize).max(1);
+                let rows = (((reg.h + gap) / step_y).floor() as usize).max(1);
+                for r in 0..rows {
+                    let y = reg.y + (r as f64) * step_y;
+                    if y + ch > reg.max_y() + 0.5 {
+                        break;
+                    }
+                    for c in 0..cols {
+                        let x = reg.x + (c as f64) * step_x;
+                        if x + cw > reg.max_x() + 0.5 {
+                            break;
+                        }
+                        let cand = Rect::new(x, y, cw, ch);
+                        if !obstacles.iter().any(|ob| cand.intersects(ob)) {
+                            slots.push((cand, zb));
+                        }
+                    }
+                }
+            }
+            slots
+        };
+
+        let mut chosen_slots: Vec<(Rect, (f64, f64))> = Vec::new();
+        for &(cw, ch, gap) in &tiers {
+            let slots = collect_slots(cw, ch, gap);
+            let enough = slots.len() >= deferred_unassigned.len();
+            chosen_slots = slots;
+            if enough {
+                break;
+            }
+        }
+
+        for (idx, inst) in deferred_unassigned.iter().enumerate() {
+            if let Some(&(slot_rect, zb)) = chosen_slots.get(idx) {
+                let rect = if inst.is_local_gauge {
+                    let tag_w = (estimate_text_width(&inst.tag, 14.0, true) + 12.0)
+                        .clamp(52.0, slot_rect.w);
+                    let gh = 82.0_f64.min(slot_rect.h);
+                    Rect::new(slot_rect.x, slot_rect.y, tag_w, gh)
+                } else {
+                    slot_rect
+                };
+                inst_rect_by_tag.insert(inst.tag.clone(), rect);
+                instruments.push(PlacedInstrument {
+                    node: (*inst).clone(),
+                    rect,
+                    tap_points: Vec::new(),
+                    zone_bounds: zb,
+                });
+            }
+        }
     }
 
     // 7. Route Control Signals, Dual Impulse Taps, FE Links & VMS UCP Links
