@@ -106,47 +106,13 @@ export function StepperHeader({
       >
         {/* Left: Soft-3D Extruded Brand Emblem + Title */}
         <div className="flex items-center gap-3.5">
-          <div className="neu-icon-orb h-11 w-11 shrink-0 p-1.5">
-            <svg width="32" height="32" viewBox="0 0 512 512" aria-hidden="true">
-              <defs>
-                <linearGradient id="pid-tile" x1="0" y1="0" x2="1" y2="1">
-                  <stop stopColor="#174957" />
-                  <stop offset="1" stopColor="#09212E" />
-                </linearGradient>
-                <linearGradient id="pid-screen" x1="0" y1="0" x2="0" y2="1">
-                  <stop stopColor="#157A88" />
-                  <stop offset="1" stopColor="#0C4A5B" />
-                </linearGradient>
-                <linearGradient id="pid-rim" x1="0" y1="0" x2="1" y2="1">
-                  <stop stopColor="#A8F0E2" />
-                  <stop offset="1" stopColor="#4BB8B5" />
-                </linearGradient>
-              </defs>
-              <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#pid-tile)" />
-              <rect
-                x="88"
-                y="96"
-                width="336"
-                height="242"
-                rx="32"
-                fill="url(#pid-screen)"
-                stroke="url(#pid-rim)"
-                strokeWidth="16"
-              />
-              <path
-                d="M132 250h65v-67h70v91h113"
-                fill="none"
-                stroke="#EBFBF7"
-                strokeWidth="22"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="197" cy="183" r="15" fill="#EBFBF7" />
-              <circle cx="267" cy="274" r="15" fill="#EBFBF7" />
-              <circle cx="355" cy="151" r="14" fill="#F2C17A" />
-              <path d="M238 344v45h36v-45" fill="#68C8C3" />
-              <path d="M180 400h152" stroke="#A8DED9" strokeWidth="22" strokeLinecap="round" />
-            </svg>
+          <div className="neu-icon-orb h-11 w-11 shrink-0 overflow-hidden p-0.5">
+            <img
+              src="/app-icon.png"
+              alt="PID2HMI"
+              draggable={false}
+              className="h-full w-full rounded-full object-contain"
+            />
           </div>
 
           <div className="leading-tight">

@@ -2085,3 +2085,101 @@ async fn p2_vlm_retry_recovers_from_transient_429_503_and_never_retries_401() {
         "API key must never leak in retry/auth error: {msg}"
     );
 }
+
+#[test]
+fn dense_offline_80_unassigned_tags_zero_overlaps_and_qa_gate_passes() {
+    let mut inputs: Vec<SimpleInstrumentInput> = Vec::new();
+    // 4 synthetic equipment items (primary pump + 3 auxiliary items)
+    for (tag, func, desc) in [
+        ("P-101A", "PUMP", "SYNTHETIC PROCESS PUMP A"),
+        ("P-101B", "PUMP", "SYNTHETIC PROCESS PUMP B"),
+        ("V-101", "VESSEL", "SYNTHETIC FEED DRUM"),
+        ("E-101", "HEAT_EXCHANGER", "SYNTHETIC PROCESS COOLER"),
+    ] {
+        inputs.push(SimpleInstrumentInput {
+            tag: tag.into(),
+            function: func.into(),
+            description: desc.into(),
+            layer: "EQUIPMENT".into(),
+            ..Default::default()
+        });
+    }
+    // 1 PSV + 4 valves
+    inputs.push(SimpleInstrumentInput {
+        tag: "PSV-101".into(),
+        function: "PSV".into(),
+        description: "RELIEF VALVE".into(),
+        layer: "VALVES".into(),
+        ..Default::default()
+    });
+    for (tag, func) in [
+        ("XV-101", "XV"),
+        ("FV-101", "FV"),
+        ("MOV-101", "MOV"),
+        ("BDV-101", "BDV"),
+    ] {
+        inputs.push(SimpleInstrumentInput {
+            tag: tag.into(),
+            function: func.into(),
+            description: "PROCESS VALVE".into(),
+            layer: "VALVES".into(),
+            ..Default::default()
+        });
+    }
+    // 80 synthetic instruments with no hydraulic attachment (Unassigned)
+    let prefixes = [
+        ("PI", "barg"),
+        ("TI", "C"),
+        ("FI", "m3/h"),
+        ("LI", "%"),
+        ("AI", "ppm"),
+        ("PIT", "barg"),
+        ("TIT", "C"),
+        ("FIT", "m3/h"),
+        ("LIT", "%"),
+        ("PDI", "bar"),
+    ];
+    for i in 0..80usize {
+        let (pref, unit) = prefixes[i % prefixes.len()];
+        let tag = format!("{pref}-{:04}", 1001 + i);
+        inputs.push(SimpleInstrumentInput {
+            tag,
+            function: pref.into(),
+            unit: unit.into(),
+            description: format!("SYNTHETIC LOOP {:02}", i + 1),
+            layer: "INSTRUMENTS".into(),
+            ..Default::default()
+        });
+    }
+
+    let model = model_from_simple_instruments("DENSE_80_SYNTHETIC", None, &inputs);
+    assert_eq!(
+        model.instruments.len(),
+        80,
+        "all 80 synthetic instruments must enter the IR"
+    );
+
+    let mut plan = compute_layout(&model);
+    let audit = resolve_collisions(&mut plan);
+    assert_eq!(
+        plan.instruments.len(),
+        80,
+        "all 80 instruments must be placed without silent drops"
+    );
+    assert!(
+        audit.residual_overlaps.is_empty(),
+        "dense 80-instrument offline model must resolve to 0 residual overlaps, got {} (first: {:?})",
+        audit.residual_overlaps.len(),
+        audit.residual_overlaps.first()
+    );
+
+    let rendered = render_experion_4k_svg(&plan).expect("render dense 80-tag SVG");
+    validate_svg_xml(&rendered.svg).expect("dense 80-tag SVG must be valid XML");
+    let qa = pid_pipeline::validate_export_pre_write(&model, &plan, &audit, &rendered);
+    assert!(
+        qa.passed,
+        "dense 80-instrument model must pass blocking QA Gate, got {} violations: {}",
+        qa.blocking_violations.len(),
+        qa.blocking_summary()
+    );
+}

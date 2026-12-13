@@ -1858,45 +1858,99 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         }
 
         let r = inst.rect;
-        let tag_bar_h = 30.0;
+        let is_compact = r.h < 115.0 || r.w < 200.0;
+        let tag_bar_h = if is_compact {
+            (r.h * 0.26).clamp(21.0, 28.0)
+        } else {
+            30.0
+        };
+        let footer_h = if is_compact {
+            (r.h * 0.23).clamp(18.0, 24.0)
+        } else {
+            28.0
+        };
+        let val_pad = if is_compact { 5.0 } else { 10.0 };
         let badge_lbl = eff_safety.confirmed_badge_label();
         let has_badge = badge_lbl.is_some();
         let tag_bar_fill = if has_badge { "#6A5A5A" } else { "#555F69" };
-        let val_x = r.x + 10.0;
-        let val_y = r.y + tag_bar_h + 10.0;
-        let val_w = r.w - 78.0;
-        let val_h = 44.0;
+        let val_x = r.x + if is_compact { 8.0 } else { 10.0 };
+        let val_y = r.y + tag_bar_h + val_pad;
+        let unit_col_w = if is_compact {
+            (r.w * 0.34).clamp(48.0, 68.0)
+        } else {
+            78.0
+        };
+        let val_w = (r.w - unit_col_w).max(58.0);
+        let val_h = if is_compact {
+            (r.h - tag_bar_h - footer_h - val_pad * 2.0).max(24.0)
+        } else {
+            44.0
+        };
         let alarms_str = inst.node.alarms.join("/");
         let tx_raw = inst.node.transmitter_tag.as_deref().unwrap_or("");
 
         // Auto-fit and safely truncate tag so long area-prefixed tags never collide with confirmed safety badge
-        let tag_avail_w = if has_badge { r.w - 64.0 } else { r.w - 18.0 };
-        let tag_fs = fit_font_size(&inst.node.tag, 17.0, 11.0, tag_avail_w, true);
+        let badge_w = if is_compact { 38.0 } else { 44.0 };
+        let tag_avail_w = if has_badge {
+            (r.w - badge_w - 20.0).max(40.0)
+        } else {
+            (r.w - 16.0).max(40.0)
+        };
+        let tag_fs = fit_font_size(
+            &inst.node.tag,
+            if is_compact { 14.5 } else { 17.0 },
+            9.5,
+            tag_avail_w,
+            true,
+        );
         let tag_txt = truncate_to_width(&inst.node.tag, tag_fs, tag_avail_w, true);
 
         // Auto-fit and safely truncate unit string to stay cleanly to the right of the #F2F4F6 PV box
-        let unit_avail_w = (r.max_x() - (val_x + val_w) - 14.0).max(46.0);
-        let unit_fs = fit_font_size(&inst.node.unit, 16.5, 10.5, unit_avail_w, false);
+        let unit_avail_w = (r.max_x() - (val_x + val_w) - 12.0).max(34.0);
+        let unit_fs = fit_font_size(
+            &inst.node.unit,
+            if is_compact { 13.5 } else { 16.5 },
+            9.0,
+            unit_avail_w,
+            false,
+        );
         let unit_txt = truncate_to_width(&inst.node.unit, unit_fs, unit_avail_w, false);
 
         // Auto-fit bottom bar (alarms left + transmitter code right) with guaranteed separation
         let tx_max_w = if alarms_str.is_empty() {
-            r.w - 20.0
+            r.w - 18.0
         } else {
-            (r.w * 0.34).max(52.0)
+            (r.w * 0.34).max(46.0)
         };
-        let tx_fs = fit_font_size(tx_raw, 13.5, 10.0, tx_max_w, true);
+        let tx_fs = fit_font_size(
+            tx_raw,
+            if is_compact { 11.5 } else { 13.5 },
+            8.5,
+            tx_max_w,
+            true,
+        );
         let tx_txt = truncate_to_width(tx_raw, tx_fs, tx_max_w, true);
         let tx_w = if tx_txt.is_empty() {
             0.0
         } else {
-            estimate_text_width(&tx_txt, tx_fs, true) + 10.0
+            estimate_text_width(&tx_txt, tx_fs, true) + 8.0
         };
-        let alarms_avail_w = (r.w - 20.0 - tx_w).max(50.0);
-        let alarms_fs = fit_font_size(&alarms_str, 13.5, 10.0, alarms_avail_w, false);
+        let alarms_avail_w = (r.w - 18.0 - tx_w).max(42.0);
+        let alarms_fs = fit_font_size(
+            &alarms_str,
+            if is_compact { 11.5 } else { 13.5 },
+            8.5,
+            alarms_avail_w,
+            false,
+        );
         let alarms_txt = truncate_to_width(&alarms_str, alarms_fs, alarms_avail_w, false);
 
         let safety_status = format!("{:?}", eff_safety.confirmation).to_ascii_lowercase();
+        let tag_baseline_y = if is_compact {
+            r.y + tag_bar_h * 0.72
+        } else {
+            r.y + 21.0
+        };
         writeln!(
             svg,
             r##"    <g id="{gid}" data-safety-status="{sstat}"{attach_attr}>
@@ -1913,22 +1967,32 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             h = r.h,
             th = tag_bar_h,
             bar = tag_bar_fill,
-            tx = r.x + 9.0,
-            ty = r.y + 21.0,
+            tx = r.x + 8.0,
+            ty = tag_baseline_y,
             tfs = tag_fs,
             font = FONT_STACK,
         )
         .ok();
 
         if let Some(badge) = badge_lbl {
+            let badge_h = if is_compact {
+                (tag_bar_h - 6.0).max(15.0)
+            } else {
+                20.0
+            };
+            let badge_y = r.y + (tag_bar_h - badge_h) * 0.5;
+            let badge_fs = if is_compact { 10.5 } else { 12.5 };
             writeln!(
                 svg,
-                r##"      <rect x="{bx:.1}" y="{by:.1}" width="44" height="20" rx="2" fill="#463C3C"/>
-      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="12.5" font-weight="700" fill="#F2F4F6">{badge}</text>"##,
-                bx = r.max_x() - 49.0,
-                by = r.y + 5.0,
-                btx = r.max_x() - 27.0,
-                bty = r.y + 19.5,
+                r##"      <rect x="{bx:.1}" y="{by:.1}" width="{bw:.1}" height="{bh:.1}" rx="2" fill="#463C3C"/>
+      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="{bfs:.1}" font-weight="700" fill="#F2F4F6">{badge}</text>"##,
+                bx = r.max_x() - badge_w - 5.0,
+                by = badge_y,
+                bw = badge_w,
+                bh = badge_h,
+                btx = r.max_x() - badge_w * 0.5 - 5.0,
+                bty = badge_y + badge_h * 0.74,
+                bfs = badge_fs,
                 font = FONT_STACK,
                 badge = esc(badge),
             )
@@ -1936,6 +2000,17 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         }
 
         // PI Vision Live Value Placeholder — ALWAYS EMPTY (#F2F4F6, #9AA2AA 1.5px border)
+        let unit_baseline_y = if is_compact {
+            val_y + val_h * 0.66
+        } else {
+            val_y + 28.0
+        };
+        let footer_line_y = r.max_y() - footer_h;
+        let footer_text_y = if is_compact {
+            r.max_y() - footer_h * 0.28
+        } else {
+            r.max_y() - 10.0
+        };
         writeln!(
             svg,
             r##"      <rect x="{vx:.1}" y="{vy:.1}" width="{vw:.1}" height="{vh:.1}" rx="2" fill="#F2F4F6" stroke="#9AA2AA" stroke-width="1.5" data-pi-vision-slot="{slot}"/>
@@ -1949,8 +2024,8 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             vw = val_w,
             vh = val_h,
             slot = esc(&inst.node.tag),
-            ux = r.max_x() - 10.0,
-            uy = val_y + 28.0,
+            ux = r.max_x() - if is_compact { 8.0 } else { 10.0 },
+            uy = unit_baseline_y,
             ufs = unit_fs,
             afs = alarms_fs,
             txfs = tx_fs,
@@ -1958,10 +2033,10 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             unit = esc(&unit_txt),
             lx1 = r.x + 8.0,
             lx2 = r.max_x() - 8.0,
-            ly = r.max_y() - 28.0,
-            ax = r.x + 10.0,
-            rx = r.max_x() - 10.0,
-            ay = r.max_y() - 10.0,
+            ly = footer_line_y,
+            ax = r.x + 9.0,
+            rx = r.max_x() - 9.0,
+            ay = footer_text_y,
             alarms = esc(&alarms_txt),
             tx = esc(&tx_txt),
         )

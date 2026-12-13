@@ -170,14 +170,22 @@ export function AboutModal({ open, onClose, credits, lang }: AboutModalProps) {
 
         <div className="space-y-4 p-6">
           <div className="hmi-subtle flex flex-wrap items-center justify-between gap-3 p-4">
-            <div>
-              <div className="text-base font-extrabold tracking-tight">PID2HMI v0.14.0</div>
-              <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-xs">
-                {tr(
-                  lang,
-                  "Conversor offline de P&IDs para telas estáticas Honeywell Experion PKS / ISA-101 compatíveis com AVEVA PI Vision (SVG, PNG e JPG).",
-                  "Offline P&ID converter to static Honeywell Experion PKS / ISA-101 backgrounds compatible with AVEVA PI Vision (SVG, PNG & JPG)."
-                )}
+            <div className="flex items-center gap-3.5">
+              <img
+                src="/app-icon.png"
+                alt="PID2HMI"
+                draggable={false}
+                className="h-12 w-12 shrink-0 rounded-xl shadow-md"
+              />
+              <div>
+                <div className="text-base font-extrabold tracking-tight">PID2HMI v0.14.0</div>
+                <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-xs">
+                  {tr(
+                    lang,
+                    "Conversor offline de P&IDs para telas estáticas Honeywell Experion PKS / ISA-101 compatíveis com AVEVA PI Vision (SVG, PNG e JPG).",
+                    "Offline P&ID converter to static Honeywell Experion PKS / ISA-101 backgrounds compatible with AVEVA PI Vision (SVG, PNG & JPG)."
+                  )}
+                </div>
               </div>
             </div>
             <span

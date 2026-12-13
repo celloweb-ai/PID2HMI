@@ -174,10 +174,22 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
 
         let pinned = collect_pinned_rects(plan);
 
-        // 4a. Separate instrument data_boxes from each other & from pinned rects (staying within zone_bounds)
+        // 4a. Separate instrument data_boxes from each other & from pinned rects (staying within zone bounds)
         for i in 0..plan.instruments.len() {
             let is_gauge_i = plan.instruments[i].node.is_local_gauge;
             let (zmin, zmax) = plan.instruments[i].zone_bounds;
+            let cur_center = (plan.instruments[i].rect.cx(), plan.instruments[i].rect.cy());
+            let (zy_min, zy_max) = plan
+                .zones
+                .iter()
+                .find(|z| {
+                    cur_center.0 >= z.rect.min_x()
+                        && cur_center.0 <= z.rect.max_x()
+                        && cur_center.1 >= z.rect.min_y()
+                        && cur_center.1 <= z.rect.max_y()
+                })
+                .map(|z| (z.rect.min_y() + 52.0, z.rect.max_y() - 12.0))
+                .unwrap_or((172.0, 2040.0));
             for j in 0..i {
                 let is_gauge_j = plan.instruments[j].node.is_local_gauge;
                 let a = plan.instruments[i].rect;
@@ -209,18 +221,25 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                 if is_gauge_i || is_gauge_j {
                     continue;
                 }
-                if a.expanded(MIN_DATA_BOX_GAP * 0.5).intersects(&b) {
-                    let next_x = b.max_x() + MIN_DATA_BOX_GAP;
+                let min_gap = if a.w < crate::stage3_layout::DATA_BOX_W - 4.0
+                    || b.w < crate::stage3_layout::DATA_BOX_W - 4.0
+                {
+                    10.0
+                } else {
+                    MIN_DATA_BOX_GAP
+                };
+                if a.expanded(min_gap * 0.5).intersects(&b) {
+                    let next_x = b.max_x() + min_gap;
                     if next_x + a.w <= zmax {
                         plan.instruments[i].rect.x = next_x;
                     } else {
                         plan.instruments[i].rect.x = zmin;
-                        // Avoid pushing an instrument right onto Y_MAIN (1120)
-                        let next_y = b.max_y() + MIN_DATA_BOX_GAP;
+                        // Avoid pushing an instrument right onto Y_MAIN (1120) or outside its zone
+                        let next_y = b.max_y() + min_gap;
                         plan.instruments[i].rect.y = if (next_y..next_y + a.h).contains(&1120.0) {
-                            1225.0
+                            1225.0_f64.min(zy_max - a.h).max(zy_min)
                         } else {
-                            next_y.min(2040.0 - a.h)
+                            next_y.clamp(zy_min, (zy_max - a.h).max(zy_min))
                         };
                     }
                     changed_in_pass = true;
@@ -238,13 +257,13 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                     let try_down = p_rect.max_y() + 16.0;
                     let try_left = p_rect.min_x() - cur.w - 18.0;
                     let mut moved = false;
-                    if try_up > 172.0 {
+                    if try_up >= zy_min {
                         plan.instruments[i].rect.y = try_up;
                         moved = true;
                     } else if try_right + cur.w <= zmax {
                         plan.instruments[i].rect.x = try_right;
                         moved = true;
-                    } else if try_down + cur.h < 2040.0 {
+                    } else if try_down + cur.h <= zy_max {
                         plan.instruments[i].rect.y = try_down;
                         moved = true;
                     } else if try_left >= zmin {
