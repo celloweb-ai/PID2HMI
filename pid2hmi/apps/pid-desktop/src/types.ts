@@ -81,6 +81,21 @@ export interface ExportValidationReport {
   warnings: string[];
 }
 
+export type ReviewDecision = "accepted" | "pending" | "rejected";
+
+export interface IsaTagValidationDto {
+  valid: boolean;
+  normalized: string;
+  measured_variable: string;
+  function_letters: string;
+  suffix: string;
+  kind: "instrument" | "alarm_designation" | "invalid";
+  warnings: string[];
+  error: string | null;
+  suggested_function: string | null;
+  suggested_unit: string | null;
+}
+
 export interface Instrument {
   tag: string;
   function: string;
@@ -88,7 +103,7 @@ export interface Instrument {
   description?: string;
   alarms?: AlarmLimits | null;
   assignment_source?: string;
-  decision: "accepted" | "rejected" | "pending" | string;
+  decision: ReviewDecision;
   layer: string;
   handle: string;
   x: number | null;
@@ -245,7 +260,7 @@ export interface PreviewItem {
   description: string;
   alarms_summary: string;
   assignment_source: string;
-  decision: string;
+  decision: ReviewDecision;
   layer: string;
   x: number;
   y: number;
@@ -311,6 +326,8 @@ export interface AppSnapshot {
   project: Project;
   can_undo: boolean;
   has_experion_model: boolean;
+  has_unsaved_changes: boolean;
+  session_restored: boolean;
   topology_confidence: TopologyConfidence;
   topology_verification: TopologyVerification;
   resolved_export_stem: string;
@@ -502,7 +519,7 @@ export interface UpdateInstrumentInput {
   function: string;
   unit: string;
   description: string;
-  decision: string;
+  decision: ReviewDecision;
   update_alarms?: boolean;
   alarm_ll?: string;
   alarm_l?: string;

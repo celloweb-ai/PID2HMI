@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauriRuntime } from "./api";
 import { tr, type Lang } from "./i18n";
 import type {
@@ -29,6 +30,8 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   project: { name: "", instruments: [] },
   can_undo: false,
   has_experion_model: false,
+  has_unsaved_changes: false,
+  session_restored: false,
   topology_confidence: "unverified",
   topology_verification: {
     source: "unknown",
@@ -175,7 +178,13 @@ export function App() {
     [lang, notify]
   );
 
-  // Initial load from Rust backend
+  // Keep latest dirty state and language in refs for native close-confirmation hook (P2 #4)
+  const hasUnsavedRef = useRef(false);
+  hasUnsavedRef.current = snapshot.has_unsaved_changes;
+  const langRef = useRef<Lang>(lang);
+  langRef.current = lang;
+
+  // Initial load from Rust backend (including automatic session restore P2 #5)
   useEffect(() => {
     if (!isTauriRuntime()) return;
     void (async () => {
@@ -183,11 +192,62 @@ export function App() {
         const [s, m] = await Promise.all([api.getState(), api.getStaticMetadata()]);
         setSnapshot(s);
         setMeta(m);
+        if (s.session_restored) {
+          const count = s.project.instruments.length;
+          notify(
+            "info",
+            tr(
+              langRef.current,
+              `Sessão anterior restaurada automaticamente (${count} tags).`,
+              `Previous session automatically restored (${count} tags).`
+            )
+          );
+          if (count > 0) {
+            setSelectedIndex(0);
+          }
+        }
       } catch (e) {
         notify("error", String(e));
       }
     })();
   }, [notify]);
+
+  // Exit confirmation when there are unsaved/unexported changes (P2 #4)
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!hasUnsavedRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+
+    let unlistenClose: (() => void) | undefined;
+    if (isTauriRuntime()) {
+      void getCurrentWindow()
+        .onCloseRequested((event) => {
+          if (!hasUnsavedRef.current) return;
+          const msg = tr(
+            langRef.current,
+            "Há alterações não exportadas/salvas na sessão atual.\n\nDeseja realmente sair do PID2HMI?",
+            "There are unsaved/unexported changes in the current session.\n\nDo you really want to exit PID2HMI?"
+          );
+          if (!window.confirm(msg)) {
+            event.preventDefault();
+          }
+        })
+        .then((fn) => {
+          unlistenClose = fn;
+        })
+        .catch(() => {
+          // Fallback to beforeunload if window event listener is unavailable
+        });
+    }
+
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      if (unlistenClose) unlistenClose();
+    };
+  }, []);
 
   // Native Tauri v2 Drag & Drop listener (accepts ANY file directly)
   useEffect(() => {
@@ -238,6 +298,37 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSaveSession = () =>
+    void runAction(async () => {
+      const next = await api.saveSession();
+      setSnapshot(next);
+      notify(
+        "success",
+        tr(
+          lang,
+          "Sessão salva em disco (será restaurada automaticamente ao reabrir).",
+          "Session saved to disk (will restore automatically on next launch)."
+        )
+      );
+    });
+
+  const handleClearSession = () => {
+    const confirmMsg = tr(
+      lang,
+      "Limpar a sessão atual e iniciar um projeto em branco? (A Base de Tags Excel não será apagada.)",
+      "Clear the current session and start a blank project? (The Excel Tag Database will remain intact.)"
+    );
+    if (!window.confirm(confirmMsg)) return;
+    void runAction(async () => {
+      const next = await api.clearSession();
+      setSnapshot(next);
+      setSourcePreview({ kind: "none" });
+      setSelectedIndex(null);
+      setNav("import");
+      notify("info", tr(lang, "Nova sessão iniciada.", "New session started."));
+    });
   };
 
   const handleUndo = () =>
@@ -294,7 +385,11 @@ export function App() {
         onSelect={setNav}
         snapshot={snapshot}
         onRenameProject={(name) => {
-          setSnapshot((prev) => ({ ...prev, project: { ...prev.project, name } }));
+          setSnapshot((prev) => ({
+            ...prev,
+            has_unsaved_changes: true,
+            project: { ...prev.project, name },
+          }));
           if (isTauriRuntime()) {
             if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
             renameTimerRef.current = setTimeout(() => {
@@ -305,6 +400,7 @@ export function App() {
                     prev.source_revision === updated.source_revision
                       ? {
                           ...prev,
+                          has_unsaved_changes: updated.has_unsaved_changes,
                           quality: updated.quality,
                           events: updated.events,
                         }
@@ -315,6 +411,9 @@ export function App() {
             }, 350);
           }
         }}
+        onSaveSession={handleSaveSession}
+        onClearSession={handleClearSession}
+        busy={busy}
         lang={lang}
         onSetLang={setLang}
         dark={dark}

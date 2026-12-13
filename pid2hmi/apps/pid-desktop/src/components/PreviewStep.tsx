@@ -7,6 +7,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Copy,
   Crosshair,
   Edit3,
@@ -57,7 +58,7 @@ interface PreviewStepProps {
   lang: Lang;
 }
 
-type ViewMode = "overlay" | "source" | "experion4k";
+type ViewMode = "overlay" | "source" | "experion4k" | "side_by_side";
 
 function base64ToUint8Array(b64: string): Uint8Array {
   const binary = atob(b64);
@@ -158,9 +159,9 @@ export function PreviewStep({
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  // Fetch live 4K Honeywell Experion PKS SVG when Experion 4K mode is active and project has content
+  // Fetch live 4K Honeywell Experion PKS SVG when Experion 4K or Side-by-Side mode is active
   useEffect(() => {
-    if (viewMode !== "experion4k" || !isTauriRuntime()) return;
+    if ((viewMode !== "experion4k" && viewMode !== "side_by_side") || !isTauriRuntime()) return;
     if (!hasAnything) {
       setExperionPreview(null);
       setExperionError(null);
@@ -561,9 +562,10 @@ export function PreviewStep({
 
   // Scale marker size proportionally to document size so markers stay readable on A0 PDFs & 4K scans
   const markerScale = Math.max(0.55, Math.min(2.4, Math.max(docW, docH) / 1100));
-  const isExperionMode = viewMode === "experion4k";
-  const showSourceLayer = hasSource && !isExperionMode;
-  const showOverlayLayer = viewMode === "overlay" && hasSource;
+  const isSideBySide = viewMode === "side_by_side" && hasSource;
+  const isExperionMode = viewMode === "experion4k" || isSideBySide;
+  const showSourceLayer = hasSource && viewMode !== "experion4k";
+  const showOverlayLayer = (viewMode === "overlay" || isSideBySide) && hasSource;
 
   const residualOverlaps = experionPreview?.layout_audit.residual_overlaps ?? [];
   const hasOverlaps = residualOverlaps.length > 0;
@@ -669,7 +671,7 @@ export function PreviewStep({
 
           <span style={{ backgroundColor: "var(--hmi-border)" }} className="h-5 w-px" />
 
-          {/* View Mode Switcher (Original + Tags / Original Only / Experion 4K PI Vision) */}
+          {/* View Mode Switcher (Original + Tags / Original Only / Experion 4K / Side-by-Side) */}
           <div className="inline-flex items-center gap-1 text-[11.5px]">
             {(
               [
@@ -680,6 +682,11 @@ export function PreviewStep({
                     ] as Array<[ViewMode, string]>)
                   : []),
                 ["experion4k", tr(lang, "Experion 4K (PI Vision)", "Experion 4K (PI Vision)")],
+                ...(hasSource
+                  ? ([["side_by_side", tr(lang, "Lado a Lado", "Side-by-Side")]] as Array<
+                      [ViewMode, string]
+                    >)
+                  : []),
               ] as Array<[ViewMode, string]>
             ).map(([mode, label]) => (
               <button
@@ -688,13 +695,14 @@ export function PreviewStep({
                 onClick={() => setViewMode(mode)}
                 className={`hmi-btn h-7 px-2.5 text-[11.5px] ${
                   viewMode === mode
-                    ? mode === "experion4k"
+                    ? mode === "experion4k" || mode === "side_by_side"
                       ? "hmi-btn-violet"
                       : "hmi-btn-teal"
                     : ""
                 }`}
               >
-                {label}
+                {mode === "side_by_side" && <Columns2 className="h-3.5 w-3.5" />}
+                <span>{label}</span>
               </button>
             ))}
           </div>
@@ -843,8 +851,8 @@ export function PreviewStep({
             </label>
           )}
 
-          {/* Multi-Page PDF Navigator (hidden in Experion 4K mode) */}
-          {!isExperionMode &&
+          {/* Multi-Page PDF Navigator (visible whenever source document is shown) */}
+          {showSourceLayer &&
             sourcePreview.kind === "pdf_document" &&
             sourcePreview.page_count > 1 && (
               <div className="inline-flex items-center gap-1 text-[11px]">
@@ -872,7 +880,7 @@ export function PreviewStep({
         </div>
 
         <div className="flex items-center gap-2">
-          {!isExperionMode && sourcePreview.kind === "pdf_document" && pdfDoc && (
+          {showSourceLayer && sourcePreview.kind === "pdf_document" && pdfDoc && (
             <button
               type="button"
               disabled={ocrBusy}
@@ -895,7 +903,7 @@ export function PreviewStep({
             </button>
           )}
 
-          {!isExperionMode && sourceBadge && (
+          {showSourceLayer && sourceBadge && (
             <span
               style={{
                 backgroundColor: "var(--hmi-subtle)",
@@ -1178,117 +1186,79 @@ export function PreviewStep({
         onMouseLeave={handleMouseUp}
         style={{ backgroundColor: "var(--hmi-canvas)" }}
         className={`relative flex flex-1 items-center justify-center overflow-hidden select-none ${
-          dragging ? "cursor-grabbing" : "cursor-grab"
-        }`}
+          isSideBySide ? "grid grid-cols-1 gap-3 p-3 lg:grid-cols-2" : ""
+        } ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
       >
-        {/* Unified Zoom/Pan Stage preserving exact aspect ratio of the document */}
-        <div
-          style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            transformOrigin: "center center",
-            aspectRatio: isExperionMode ? "16 / 9" : `${docW} / ${docH}`,
-          }}
-          className={`relative shadow-2xl ${
-            isExperionMode ? "h-full max-h-[92%] w-full max-w-[94%]" : "max-h-[92%] max-w-[94%]"
-          }`}
-        >
-          {/* 0. Native 4K Honeywell Experion PKS / ISA-101 Static PI Vision SVG */}
-          {isExperionMode && (
-            <div className="relative flex h-full w-full items-center justify-center rounded bg-[#C0C0C0]">
-              {experionLoading ? (
-                <div className="rounded-lg bg-slate-900/80 px-4 py-2 text-xs font-semibold text-white">
-                  {tr(lang, "Gerando SVG 4K Experion PKS...", "Generating Experion PKS 4K SVG...")}
-                </div>
-              ) : experionPreview && experionSvgDataUrl ? (
-                <>
-                  <img
-                    src={experionSvgDataUrl}
-                    alt="Experion PKS 4K HMI"
-                    draggable={false}
-                    className="block h-full w-full rounded object-contain"
-                  />
-                  {/* Optional PI Vision Overlay Guide Boxes */}
-                  {showOverlayGuides && (
-                    <svg
-                      viewBox={`0 0 ${experionPreview.overlay_manifest.canvas_width} ${experionPreview.overlay_manifest.canvas_height}`}
-                      className="pointer-events-none absolute inset-0 h-full w-full"
-                    >
-                      {experionPreview.overlay_manifest.overlays.map((ov, idx) => (
-                        <g key={`${ov.tag}-${idx}`}>
-                          <rect
-                            x={ov.x}
-                            y={ov.y}
-                            width={ov.width}
-                            height={ov.height}
-                            fill="#0284c7"
-                            fillOpacity={0.14}
-                            stroke="#0284c7"
-                            strokeWidth={3}
-                            strokeDasharray="10 6"
-                          />
-                          <text
-                            x={ov.x + 6}
-                            y={ov.y + ov.height - 6}
-                            fontSize={16}
-                            fontWeight="700"
-                            fontFamily="ui-monospace, monospace"
-                            fill="#0369a1"
-                          >
-                            PI ({ov.pi_vision_x},{ov.pi_vision_y})
-                          </text>
-                        </g>
-                      ))}
-                    </svg>
-                  )}
-                </>
-              ) : experionError ? (
-                <div className="max-w-lg rounded-lg bg-red-950/90 px-4 py-2 text-xs text-red-100">
-                  {tr(lang, "Erro ao gerar SVG 4K: ", "Failed to generate 4K SVG: ")}
-                  {experionError}
-                </div>
-              ) : (
-                <div className="rounded-lg bg-slate-900/80 px-4 py-2 text-xs text-slate-200">
-                  {tr(
-                    lang,
-                    "Execute no app desktop Tauri para visualizar o SVG 4K gerado pelo motor Rust.",
-                    "Run inside the Tauri desktop app to preview the Rust-generated 4K SVG."
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 1. PDF Original Backdrop (offline pdfjs-dist HiDPI Canvas) */}
-          {sourcePreview.kind === "pdf_document" && showSourceLayer && (
-            <canvas
-              ref={pdfCanvasRef}
-              style={{ opacity: backdropOpacity }}
-              className="block h-full w-full rounded bg-white"
-            />
-          )}
-
-          {/* 2. Raster Image Original Backdrop (PNG / JPG / WebP / converted TIFF & BMP) */}
-          {sourcePreview.kind === "raster_image" && showSourceLayer && (
-            <img
-              src={`data:${sourcePreview.mime};base64,${sourcePreview.data_base64}`}
-              alt={sourcePreview.file_name}
-              draggable={false}
-              style={{ opacity: backdropOpacity }}
-              className="block h-full w-full rounded bg-white object-contain"
-            />
-          )}
-
-          {/* 3. Unified SVG Layer: CAD Vector Backdrop + Interactive Instrument Overlay */}
-          {!isExperionMode && (
-            <svg
-              viewBox={`0 0 ${docW} ${docH}`}
-              className={`${
-                (sourcePreview.kind === "pdf_document" || sourcePreview.kind === "raster_image") &&
-                showSourceLayer
-                  ? "absolute inset-0 h-full w-full"
-                  : "block h-full w-full rounded"
-              }`}
+        {/* Left/Single Pane: Original P&ID Source + Interactive Instrument Overlay */}
+        {showSourceLayer && (
+          <div
+            className={
+              isSideBySide
+                ? "relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--hmi-border)] bg-black/15"
+                : "contents"
+            }
+          >
+            {isSideBySide && (
+              <div
+                style={{
+                  backgroundColor: "var(--hmi-panel)",
+                  borderBottom: "1px solid var(--hmi-border)",
+                }}
+                className="z-10 flex shrink-0 items-center justify-between px-3 py-1.5 text-[11px] font-bold"
+              >
+                <span style={{ color: "var(--hmi-teal)" }}>
+                  {tr(lang, "P&ID Original", "Original P&ID")}
+                  {sourceBadge ? ` · ${sourceBadge.label}` : ""}
+                </span>
+                <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech">
+                  {visibleItems.length} {tr(lang, "tag(s)", "tag(s)")}
+                </span>
+              </div>
+            )}
+            <div
+              className={
+                isSideBySide
+                  ? "relative flex flex-1 items-center justify-center overflow-hidden p-2"
+                  : "contents"
+              }
             >
+              <div
+                style={{
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  transformOrigin: "center center",
+                  aspectRatio: `${docW} / ${docH}`,
+                }}
+                className="relative max-h-[92%] max-w-[94%] shadow-2xl"
+              >
+                {/* 1. PDF Original Backdrop (offline pdfjs-dist HiDPI Canvas) */}
+                {sourcePreview.kind === "pdf_document" && (
+                  <canvas
+                    ref={pdfCanvasRef}
+                    style={{ opacity: backdropOpacity }}
+                    className="block h-full w-full rounded bg-white"
+                  />
+                )}
+
+                {/* 2. Raster Image Original Backdrop (PNG / JPG / WebP / converted TIFF & BMP) */}
+                {sourcePreview.kind === "raster_image" && (
+                  <img
+                    src={`data:${sourcePreview.mime};base64,${sourcePreview.data_base64}`}
+                    alt={sourcePreview.file_name}
+                    draggable={false}
+                    style={{ opacity: backdropOpacity }}
+                    className="block h-full w-full rounded bg-white object-contain"
+                  />
+                )}
+
+                {/* 3. Unified SVG Layer: CAD Vector Backdrop + Interactive Instrument Overlay */}
+                <svg
+                  viewBox={`0 0 ${docW} ${docH}`}
+                  className={`${
+                    sourcePreview.kind === "pdf_document" || sourcePreview.kind === "raster_image"
+                      ? "absolute inset-0 h-full w-full"
+                      : "block h-full w-full rounded"
+                  }`}
+                >
               {/* Neutral backdrop for CAD Vector */}
               {sourcePreview.kind === "cad_vector" && (
                 <rect
@@ -1530,12 +1500,124 @@ export function PreviewStep({
                     </g>
                   );
                 })}
-            </svg>
-          )}
-        </div>
+                </svg>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Right/Single Pane: Native 4K Honeywell Experion PKS / ISA-101 Static PI Vision SVG */}
+        {isExperionMode && (
+          <div
+            className={
+              isSideBySide
+                ? "relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--hmi-border)] bg-black/15"
+                : "contents"
+            }
+          >
+            {isSideBySide && (
+              <div
+                style={{
+                  backgroundColor: "var(--hmi-panel)",
+                  borderBottom: "1px solid var(--hmi-border)",
+                }}
+                className="z-10 flex shrink-0 items-center justify-between px-3 py-1.5 text-[11px] font-bold"
+              >
+                <span style={{ color: "var(--hmi-violet)" }}>
+                  {tr(lang, "Experion PKS 4K / PI Vision", "Experion PKS 4K / PI Vision")}
+                </span>
+                {experionPreview && (
+                  <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech">
+                    {experionPreview.overlay_manifest.overlays.length}{" "}
+                    {tr(lang, "boxes", "boxes")}
+                  </span>
+                )}
+              </div>
+            )}
+            <div
+              className={
+                isSideBySide
+                  ? "relative flex flex-1 items-center justify-center overflow-hidden p-2"
+                  : "contents"
+              }
+            >
+              <div
+                style={{
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  transformOrigin: "center center",
+                  aspectRatio: "16 / 9",
+                }}
+                className="relative h-full max-h-[92%] w-full max-w-[94%] shadow-2xl"
+              >
+                <div className="relative flex h-full w-full items-center justify-center rounded bg-[#C0C0C0]">
+                  {experionLoading ? (
+                    <div className="rounded-lg bg-slate-900/80 px-4 py-2 text-xs font-semibold text-white">
+                      {tr(lang, "Gerando SVG 4K Experion PKS...", "Generating Experion PKS 4K SVG...")}
+                    </div>
+                  ) : experionPreview && experionSvgDataUrl ? (
+                    <>
+                      <img
+                        src={experionSvgDataUrl}
+                        alt="Experion PKS 4K HMI"
+                        draggable={false}
+                        className="block h-full w-full rounded object-contain"
+                      />
+                      {/* Optional PI Vision Overlay Guide Boxes */}
+                      {showOverlayGuides && (
+                        <svg
+                          viewBox={`0 0 ${experionPreview.overlay_manifest.canvas_width} ${experionPreview.overlay_manifest.canvas_height}`}
+                          className="pointer-events-none absolute inset-0 h-full w-full"
+                        >
+                          {experionPreview.overlay_manifest.overlays.map((ov, idx) => (
+                            <g key={`${ov.tag}-${idx}`}>
+                              <rect
+                                x={ov.x}
+                                y={ov.y}
+                                width={ov.width}
+                                height={ov.height}
+                                fill="#0284c7"
+                                fillOpacity={0.14}
+                                stroke="#0284c7"
+                                strokeWidth={3}
+                                strokeDasharray="10 6"
+                              />
+                              <text
+                                x={ov.x + 6}
+                                y={ov.y + ov.height - 6}
+                                fontSize={16}
+                                fontWeight="700"
+                                fontFamily="ui-monospace, monospace"
+                                fill="#0369a1"
+                              >
+                                PI ({ov.pi_vision_x},{ov.pi_vision_y})
+                              </text>
+                            </g>
+                          ))}
+                        </svg>
+                      )}
+                    </>
+                  ) : experionError ? (
+                    <div className="max-w-lg rounded-lg bg-red-950/90 px-4 py-2 text-xs text-red-100">
+                      {tr(lang, "Erro ao gerar SVG 4K: ", "Failed to generate 4K SVG: ")}
+                      {experionError}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg bg-slate-900/80 px-4 py-2 text-xs text-slate-200">
+                      {tr(
+                        lang,
+                        "Execute no app desktop Tauri para visualizar o SVG 4K gerado pelo motor Rust.",
+                        "Run inside the Tauri desktop app to preview the Rust-generated 4K SVG."
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* PDF Loading / Error Status */}
-        {!isExperionMode && pdfRendering && (
+        {showSourceLayer && pdfRendering && (
           <div
             style={{ backgroundColor: "var(--hmi-header-top)", color: "var(--hmi-teal)" }}
             className="pointer-events-none absolute top-4 right-4 rounded-lg px-3 py-1.5 text-xs font-semibold shadow"
@@ -1543,14 +1625,14 @@ export function PreviewStep({
             {tr(lang, "Renderizando PDF…", "Rendering PDF…")}
           </div>
         )}
-        {!isExperionMode && pdfError && (
+        {showSourceLayer && pdfError && (
           <div className="absolute top-4 right-4 max-w-sm rounded-lg border border-red-500/40 bg-red-950/90 px-3 py-2 text-xs text-red-100 shadow">
             {pdfError}
           </div>
         )}
 
         {/* Legend Pill */}
-        {showOverlayLayer && preview.items.length > 0 && (
+        {showOverlayLayer && !isSideBySide && preview.items.length > 0 && (
           <div className="hmi-panel pointer-events-none absolute left-4 top-4 flex items-center gap-3 px-3 py-1.5 text-[11px] shadow-xs">
             <span className="flex items-center gap-1.5">
               <span

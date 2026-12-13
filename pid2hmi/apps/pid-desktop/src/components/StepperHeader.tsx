@@ -1,4 +1,4 @@
-import { Database, Layers } from "lucide-react";
+import { Database, Layers, RotateCcw, Save } from "lucide-react";
 import type { ActiveNav, AppSnapshot } from "../types";
 import { tr, type Lang } from "../i18n";
 
@@ -7,6 +7,9 @@ interface StepperHeaderProps {
   onSelect: (nav: ActiveNav) => void;
   snapshot: AppSnapshot;
   onRenameProject: (name: string) => void;
+  onSaveSession: () => void;
+  onClearSession: () => void;
+  busy: boolean;
   lang: Lang;
   onSetLang: (lang: Lang) => void;
   dark: boolean;
@@ -22,6 +25,9 @@ export function StepperHeader({
   onSelect,
   snapshot,
   onRenameProject,
+  onSaveSession,
+  onClearSession,
+  busy,
   lang,
   onSetLang,
   dark,
@@ -33,6 +39,10 @@ export function StepperHeader({
 }: StepperHeaderProps) {
   const { quality, tag_db_count } = snapshot;
   const conflicts = quality.unit_conflicts.length;
+  const hasWorkspace =
+    snapshot.project.instruments.length > 0 ||
+    snapshot.has_experion_model ||
+    snapshot.preview.has_source_preview;
 
   const steps: Array<{
     id: ActiveNav;
@@ -161,16 +171,59 @@ export function StepperHeader({
           </div>
         </div>
 
-        {/* Right: Project Name Input + LOCAL + RUST / v0.12.0 */}
-        <div className="flex flex-wrap items-center gap-4">
+        {/* Right: Project Name Input + Session Controls + LOCAL + RUST / v0.12.0 */}
+        <div className="flex flex-wrap items-center gap-3">
           <input
             type="text"
             value={snapshot.project.name}
             onChange={(e) => onRenameProject(e.target.value)}
             placeholder={tr(lang, "Nome da tela / projeto…", "Display / project name…")}
             aria-label={tr(lang, "Nome do projeto", "Project name")}
-            className="w-48 rounded-md border border-[#2b4a59] bg-[#0a1d26]/80 px-2.5 py-1 text-xs font-medium text-[#E8F1F6] placeholder-[#7FA2B0] outline-none transition focus:border-[#38D9C8] focus:ring-1 focus:ring-[#38D9C8]/40"
+            className="w-44 rounded-md border border-[#2b4a59] bg-[#0a1d26]/80 px-2.5 py-1 text-xs font-medium text-[#E8F1F6] placeholder-[#7FA2B0] outline-none transition focus:border-[#38D9C8] focus:ring-1 focus:ring-[#38D9C8]/40"
           />
+
+          {hasWorkspace && (
+            <div className="flex items-center gap-1.5">
+              {snapshot.has_unsaved_changes && (
+                <span
+                  title={tr(
+                    lang,
+                    "Há alterações pendentes de exportação/confirmação de salvamento",
+                    "There are unsaved/unexported session changes"
+                  )}
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-200"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />
+                  {tr(lang, "Não salvo", "Unsaved")}
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onSaveSession}
+                title={tr(
+                  lang,
+                  "Salvar sessão de trabalho em disco (restaurada automaticamente ao reabrir)",
+                  "Save working session to disk (automatically restored on next launch)"
+                )}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#2b4a59] bg-[#0f2c38] px-2 text-[11px] font-semibold text-[#C9ECEE] transition hover:border-[#38D9C8] hover:text-white disabled:opacity-50"
+              >
+                <Save className="h-3 w-3" />
+                <span>{tr(lang, "Salvar", "Save")}</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onClearSession}
+                title={tr(lang, "Limpar e iniciar nova sessão", "Clear and start a new session")}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#2b4a59] bg-[#0f2c38] px-2 text-[11px] font-semibold text-[#A5C3D2] transition hover:border-rose-400/60 hover:text-rose-200 disabled:opacity-50"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{tr(lang, "Nova", "New")}</span>
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-3 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[#5AE8B9]">
               <span className="h-2 w-2 rounded-full bg-[#5AE8B9]" />
