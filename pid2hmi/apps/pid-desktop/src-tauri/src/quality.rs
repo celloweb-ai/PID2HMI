@@ -71,10 +71,10 @@ impl QualityReport {
         };
 
         for (index, inst) in project.instruments.iter().enumerate() {
-            match inst.decision.as_str() {
-                "accepted" => report.accepted += 1,
-                "rejected" => report.rejected += 1,
-                _ => report.pending += 1,
+            match inst.decision {
+                domain::ReviewDecision::Accepted => report.accepted += 1,
+                domain::ReviewDecision::Rejected => report.rejected += 1,
+                domain::ReviewDecision::Pending => report.pending += 1,
             }
 
             let active_rows = domain::candidates(&inst.tag, registry);
@@ -127,7 +127,7 @@ impl QualityReport {
                         });
                     }
                 }
-            } else if inst.decision == "accepted"
+            } else if inst.decision == domain::ReviewDecision::Accepted
                 && domain::infer_isa_default_unit(&inst.tag, catalog).is_some()
             {
                 report.unit_conflicts.push(UnitConflict {
@@ -177,7 +177,7 @@ impl QualityReport {
         let audit_items: Vec<(String, String, String)> = project
             .instruments
             .iter()
-            .filter(|i| i.decision != "rejected")
+            .filter(|i| i.decision != domain::ReviewDecision::Rejected)
             .map(|i| (i.tag.clone(), i.function.clone(), i.unit.clone()))
             .collect();
         report.hmi_compliance =

@@ -221,7 +221,7 @@ fn rev_08_rev_09_rev_10_reject_bulk_equivalence_prune_unmatched_and_export_manua
     )
     .unwrap();
     let (count, norm) = apply_bulk_decision(&mut proj_bulk, &[2], "rejected");
-    assert_eq!((count, norm), (1, "rejected"));
+    assert_eq!((count, norm), (1, crate::domain::ReviewDecision::Rejected));
 
     // REV-10: Add a manual tag ("PI-777") not present in base_model
     let manual_inst = Instrument {
@@ -1361,4 +1361,146 @@ fn top_p01_confirm_and_invalidate_topology_and_vlm_project_sync() {
             .as_deref(),
         Some("Tag edited")
     );
+}
+
+#[test]
+fn p2_review_decision_enum_roundtrip_and_legacy_deserialization() {
+    use crate::domain::ReviewDecision;
+
+    // Canonical serialization
+    assert_eq!(
+        serde_json::to_string(&ReviewDecision::Accepted).unwrap(),
+        "\"accepted\""
+    );
+    assert_eq!(
+        serde_json::to_string(&ReviewDecision::Pending).unwrap(),
+        "\"pending\""
+    );
+    assert_eq!(
+        serde_json::to_string(&ReviewDecision::Rejected).unwrap(),
+        "\"rejected\""
+    );
+
+    // Tolerant legacy deserialization (EN + PT-BR + unknown -> Pending)
+    assert_eq!(
+        serde_json::from_str::<ReviewDecision>("\"accepted\"").unwrap(),
+        ReviewDecision::Accepted
+    );
+    assert_eq!(
+        serde_json::from_str::<ReviewDecision>("\"Aceito\"").unwrap(),
+        ReviewDecision::Accepted
+    );
+    assert_eq!(
+        serde_json::from_str::<ReviewDecision>("\"REJEITADO\"").unwrap(),
+        ReviewDecision::Rejected
+    );
+    assert_eq!(
+        serde_json::from_str::<ReviewDecision>("\"unexpected_legacy\"").unwrap(),
+        ReviewDecision::Pending
+    );
+}
+
+#[test]
+fn p2_session_persistence_atomic_roundtrip_and_clear() {
+    use crate::domain::{
+        clear_session_at_path, load_session_from_path, save_session_to_path, PersistedSession,
+        ReviewDecision, SESSION_SCHEMA_VERSION,
+    };
+
+    let tmp_dir = std::env::temp_dir().join(format!("pid2hmi_session_qa_{}", std::process::id()));
+    let session_file = tmp_dir.join("session_project.json");
+    let _ = clear_session_at_path(&session_file);
+
+    assert!(
+        load_session_from_path(&session_file).is_none(),
+        "Missing session file must return None"
+    );
+
+    let session = PersistedSession {
+        schema_version: SESSION_SCHEMA_VERSION,
+        project: Project {
+            name: "SESSION ROUNDTRIP".into(),
+            instruments: vec![Instrument {
+                tag: "PIT-901".into(),
+                function: "PI-901".into(),
+                unit: "barg".into(),
+                description: "Discharge Pressure".into(),
+                decision: ReviewDecision::Accepted,
+                layer: "INSTRUMENTS".into(),
+                handle: "H-1".into(),
+                safety: pid_pipeline::SafetyClassification::confirmed(
+                    vec![pid_pipeline::SafetyFunction::Psd],
+                    pid_pipeline::SafetyProvenance::ManualReview,
+                ),
+                attached_to: pid_pipeline::AttachmentRef::MainSuction,
+                ..Default::default()
+            }],
+            review_initialized: true,
+        },
+        experion_model: Some(pid_pipeline::sample_process_pump_model()),
+        registry: Vec::new(),
+        catalog: Catalog::default(),
+        auto_assign_on_import: true,
+        allow_isa_heuristic: true,
+        auto_accept_resolved: false,
+        expand_registry_multiple: true,
+        last_source_path: Some("/tmp/example.pdf".into()),
+    };
+
+    save_session_to_path(&session_file, &session).expect("save session atomically");
+    let loaded = load_session_from_path(&session_file).expect("reload persisted session");
+    assert_eq!(loaded.schema_version, SESSION_SCHEMA_VERSION);
+    assert_eq!(loaded.project.name, "SESSION ROUNDTRIP");
+    assert_eq!(loaded.project.instruments.len(), 1);
+    assert_eq!(loaded.project.instruments[0].tag, "PIT-901");
+    assert_eq!(
+        loaded.project.instruments[0].decision,
+        ReviewDecision::Accepted
+    );
+    assert!(loaded.project.instruments[0].safety.is_confirmed_shutdown());
+    assert_eq!(
+        loaded.project.instruments[0].attached_to,
+        pid_pipeline::AttachmentRef::MainSuction
+    );
+    assert!(loaded.experion_model.is_some());
+    assert!(!loaded.auto_accept_resolved);
+    assert!(loaded.expand_registry_multiple);
+
+    clear_session_at_path(&session_file).expect("clear persisted session");
+    assert!(load_session_from_path(&session_file).is_none());
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn p3_inline_isa_tag_validation_reports_valid_warnings_and_errors() {
+    let catalog = Catalog::default();
+
+    let ok = validate_isa_tag_sync("PIT-101", &catalog);
+    assert!(ok.valid);
+    assert_eq!(ok.normalized, "PIT-101");
+    assert_eq!(ok.kind, "instrument");
+    assert!(ok.warnings.is_empty());
+    assert!(ok.error.is_none());
+    assert_eq!(ok.suggested_function.as_deref(), Some("PI-101"));
+    assert_eq!(ok.suggested_unit.as_deref(), Some("barg"));
+
+    let alarm = validate_isa_tag_sync("PAHH-201", &catalog);
+    assert!(alarm.valid);
+    assert_eq!(alarm.kind, "alarm_designation");
+
+    let user_choice = validate_isa_tag_sync("DT-301", &catalog);
+    assert!(user_choice.valid);
+    assert!(
+        !user_choice.warnings.is_empty(),
+        "User-choice first letter D should emit an ISA-5.1 warning"
+    );
+
+    let invalid = validate_isa_tag_sync("123-INVALID", &catalog);
+    assert!(!invalid.valid);
+    assert_eq!(invalid.kind, "invalid");
+    assert!(invalid.error.is_some());
+
+    let empty = validate_isa_tag_sync("   ", &catalog);
+    assert!(!empty.valid);
+    assert!(empty.error.is_some());
 }

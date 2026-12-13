@@ -266,11 +266,11 @@ fn is_structural_process_tag(tag: &str) -> bool {
     )
 }
 
-fn is_included(decision: &str, only_accepted: bool) -> bool {
+fn is_included(decision: crate::domain::ReviewDecision, only_accepted: bool) -> bool {
     if only_accepted {
-        decision == "accepted"
+        decision == crate::domain::ReviewDecision::Accepted
     } else {
-        decision != "rejected"
+        decision != crate::domain::ReviewDecision::Rejected
     }
 }
 
@@ -298,8 +298,9 @@ fn project_coord_bounds(project: &Project) -> Option<(f64, f64, f64, f64)> {
 /// Regra única de escopo de exportação: inclui tags aprovados (ou não rejeitados se
 /// `only_accepted == false`) e equipamentos/elementos primários estruturais pendentes.
 pub fn is_instrument_in_export_scope(inst: &Instrument, only_accepted: bool) -> bool {
-    is_included(&inst.decision, only_accepted)
-        || (inst.decision != "rejected" && is_structural_process_tag(&inst.tag))
+    is_included(inst.decision, only_accepted)
+        || (inst.decision != crate::domain::ReviewDecision::Rejected
+            && is_structural_process_tag(&inst.tag))
 }
 
 /// Conta quantos tags estruturais (`P-*`, `V-*`, `FE-*`, etc.) com decisão `"pending"`
@@ -308,7 +309,10 @@ pub fn count_structural_pending_inclusions(project: &Project) -> usize {
     project
         .instruments
         .iter()
-        .filter(|i| i.decision == "pending" && is_structural_process_tag(&i.tag))
+        .filter(|i| {
+            i.decision == crate::domain::ReviewDecision::Pending
+                && is_structural_process_tag(&i.tag)
+        })
         .count()
 }
 
@@ -455,7 +459,7 @@ pub fn project_to_hmi_model(
             let rejected_tags: std::collections::HashSet<String> = project
                 .instruments
                 .iter()
-                .filter(|i| i.decision == "rejected")
+                .filter(|i| i.decision == crate::domain::ReviewDecision::Rejected)
                 .map(|i| pid_pipeline::normalize_tag_canonical(&i.tag))
                 .collect();
 
@@ -467,7 +471,7 @@ pub fn project_to_hmi_model(
                 let key = pid_pipeline::normalize_tag_canonical(&node.tag);
                 if let Some(edited) = by_tag.get(&key) {
                     matched_keys.insert(key);
-                    if !is_included(&edited.decision, only_accepted) {
+                    if !is_included(edited.decision, only_accepted) {
                         return false;
                     }
                     node.unit = edited.unit.trim().to_string();
@@ -501,7 +505,7 @@ pub fn project_to_hmi_model(
                 let key = pid_pipeline::normalize_tag_canonical(&v.tag);
                 if let Some(edited) = by_tag.get(&key) {
                     matched_keys.insert(key);
-                    if !is_included(&edited.decision, only_accepted) {
+                    if !is_included(edited.decision, only_accepted) {
                         return false;
                     }
                     v.safety = Some(edited.safety.clone());
@@ -525,7 +529,7 @@ pub fn project_to_hmi_model(
             //    TOP-P02: NUNCA força `MainDischarge`; usa `inst.attached_to` (default `Unassigned`).
             for inst in &project.instruments {
                 let key = pid_pipeline::normalize_tag_canonical(&inst.tag);
-                if matched_keys.contains(&key) || !is_included(&inst.decision, only_accepted) {
+                if matched_keys.contains(&key) || !is_included(inst.decision, only_accepted) {
                     continue;
                 }
                 let fn_clean = inst.function.trim().to_ascii_uppercase();
