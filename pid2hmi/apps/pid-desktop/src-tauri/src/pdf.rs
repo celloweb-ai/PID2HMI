@@ -581,6 +581,7 @@ fn emit(
             x: Some(s.bbox[0]),
             y: Some(s.bbox[1]),
             pdf_sources: vec![s],
+            ..Default::default()
         });
     }
     Ok(())
@@ -1105,6 +1106,7 @@ pub fn extract_project_from_pages_labeled(
     let mut p = Project {
         name: name.into(),
         instruments: vec![],
+        review_initialized: false,
     };
     let mut diag = PdfDiagnostics {
         page_count: pages.len(),

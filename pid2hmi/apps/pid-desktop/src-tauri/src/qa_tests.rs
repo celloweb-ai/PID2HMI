@@ -59,6 +59,7 @@ fn project_from_m06(model: &pid_pipeline::HmiModel) -> Project {
             x: Some(100.0 + idx as f64 * 80.0),
             y: Some(200.0),
             pdf_sources: Vec::new(),
+            ..Default::default()
         });
     }
     for (idx, v) in model.valves.iter().enumerate() {
@@ -75,11 +76,13 @@ fn project_from_m06(model: &pid_pipeline::HmiModel) -> Project {
             x: Some(300.0 + idx as f64 * 60.0),
             y: Some(320.0),
             pdf_sources: Vec::new(),
+            ..Default::default()
         });
     }
     Project {
         name: "M06 Review Project".into(),
         instruments,
+        review_initialized: true,
     }
 }
 
@@ -108,6 +111,8 @@ fn rev_01_to_rev_07_review_edits_and_clearing_propagate_to_semantic_model_and_sv
             alarm_l: String::new(),
             alarm_h: "18.5".into(),
             alarm_hh: "22.0".into(),
+            safety: None,
+            attached_to: None,
         },
     )
     .expect("REV-01/03/05/06 update PI-701");
@@ -127,6 +132,8 @@ fn rev_01_to_rev_07_review_edits_and_clearing_propagate_to_semantic_model_and_sv
             alarm_l: String::new(),
             alarm_h: String::new(),
             alarm_hh: String::new(),
+            safety: None,
+            attached_to: None,
         },
     )
     .expect("REV-02/04/05/07 clear TI-702");
@@ -208,6 +215,8 @@ fn rev_08_rev_09_rev_10_reject_bulk_equivalence_prune_unmatched_and_export_manua
             alarm_l: String::new(),
             alarm_h: String::new(),
             alarm_hh: String::new(),
+            safety: None,
+            attached_to: None,
         },
     )
     .unwrap();
@@ -231,6 +240,7 @@ fn rev_08_rev_09_rev_10_reject_bulk_equivalence_prune_unmatched_and_export_manua
         x: None,
         y: None,
         pdf_sources: Vec::new(),
+        ..Default::default()
     };
     proj_single.instruments.push(manual_inst.clone());
     proj_bulk.instruments.push(manual_inst);
@@ -288,6 +298,7 @@ fn exp_01_to_exp_08_scope_structural_pending_audit_and_zip_standalone_parity() {
                 x: Some(400.0),
                 y: Some(300.0),
                 pdf_sources: Vec::new(),
+                ..Default::default()
             },
             Instrument {
                 tag: "PI-101".into(),
@@ -302,6 +313,7 @@ fn exp_01_to_exp_08_scope_structural_pending_audit_and_zip_standalone_parity() {
                 x: Some(500.0),
                 y: Some(250.0),
                 pdf_sources: Vec::new(),
+                ..Default::default()
             },
             Instrument {
                 tag: "TI-102".into(),
@@ -316,6 +328,7 @@ fn exp_01_to_exp_08_scope_structural_pending_audit_and_zip_standalone_parity() {
                 x: Some(550.0),
                 y: Some(250.0),
                 pdf_sources: Vec::new(),
+                ..Default::default()
             },
             Instrument {
                 tag: "FI-103".into(),
@@ -330,8 +343,10 @@ fn exp_01_to_exp_08_scope_structural_pending_audit_and_zip_standalone_parity() {
                 x: Some(600.0),
                 y: Some(250.0),
                 pdf_sources: Vec::new(),
+                ..Default::default()
             },
         ],
+        ..Default::default()
     };
 
     // EXP-01 & EXP-03: accepted_only=true keeps accepted PI-101 + structural pending P-101A,
@@ -367,13 +382,13 @@ fn exp_01_to_exp_08_scope_structural_pending_audit_and_zip_standalone_parity() {
     // audit report is preserved, and stem rule is unified!
     let stem = resolve_project_export_stem(&project, None);
     assert_eq!(stem, "P-101A");
-    let (zip_arts, audit, _ov_cnt) =
+    let (zip_arts, audit, _ov_cnt, _) =
         build_artifacts_with_audit(&project, ExportTarget::Experion4kPiVisionZip, true, None)
             .expect("build ZIP bundle");
-    let (svg_arts, svg_audit, _) =
+    let (svg_arts, svg_audit, _, _) =
         build_artifacts_with_audit(&project, ExportTarget::Experion4kSvg, true, None)
             .expect("build standalone SVG");
-    let (png_arts, _, _) =
+    let (png_arts, _, _, _) =
         build_artifacts_with_audit(&project, ExportTarget::PiVision3072Png, true, None)
             .expect("build standalone PNG 3072");
 
@@ -640,7 +655,9 @@ fn imp_10_to_imp_16_csv_registry_multi_expansion_units_json_tag_db_and_200_cap()
             x: Some(100.0),
             y: Some(100.0),
             pdf_sources: Vec::new(),
+            ..Default::default()
         }],
+        ..Default::default()
     };
     let (assigned, _rep) = domain::auto_assign_hmi_and_units(
         &raw_proj,
@@ -824,5 +841,383 @@ fn cod_01_to_cod_06_unified_stem_shared_status_parser_and_no_silent_demo_fallbac
         unique_targets,
         HashSet::from(["zip", "svg", "png", "jpg"]),
         "COD-06: export targets must contain only PI Vision compatible formats (ZIP/SVG/PNG/JPG)"
+    );
+}
+
+// ============================================================================
+// AUDIT REGRESSION — SEG-P02, TOP-P01..03, ALM-P01, EXP-P01 (DESKTOP)
+// ============================================================================
+
+#[test]
+fn seg_p02_safety_classification_syncs_on_alter_clear_keep_batch_and_manual_add() {
+    let base = pid_pipeline::sample_process_pump_model();
+    let catalog = Catalog::default();
+    let mut project = project_from_hmi_model(&base, "loaded_model", &catalog);
+
+    // Confirm PI-101 started with its loaded safety classification (confirmed PSD on demo).
+    let pi_idx = project
+        .instruments
+        .iter()
+        .position(|i| i.tag == "PI-101")
+        .expect("PI-101 in demo");
+    assert!(project.instruments[pi_idx].safety.is_confirmed_psd());
+
+    // 1. Removing HH/LL alarms does NOT remove an explicitly documented PSD classification.
+    let (pi_fn, pi_unit, pi_desc) = (
+        project.instruments[pi_idx].function.clone(),
+        project.instruments[pi_idx].unit.clone(),
+        project.instruments[pi_idx].description.clone(),
+    );
+    apply_instrument_update(
+        &mut project,
+        &catalog,
+        &UpdateInstrumentInput {
+            index: pi_idx,
+            function: pi_fn.clone(),
+            unit: pi_unit.clone(),
+            description: pi_desc.clone(),
+            decision: "accepted".into(),
+            update_alarms: true,
+            alarm_ll: String::new(),
+            alarm_l: String::new(),
+            alarm_h: String::new(),
+            alarm_hh: String::new(),
+            safety: None, // keep existing
+            attached_to: None,
+        },
+    )
+    .expect("keep PSD when clearing alarms");
+    let synced_keep = project_to_hmi_model(&project, true, Some(&base));
+    let pi_keep = synced_keep
+        .instruments
+        .iter()
+        .find(|i| i.tag == "PI-101")
+        .unwrap();
+    assert!(pi_keep.is_psd && pi_keep.effective_safety().is_confirmed_psd());
+
+    // 2. Deliberately clearing safety removes PSD from model, SVG, AND overlay manifest!
+    apply_instrument_update(
+        &mut project,
+        &catalog,
+        &UpdateInstrumentInput {
+            index: pi_idx,
+            function: pi_fn,
+            unit: pi_unit,
+            description: pi_desc,
+            decision: "accepted".into(),
+            update_alarms: false,
+            alarm_ll: String::new(),
+            alarm_l: String::new(),
+            alarm_h: String::new(),
+            alarm_hh: String::new(),
+            safety: Some(pid_pipeline::SafetyClassification::unknown()),
+            attached_to: None,
+        },
+    )
+    .expect("clear PSD explicitly");
+    let synced_clear = project_to_hmi_model(&project, true, Some(&base));
+    let pi_clear = synced_clear
+        .instruments
+        .iter()
+        .find(|i| i.tag == "PI-101")
+        .unwrap();
+    assert!(!pi_clear.is_psd);
+    assert!(!pi_clear.effective_safety().is_confirmed_shutdown());
+
+    let (_plan, _audit, rendered) =
+        pid_pipeline::render_model_preview_sync(&synced_clear).expect("render after clear");
+    let ov = rendered
+        .overlay_manifest
+        .overlays
+        .iter()
+        .find(|o| o.tag == "PI-101")
+        .expect("PI-101 overlay");
+    assert!(!ov.is_psd && !ov.safety.is_confirmed_shutdown());
+
+    // 3. Adding HH/LL to a manually added instrument NEVER turns it into PSD!
+    project.instruments.push(Instrument {
+        tag: "TI-999".into(),
+        function: "TIT-999".into(),
+        unit: "degC".into(),
+        description: "High temp process point".into(),
+        alarms: Some(AlarmLimits {
+            ll: Some(AlarmLimit::Value(5.0)),
+            l: Some(AlarmLimit::Value(10.0)),
+            h: Some(AlarmLimit::Value(80.0)),
+            hh: Some(AlarmLimit::Value(95.0)),
+        }),
+        assignment_source: "manual".into(),
+        decision: "accepted".into(),
+        layer: "MANUAL".into(),
+        handle: "MAN-999".into(),
+        safety: pid_pipeline::SafetyClassification::confirmed(
+            vec![pid_pipeline::SafetyFunction::Alarm],
+            pid_pipeline::SafetyProvenance::ManualReview,
+        ),
+        attached_to: pid_pipeline::AttachmentRef::Unassigned,
+        ..Default::default()
+    });
+    let synced_man = project_to_hmi_model(&project, true, Some(&base));
+    let ti_man = synced_man
+        .instruments
+        .iter()
+        .find(|i| i.tag == "TI-999")
+        .expect("TI-999 synced");
+    assert!(
+        !ti_man.is_psd && !ti_man.effective_safety().is_confirmed_shutdown(),
+        "HH/LL on manual instrument must NEVER confirm PSD"
+    );
+    // ALM-P01: full numeric setpoints preserved in model and overlay manifest!
+    let lims = ti_man
+        .alarm_limits
+        .as_ref()
+        .expect("structured alarm limits preserved");
+    assert_eq!(
+        lims.hh,
+        Some(pid_pipeline::StructuredAlarmLimit::Value(95.0))
+    );
+    assert_eq!(
+        lims.ll,
+        Some(pid_pipeline::StructuredAlarmLimit::Value(5.0))
+    );
+
+    // 4. Batch safety update applies cleanly across multiple instruments.
+    let target_indices: Vec<usize> = vec![0, 1];
+    let esd = pid_pipeline::SafetyClassification::confirmed(
+        vec![pid_pipeline::SafetyFunction::Esd],
+        pid_pipeline::SafetyProvenance::ManualReview,
+    );
+    assert_eq!(apply_bulk_safety(&mut project, &target_indices, &esd), 2);
+    let synced_batch = project_to_hmi_model(&project, true, Some(&base));
+    for idx in target_indices {
+        let tag = pid_pipeline::normalize_tag_canonical(&project.instruments[idx].tag);
+        if let Some(node) = synced_batch.instruments.iter().find(|i| i.tag == tag) {
+            assert!(node.effective_safety().is_confirmed_esd());
+        }
+    }
+}
+
+#[test]
+fn top_p02_manual_attachment_defaults_to_unassigned_and_never_fabricates_main_discharge() {
+    let base = pid_pipeline::sample_process_pump_model();
+    let catalog = Catalog::default();
+    let mut project = project_from_hmi_model(&base, "loaded_model", &catalog);
+    project.instruments.push(Instrument {
+        tag: "PI-888".into(),
+        function: "PIT-888".into(),
+        unit: "barg".into(),
+        decision: "accepted".into(),
+        layer: "MANUAL".into(),
+        handle: "MAN-888".into(),
+        ..Default::default()
+    });
+    let idx = project.instruments.len() - 1;
+    let m1 = project_to_hmi_model(&project, true, Some(&base));
+    let pi = m1.instruments.iter().find(|i| i.tag == "PI-888").unwrap();
+    assert_eq!(
+        pi.attached_to,
+        pid_pipeline::AttachmentRef::Unassigned,
+        "TOP-P02: manual instrument must default to Unassigned, never MainDischarge"
+    );
+
+    // Explicit change to suction, then equipment, is preserved.
+    apply_instrument_update(
+        &mut project,
+        &catalog,
+        &UpdateInstrumentInput {
+            index: idx,
+            function: "PIT-888".into(),
+            unit: "barg".into(),
+            description: String::new(),
+            decision: "accepted".into(),
+            update_alarms: false,
+            alarm_ll: String::new(),
+            alarm_l: String::new(),
+            alarm_h: String::new(),
+            alarm_hh: String::new(),
+            safety: None,
+            attached_to: Some(pid_pipeline::AttachmentRef::MainSuction),
+        },
+    )
+    .expect("set attachment to suction");
+    let m2 = project_to_hmi_model(&project, true, Some(&base));
+    assert_eq!(
+        m2.instruments
+            .iter()
+            .find(|i| i.tag == "PI-888")
+            .unwrap()
+            .attached_to,
+        pid_pipeline::AttachmentRef::MainSuction
+    );
+
+    apply_instrument_update(
+        &mut project,
+        &catalog,
+        &UpdateInstrumentInput {
+            index: idx,
+            function: "PIT-888".into(),
+            unit: "barg".into(),
+            description: String::new(),
+            decision: "accepted".into(),
+            update_alarms: false,
+            alarm_ll: String::new(),
+            alarm_l: String::new(),
+            alarm_h: String::new(),
+            alarm_hh: String::new(),
+            safety: None,
+            attached_to: Some(pid_pipeline::AttachmentRef::Equipment {
+                tag: "P-101A".into(),
+            }),
+        },
+    )
+    .expect("set attachment to equipment");
+    let m3 = project_to_hmi_model(&project, true, Some(&base));
+    assert_eq!(
+        m3.instruments
+            .iter()
+            .find(|i| i.tag == "PI-888")
+            .unwrap()
+            .attached_to,
+        pid_pipeline::AttachmentRef::Equipment {
+            tag: "P-101A".into(),
+        }
+    );
+}
+
+#[test]
+fn top_p03_empty_reviewed_list_never_resurrects_base_model_and_preserves_equipment() {
+    let base = pid_pipeline::sample_process_pump_model();
+    assert!(!base.instruments.is_empty());
+    assert!(!base.valves.is_empty());
+    assert!(!base.equipment.is_empty());
+
+    // 1. Uninitialized review (`review_initialized: false`, empty list) preserves base model.
+    let uninit = Project {
+        name: String::new(),
+        instruments: Vec::new(),
+        review_initialized: false,
+    };
+    let m_uninit = project_to_hmi_model(&uninit, true, Some(&base));
+    assert_eq!(m_uninit.instruments.len(), base.instruments.len());
+
+    // 2. Intentionally emptied review (`review_initialized: true`, empty list) clears instruments,
+    //    valves, and control_signals WITHOUT resurrecting base model, while preserving legitimate equipment.
+    let emptied = Project {
+        name: "EMPTY REVIEWED".into(),
+        instruments: Vec::new(),
+        review_initialized: true,
+    };
+    let m_empty = project_to_hmi_model(&emptied, true, Some(&base));
+    assert!(m_empty.instruments.is_empty());
+    assert!(m_empty.valves.is_empty());
+    assert!(m_empty.control_signals.is_empty());
+    assert_eq!(m_empty.equipment.len(), base.equipment.len());
+
+    // 3. All rejected also yields zero instruments/valves/signals.
+    let mut all_rejected = project_from_hmi_model(&base, "loaded_model", &Catalog::default());
+    let all_idx: Vec<usize> = (0..all_rejected.instruments.len()).collect();
+    apply_bulk_decision(&mut all_rejected, &all_idx, "rejected");
+    let m_rej = project_to_hmi_model(&all_rejected, false, Some(&base));
+    assert!(m_rej.instruments.is_empty());
+    assert!(m_rej.valves.is_empty());
+    assert!(m_rej.control_signals.is_empty());
+}
+
+#[test]
+fn alm_p01_and_exp_p01_inverted_alarms_rejected_in_review_and_blocked_before_export() {
+    let catalog = Catalog::default();
+    let mut project = Project {
+        name: "ALARM ORDER QA".into(),
+        instruments: vec![Instrument {
+            tag: "PI-501".into(),
+            function: "PIT-501".into(),
+            unit: "barg".into(),
+            decision: "accepted".into(),
+            layer: "INSTRUMENTS".into(),
+            handle: "1".into(),
+            ..Default::default()
+        }],
+        review_initialized: true,
+    };
+
+    // Review update rejects inverted LL > L > H > HH.
+    let err = apply_instrument_update(
+        &mut project,
+        &catalog,
+        &UpdateInstrumentInput {
+            index: 0,
+            function: "PIT-501".into(),
+            unit: "barg".into(),
+            description: String::new(),
+            decision: "accepted".into(),
+            update_alarms: true,
+            alarm_ll: "20.0".into(),
+            alarm_l: "10.0".into(),
+            alarm_h: "30.0".into(),
+            alarm_hh: "40.0".into(),
+            safety: None,
+            attached_to: None,
+        },
+    );
+    assert!(
+        err.is_err(),
+        "Inverted alarm limits must be rejected in review"
+    );
+
+    // Even if malformed alarms bypass review directly into Project, blocking QA Gate rejects export!
+    project.instruments[0].alarms = Some(AlarmLimits {
+        ll: Some(AlarmLimit::Value(50.0)),
+        l: Some(AlarmLimit::Value(10.0)),
+        h: None,
+        hh: None,
+    });
+    let blocked = build_artifacts_with_audit(&project, ExportTarget::Experion4kSvg, true, None);
+    assert!(
+        blocked.is_err(),
+        "EXP-P01: blocking QA Gate must reject export on inconsistent alarm limits"
+    );
+    assert!(blocked.unwrap_err().contains("QA Gate"));
+}
+
+#[test]
+fn top_p01_confirm_and_invalidate_topology_and_vlm_project_sync() {
+    let mut state = BackendState::new();
+    let mut model = pid_pipeline::sample_process_pump_model();
+    model.topology_confidence = pid_pipeline::TopologyConfidence::Unverified;
+    model.topology_verification.human_reviewed = false;
+
+    state.project = project_from_hmi_model(&model, "vlm_extraction", &state.catalog);
+    state.experion_model = Some(model);
+    assert_eq!(
+        state.snapshot().topology_confidence,
+        pid_pipeline::TopologyConfidence::Unverified
+    );
+
+    state
+        .experion_model
+        .as_mut()
+        .unwrap()
+        .confirm_topology(Some("Reviewed by process engineer".into()));
+    let confirmed = state.snapshot();
+    assert_eq!(
+        confirmed.topology_confidence,
+        pid_pipeline::TopologyConfidence::Confirmed
+    );
+    assert!(confirmed.topology_verification.human_reviewed);
+
+    // Material edit invalidates topology confirmation.
+    state.invalidate_topology_confirmation("Tag edited");
+    let invalidated = state.snapshot();
+    assert_eq!(
+        invalidated.topology_confidence,
+        pid_pipeline::TopologyConfidence::Unverified
+    );
+    assert!(!invalidated.topology_verification.human_reviewed);
+    assert_eq!(
+        invalidated
+            .topology_verification
+            .invalidated_reason
+            .as_deref(),
+        Some("Tag edited")
     );
 }

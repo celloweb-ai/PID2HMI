@@ -193,67 +193,87 @@ export function ToolsView({
                 </div>
               )}
             </div>
-            {snapshot.quality.hmi_compliance && (
-              <div className="hmi-panel p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold">
-                    {tr(
-                      lang,
-                      "Auditoria de Conformidade HMI / ISA-101",
-                      "HMI / ISA-101 Compliance Audit"
-                    )}
-                  </h2>
-                  <span
-                    style={{
-                      color: snapshot.quality.hmi_compliance.compliant
-                        ? "var(--hmi-emerald)"
-                        : "var(--hmi-warning)",
-                    }}
-                    className="font-mono-tech text-xs font-bold"
-                  >
-                    {snapshot.quality.hmi_compliance.compliant
-                      ? tr(lang, "CONFORME", "COMPLIANT")
-                      : tr(lang, "ATENÇÃO", "WARNING")}
-                  </span>
+            {snapshot.quality.hmi_compliance && (() => {
+              const hc = snapshot.quality.hmi_compliance;
+              const hasData = hc.data_bound_objects > 0;
+              const profileClean =
+                hasData &&
+                hc.compliant &&
+                hc.missing_eu_count === 0 &&
+                snapshot.quality.unit_conflicts.length === 0;
+              const badgeColor = !hasData
+                ? "var(--hmi-muted)"
+                : profileClean
+                  ? "var(--hmi-emerald)"
+                  : "var(--hmi-warning)";
+              const badgeText = !hasData
+                ? tr(lang, "SEM TAGS AVALIADOS", "NO TAGS EVALUATED")
+                : profileClean
+                  ? tr(lang, "PERFIL VERIFICADO (AUTOMÁTICO)", "PROFILE CHECKS PASSED (AUTO)")
+                  : tr(lang, "PENDÊNCIAS NO PERFIL QA", "QA PROFILE ATTENTION");
+              return (
+                <div className="hmi-panel p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold">
+                        {tr(
+                          lang,
+                          "Checagem do Perfil HMI / ISA-101 (Automática)",
+                          "HMI / ISA-101 Profile Check (Automated)"
+                        )}
+                      </h2>
+                      <p style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[11px]">
+                        {tr(
+                          lang,
+                          "Verifica limites configurados do perfil do projeto (não substitui revisão de engenharia nem certificação ISA-101).",
+                          "Checks configured project profile limits (does not replace engineering review or formal ISA-101 certification)."
+                        )}
+                      </p>
+                    </div>
+                    <span
+                      style={{ color: badgeColor }}
+                      className="font-mono-tech text-xs font-bold"
+                    >
+                      {badgeText}
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                    <div className="hmi-subtle p-3">
+                      <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
+                        {tr(lang, "Objetos Dinâmicos", "Data-Bound Objects")}
+                      </div>
+                      <div className="font-mono-tech mt-1 text-sm font-bold">
+                        {hc.data_bound_objects} / {hc.max_data_bound_objects}
+                      </div>
+                    </div>
+                    <div className="hmi-subtle p-3">
+                      <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
+                        {tr(lang, "Objetos Totais Est.", "Est. Total Objects")}
+                      </div>
+                      <div className="font-mono-tech mt-1 text-sm font-bold">
+                        {hc.estimated_total_objects} / {hc.max_total_objects}
+                      </div>
+                    </div>
+                    <div className="hmi-subtle p-3">
+                      <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
+                        {tr(lang, "Sem Unidade (EU)", "Missing EU")}
+                      </div>
+                      <div className="font-mono-tech mt-1 text-sm font-bold">
+                        {hc.missing_eu_count}
+                      </div>
+                    </div>
+                    <div className="hmi-subtle p-3">
+                      <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
+                        {tr(lang, "Tags > 16 chars (máx.)", "Tags > 16 chars (max)")}
+                      </div>
+                      <div className="font-mono-tech mt-1 text-sm font-bold">
+                        {hc.tagnames_over_max.length}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                  <div className="hmi-subtle p-3">
-                    <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
-                      {tr(lang, "Objetos Dinâmicos", "Data-Bound Objects")}
-                    </div>
-                    <div className="font-mono-tech mt-1 text-sm font-bold">
-                      {snapshot.quality.hmi_compliance.data_bound_objects} /{" "}
-                      {snapshot.quality.hmi_compliance.max_data_bound_objects}
-                    </div>
-                  </div>
-                  <div className="hmi-subtle p-3">
-                    <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
-                      {tr(lang, "Objetos Totais Est.", "Est. Total Objects")}
-                    </div>
-                    <div className="font-mono-tech mt-1 text-sm font-bold">
-                      {snapshot.quality.hmi_compliance.estimated_total_objects} /{" "}
-                      {snapshot.quality.hmi_compliance.max_total_objects}
-                    </div>
-                  </div>
-                  <div className="hmi-subtle p-3">
-                    <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
-                      {tr(lang, "Sem Unidade (EU)", "Missing EU")}
-                    </div>
-                    <div className="font-mono-tech mt-1 text-sm font-bold">
-                      {snapshot.quality.hmi_compliance.missing_eu_count}
-                    </div>
-                  </div>
-                  <div className="hmi-subtle p-3">
-                    <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
-                      {tr(lang, "Tags > 12 chars", "Tags > 12 chars")}
-                    </div>
-                    <div className="font-mono-tech mt-1 text-sm font-bold">
-                      {snapshot.quality.hmi_compliance.tagnames_over_max.length}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         )}
 

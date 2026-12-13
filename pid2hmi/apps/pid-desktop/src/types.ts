@@ -16,6 +16,70 @@ export interface PdfSource {
   method: string;
 }
 
+export type SafetyFunction =
+  | "unknown"
+  | "process_control"
+  | "alarm"
+  | "psd"
+  | "esd"
+  | "fire_and_gas";
+
+export type SafetyProvenance =
+  | "unknown"
+  | "source_document"
+  | "explicit_import"
+  | "manual_review"
+  | "heuristic_pending"
+  | "legacy_boolean_migration";
+
+export type SafetyConfirmation =
+  | "unverified"
+  | "confirmed"
+  | "suggested_pending"
+  | "rejected";
+
+export interface SafetyClassification {
+  functions: SafetyFunction[];
+  provenance: SafetyProvenance;
+  confirmation: SafetyConfirmation;
+  note?: string | null;
+}
+
+export type AttachmentRef =
+  | { kind: "unassigned" }
+  | { kind: "main_suction" }
+  | { kind: "main_discharge" }
+  | { kind: "recycle_line" }
+  | { kind: "flare_line" }
+  | { kind: "drain_line"; branch: number }
+  | { kind: "equipment"; tag: string }
+  | { kind: "valve"; tag: string }
+  | { kind: "aux_zone"; zone: string };
+
+export type TopologyConfidence = "unverified" | "confirmed" | "partial" | "inferred";
+
+export interface TopologyVerification {
+  source: string;
+  extraction_coverage: unknown;
+  conflicts_count: number;
+  structural_validation_passed: boolean;
+  human_reviewed: boolean;
+  review_note?: string | null;
+  invalidated_reason?: string | null;
+}
+
+export interface QaGateViolation {
+  kind: string;
+  subject: string;
+  message: string;
+}
+
+export interface ExportValidationReport {
+  passed: boolean;
+  blocking_violations: QaGateViolation[];
+  warnings: string[];
+}
+
 export interface Instrument {
   tag: string;
   function: string;
@@ -29,11 +93,14 @@ export interface Instrument {
   x: number | null;
   y: number | null;
   pdf_sources?: PdfSource[];
+  safety?: SafetyClassification;
+  attached_to?: AttachmentRef;
 }
 
 export interface Project {
   name: string;
   instruments: Instrument[];
+  review_initialized?: boolean;
 }
 
 export interface UnitEntry {
@@ -241,6 +308,8 @@ export interface AppSnapshot {
   project: Project;
   can_undo: boolean;
   has_experion_model: boolean;
+  topology_confidence: TopologyConfidence;
+  topology_verification: TopologyVerification;
   resolved_export_stem: string;
   source_revision: number;
   last_auto_assign: AutoAssignReport | null;
@@ -301,6 +370,7 @@ export interface OverlayBox {
   unit: string;
   alarms: string[];
   is_psd: boolean;
+  safety?: SafetyClassification;
 }
 
 export interface OverlayManifest {
@@ -313,6 +383,8 @@ export interface OverlayManifest {
   pi_vision_width: number;
   pi_vision_height: number;
   pi_vision_scale: number;
+  topology_confidence?: TopologyConfidence;
+  topology_verification?: TopologyVerification;
   overlays: OverlayBox[];
 }
 
@@ -320,6 +392,7 @@ export interface ExperionPreviewDto {
   svg: string;
   layout_audit: LayoutAudit;
   overlay_manifest: OverlayManifest;
+  qa_report: ExportValidationReport;
   is_golden_demo: boolean;
 }
 
@@ -417,6 +490,8 @@ export interface AddInstrumentInput {
   unit: string;
   description: string;
   layer: string;
+  safety?: SafetyClassification;
+  attached_to?: AttachmentRef;
 }
 
 export interface UpdateInstrumentInput {
@@ -430,6 +505,8 @@ export interface UpdateInstrumentInput {
   alarm_l?: string;
   alarm_h?: string;
   alarm_hh?: string;
+  safety?: SafetyClassification;
+  attached_to?: AttachmentRef;
 }
 
 export interface ExternalPdfWordInput {

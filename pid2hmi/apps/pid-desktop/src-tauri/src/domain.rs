@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Instrument {
     pub tag: String,
     pub function: String,
@@ -19,11 +19,20 @@ pub struct Instrument {
     pub y: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pdf_sources: Vec<crate::pdf::PdfSource>,
+    /// Typed safety classification (never inferred as confirmed from HH/LL alarms or prefixes).
+    #[serde(default)]
+    pub safety: pid_pipeline::SafetyClassification,
+    /// Explicit hydraulic attachment reference (defaults to `Unassigned`, never silently `MainDischarge`).
+    #[serde(default)]
+    pub attached_to: pid_pipeline::AttachmentRef,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,
     pub instruments: Vec<Instrument>,
+    /// Distinguishes an uninitialized review session from an intentionally reviewed/emptied list (TOP-P03).
+    #[serde(default)]
+    pub review_initialized: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Unit {
@@ -429,6 +438,7 @@ pub fn auto_assign_hmi_and_units(
     let mut out = Project {
         name: project.name.clone(),
         instruments: Vec::with_capacity(project.instruments.len()),
+        review_initialized: project.review_initialized,
     };
     let mut report = AutoAssignReport::default();
 
@@ -676,12 +686,14 @@ pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) ->
                 x: Some(col as f64 * 120.0 + 60.0),
                 y: Some(row as f64 * 110.0 + 60.0),
                 pdf_sources: Vec::new(),
+                ..Default::default()
             }
         })
         .collect();
     Project {
         name: name.to_string(),
         instruments,
+        review_initialized: true,
     }
 }
 
@@ -705,6 +717,7 @@ fn drawing_to_project_inner(
     let mut out = Project {
         name: name.into(),
         instruments: vec![],
+        review_initialized: false,
     };
     let mut seen = HashSet::new();
     let mut matched_entities = HashSet::new();
@@ -751,6 +764,7 @@ fn drawing_to_project_inner(
                         x: entity.start_x,
                         y: entity.start_y,
                         pdf_sources: Vec::new(),
+                        ..Default::default()
                     });
                 }
                 Ok(())
@@ -990,6 +1004,7 @@ fn drawing_to_project_inner(
                     x: Some((px + nx) * 0.5),
                     y: Some((py + ny) * 0.5),
                     pdf_sources: Vec::new(),
+                    ..Default::default()
                 });
             }
         }
@@ -1173,6 +1188,7 @@ mod tests {
             x: Some(0.0),
             y: Some(0.0),
             pdf_sources: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -1235,6 +1251,7 @@ mod tests {
                 blank_inst("FIT-2040-12"),
                 blank_inst("LIT-3010-04"),
             ],
+            ..Default::default()
         };
 
         let (assigned, report) =
@@ -1305,6 +1322,7 @@ mod tests {
                 blank_inst("TE-101"),
                 blank_inst("LG/LIT-3326-17"),
             ],
+            ..Default::default()
         };
 
         let (assigned, report) =
@@ -1367,6 +1385,7 @@ mod tests {
         let project = Project {
             name: "ambiguous.pdf".into(),
             instruments: vec![blank_inst("PIT-9001-41"), blank_inst("TIT-1002-09")],
+            ..Default::default()
         };
 
         // Com expand_registry_multiple = false, PIT-9001-41 fica pendente de desambiguação (não cai em heurística)
@@ -1426,6 +1445,7 @@ mod tests {
                 blank_inst("HS-2410C-07"),
                 blank_inst("ZSO-2514-049B"),
             ],
+            ..Default::default()
         };
 
         let (assigned, _) =
