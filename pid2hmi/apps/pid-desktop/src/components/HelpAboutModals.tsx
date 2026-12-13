@@ -171,7 +171,7 @@ export function AboutModal({ open, onClose, credits, lang }: AboutModalProps) {
         <div className="space-y-4 p-6">
           <div className="hmi-subtle flex flex-wrap items-center justify-between gap-3 p-4">
             <div>
-              <div className="text-base font-extrabold tracking-tight">PID2HMI v0.13.0</div>
+              <div className="text-base font-extrabold tracking-tight">PID2HMI v0.14.0</div>
               <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-xs">
                 {tr(
                   lang,

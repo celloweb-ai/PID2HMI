@@ -136,3 +136,30 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 | **NEU-01..04** | `092b59b` | Linux Ubuntu 24.04 headless | Varredura completa da árvore distribuída | 0 ocorrências de referências corporativas proibidas | 0 violações | `cargo test --locked --manifest-path pid2hmi/Cargo.toml neu_01_to_neu_04` | **aprovado** | `qa_topology_extraction_layout::neu_01_to_neu_04_neutrality_self_test_and_full_distributed_scan` | Novos arquivos futuros continuam cobertos pela CI |
 | **PIV-01..06 / M10 / VIS-07** | `092b59b` | Linux Ubuntu 24.04 headless | Instância real AVEVA PI Vision + P&ID real autorizado | Homologação operacional e revisão visual humana | Não executado neste ambiente Linux headless | *(Não executado)* | **não executado** | `docs/qa/TEST_PLAN.md` §5, `docs/qa/KNOWN_LIMITATIONS.md` §6 | Pendente de validação em bancada Windows + AVEVA PI Vision |
 
+---
+
+## 5. Revisão `v0.14.0` — Refatoração UX Industrial Neumorphism (Soft UI Claro & Escuro)
+
+- **Commit base:** `4ca2e6f` (merge do PR #34 `feat/neumorphism-ux-redesign` sobre `v0.13.0` `83ee9e2`)
+- **Escopo:** Refatoração exclusiva da camada frontend desktop (`pid2hmi/apps/pid-desktop/src/` e `index.html`) para o sistema visual Industrial Neumorphism (Light Soft-Clay `#e6edf5` e Dark Obsidian-Slate `#1c232d`), sem alteração no motor Rust de layout/QA Gate nem na saída estática Honeywell Experion PKS / AVEVA PI Vision (`#C0C0C0`, boxes vazios `#F2F4F6`).
+- **Ambiente de execução:** Linux Ubuntu 24.04 headless (Rust `cargo --locked` / Node 22 / Vite 6.4.6; sem janela WebView2 Windows nem instância AVEVA PI Vision).
+- **Nota de preservação histórica:** As Seções 1–4 acima permanecem inalteradas em seus respectivos commits históricos.
+
+### 5.1. Comandos Executados no Ciclo `v0.14.0`
+
+| # | Comando | Exit Code | Resultado Real |
+| --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | **214 passed, 0 failed, 1 ignored** (`external_xlsx_import_export_reimport_roundtrip`) |
+| 4 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 5 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 6 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | **58 passed, 0 failed, 1 ignored** (`pdf::tests::local_reference_pdf`) |
+| 7 | `npm --prefix pid2hmi/apps/pid-desktop run build` (`tsc -b && vite build`) | `0` | Build TypeScript + Vite concluído (1651 módulos, 6.74s) |
+
+### 5.2. Escopo Não Executado (`v0.14.0`)
+
+- **Renderização visual nativa Windows Tauri WebView2:** compilação e empacotamento validados via workflow `Release on Tag (Tauri v2)` em `windows-latest`, sem inspeção visual humana interativa em monitor físico neste ambiente headless.
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+
+
