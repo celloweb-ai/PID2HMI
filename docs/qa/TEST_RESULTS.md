@@ -222,6 +222,36 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 - **Instalador WiX `.msi` nativo em runner Windows MSVC:** depende da disponibilidade de minutos/runners `windows-latest` no GitHub Actions; os artefatos Windows x64 publicados na release (`-setup.exe` NSIS + `-portable.zip`) foram compilados via cross-compile `x86_64-pc-windows-gnu` + `makensis`.
 - **AVEVA PI Vision (`PIV-01`–`PIV-06`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
 
+---
+
+## 8. Revisão `v0.15.1` — Equipamentos Rotativos/Vasos 3 Letras (`CBA`/`PAT`/`MAJ`/`MPC`), Limpeza de 3ª Linha & Separação `VMS`
+
+- **Commit base:** `cfaca22` (merge do PR #37 `fix/lote2-shx-3rd-line-1letter-and-3letter-equip` sobre `v0.15.0` `67f49a9`)
+- **Escopo:**
+  - Reconhecimento de equipamentos industriais `CBA..CBE` (`Compressor`), `PAT` (`CentrifugalPump`), `MAJ` (`VerticalVessel`) e `MPC` (`Generic`), com promoção de equipamentos físicos acima de pacotes `ZZZ-*` (`ir.rs`, `export.rs`, `pdf.rs`).
+  - Exigência de `>= 2` dígitos iniciais para prefixos de 1 letra (`whole_word_tag`, eliminando referências de grade/detalhe como `D-2`) e para sequências de 3ª linha (`is_third_line_sequence`, evitando anexar diâmetros isolados `-2`/`-6` ou ordinais de estágio `-1ST`).
+  - Proteção contra fusão de siglas de sistema (`VMS`, `DCS`, `UCP`, `SIS`, `PLC`, `ICSS`) em bolhas compostas (`VMSTI/VI/KI-12` → `TI/VI/KI-12`) e filtro de utilidade `ASU` em `NON_INSTRUMENT_ABBREVS`.
+- **Ambiente de execução:** Linux Ubuntu 24.04 headless (Rust `cargo --locked`, cross-compile `x86_64-pc-windows-gnu` + `nsis` v3.09 / Node 22 / Vite 6.4.6; sem instância AVEVA PI Vision).
+- **Nota de preservação histórica:** As Seções 1–7 acima permanecem inalteradas em seus respectivos commits históricos.
+
+### 8.1. Comandos Executados no Ciclo `v0.15.1`
+
+| # | Comando | Exit Code | Resultado Real |
+| --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | **217 passed, 0 failed, 1 ignored** (inclui `rotating_and_vessel_3letter_equipment_promoted_over_zzz_packages` e `neu_01_to_neu_04`) |
+| 4 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 5 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 6 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | **61 passed, 0 failed, 1 ignored** (inclui `rejects_single_digit_detail_refs_pipe_sizes_stage_ordinals_and_cleans_vms_compound`) |
+| 7 | `npx tauri build --target x86_64-pc-windows-gnu --bundles nsis -- --locked` | `0` | Instalador Windows x64 NSIS + executável compilados (zero DLLs externas MinGW) |
+
+### 8.2. Escopo Não Executado (`v0.15.1`)
+
+- **Instalador WiX `.msi` nativo em runner Windows MSVC:** depende da disponibilidade de minutos/runners `windows-latest` no GitHub Actions.
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+
+
 
 
 

@@ -1,4 +1,4 @@
-# Manual de Utilização — PID2HMI (`pid-desktop v0.15.0`)
+# Manual de Utilização — PID2HMI (`pid-desktop v0.15.1`)
 
 > Aviso: nenhuma exportação foi comissionada em planta real. Valide todo arquivo gerado no ambiente de destino antes de qualquer uso operacional. Este manual descreve o fluxo atual do projeto; nomes de botões e abas podem variar entre versões.
 
