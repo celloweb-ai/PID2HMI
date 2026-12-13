@@ -94,6 +94,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@cargo-deny
       - name: Audit root workspace (pid2hmi)
-        run: cargo deny --locked --manifest-path pid2hmi/Cargo.toml check -c deny.toml bans licenses sources
+        run: cargo deny --locked -c deny.toml --manifest-path pid2hmi/Cargo.toml check bans licenses sources
       - name: Audit desktop workspace (pid-desktop)
-        run: cargo deny --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml check -c deny.toml bans licenses sources
+        run: cargo deny --locked -c deny.toml --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml check bans licenses sources
