@@ -79,46 +79,46 @@ export function ToolsView({
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Sub-Tabs Header */}
-      <div
-        style={{
-          backgroundColor: "var(--hmi-panel)",
-          borderBottom: "1px solid var(--hmi-border)",
-        }}
-        className="flex flex-wrap items-center gap-1.5 px-5 py-2.5"
-      >
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const isActive = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`hmi-btn h-8 px-3 text-xs ${isActive ? "hmi-btn-teal" : ""}`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{t.label}</span>
-              {t.count !== undefined && (
-                <span
-                  className={`font-mono-tech rounded-full px-1.5 py-0.5 text-[10px] ${
-                    isActive
-                      ? "bg-white/20 text-white"
-                      : "bg-[var(--hmi-subtle)] text-[var(--hmi-muted)]"
-                  }`}
-                >
-                  {t.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      <div className="neu-bar flex flex-wrap items-center gap-2 px-5 py-2.5">
+        <div className="neu-pill-track flex-wrap">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const isActive = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={
+                  isActive
+                    ? "hmi-btn hmi-btn-teal h-8 px-3 text-xs"
+                    : "neu-pill-item h-8 px-3 text-xs"
+                }
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
+                {t.count !== undefined && (
+                  <span
+                    className={`font-mono-tech rounded-full px-1.5 py-0.5 text-[10px] ${
+                      isActive
+                        ? "bg-white/20 text-white"
+                        : "bg-[var(--hmi-bg)] text-[var(--hmi-muted)]"
+                    }`}
+                  >
+                    {t.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Tab Content */}
       <div className="flex-1 overflow-y-auto p-6">
         {tab === "quality" && (
           <div className="mx-auto max-w-4xl space-y-5">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
               {[
                 [tr(lang, "Total", "Total"), snapshot.quality.total, "var(--hmi-text)"],
                 [tr(lang, "Aceitos", "Accepted"), snapshot.quality.accepted, "var(--hmi-emerald)"],
@@ -163,7 +163,7 @@ export function ToolsView({
                         backgroundColor: "var(--hmi-warning-soft)",
                         borderColor: "var(--hmi-warning)",
                       }}
-                      className="flex items-center justify-between rounded-lg border px-3 py-2 text-xs"
+                      className="flex items-center justify-between rounded-xl border px-3 py-2 text-xs"
                     >
                       <div>
                         <span className="font-mono-tech font-bold">{c.tag}</span>
@@ -232,12 +232,12 @@ export function ToolsView({
                     </div>
                     <span
                       style={{ color: badgeColor }}
-                      className="font-mono-tech text-xs font-bold"
+                      className="neu-badge font-mono-tech px-3 py-1 text-[11px] font-bold"
                     >
                       {badgeText}
                     </span>
                   </div>
-                  <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                  <div className="mt-3.5 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
                     <div className="hmi-subtle p-3">
                       <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
                         {tr(lang, "Objetos Dinâmicos", "Data-Bound Objects")}
@@ -321,22 +321,22 @@ export function ToolsView({
                   <thead
                     style={{
                       backgroundColor: "var(--hmi-subtle)",
-                      borderBottom: "1px solid var(--hmi-border)",
+                      borderBottom: "1px solid var(--hmi-divider)",
                       color: "var(--hmi-muted)",
                     }}
                     className="text-[11px] uppercase"
                   >
                     <tr>
-                      <th className="px-4 py-2">Tag</th>
-                      <th className="px-3 py-2">Function Tag</th>
-                      <th className="px-3 py-2">{tr(lang, "Unidade", "Unit")}</th>
-                      <th className="px-3 py-2">Status</th>
-                      <th className="px-4 py-2">{tr(lang, "Descrição", "Description")}</th>
+                      <th className="px-4 py-2.5">Tag</th>
+                      <th className="px-3 py-2.5">Function Tag</th>
+                      <th className="px-3 py-2.5">{tr(lang, "Unidade", "Unit")}</th>
+                      <th className="px-3 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">{tr(lang, "Descrição", "Description")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {snapshot.registry.slice(0, 200).map((m, i) => (
-                      <tr key={i} style={{ borderBottom: "1px solid var(--hmi-border)" }}>
+                      <tr key={i} style={{ borderBottom: "1px solid var(--hmi-divider)" }}>
                         <td className="font-mono-tech px-4 py-2 font-semibold">{m.tag_no_norm}</td>
                         <td
                           style={{ color: "var(--hmi-teal)" }}
@@ -384,7 +384,7 @@ export function ToolsView({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {snapshot.catalog.units.map((u) => (
                 <div
                   key={u.canonical}
@@ -412,17 +412,17 @@ export function ToolsView({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
               {symbols.map((sym) => (
                 <div
                   key={sym.id}
                   className="hmi-panel flex flex-col items-center p-4 text-center"
                 >
                   <div
-                    className="flex h-24 w-24 items-center justify-center"
+                    className="hmi-subtle flex h-24 w-24 items-center justify-center p-2"
                     dangerouslySetInnerHTML={{ __html: sym.svg }}
                   />
-                  <div className="mt-2 text-xs font-bold">
+                  <div className="mt-3 text-xs font-bold">
                     {lang === "pt" ? sym.name_pt : sym.name_en}
                   </div>
                   <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[10px]">
@@ -443,7 +443,7 @@ export function ToolsView({
               </h2>
               <div className="mt-3 max-h-56 space-y-1.5 overflow-y-auto font-mono-tech text-[11px]">
                 {[...snapshot.events].reverse().map((ev, i) => (
-                  <div key={i} className="hmi-subtle px-2.5 py-1.5">
+                  <div key={i} className="hmi-subtle px-3 py-1.5">
                     {ev}
                   </div>
                 ))}
@@ -457,7 +457,7 @@ export function ToolsView({
               </h2>
               <div className="mt-3 space-y-2 text-xs">
                 {credits.map((c) => (
-                  <div key={c.name} className="hmi-subtle px-3 py-2">
+                  <div key={c.name} className="hmi-subtle px-3.5 py-2.5">
                     <span className="font-bold">{c.name}</span>{" "}
                     <span
                       style={{ color: "var(--hmi-teal)" }}

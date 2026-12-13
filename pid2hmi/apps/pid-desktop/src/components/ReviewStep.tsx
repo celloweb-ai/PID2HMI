@@ -365,15 +365,15 @@ export function ReviewStep({
 
   const addModal = addOpen ? (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
       onClick={() => setAddOpen(false)}
     >
       <div
-        className="hmi-panel w-full max-w-md rounded-2xl shadow-2xl"
+        className="hmi-panel w-full max-w-md rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          style={{ borderColor: "var(--hmi-border)" }}
+          style={{ borderColor: "var(--hmi-divider)" }}
           className="flex items-center justify-between border-b px-5 py-4"
         >
           <h2 className="text-sm font-bold">
@@ -382,7 +382,7 @@ export function ReviewStep({
           <button
             type="button"
             onClick={() => setAddOpen(false)}
-            className="hmi-btn h-8 w-8 justify-center p-0"
+            className="hmi-btn h-8 w-8 justify-center rounded-full p-0"
           >
             <X className="h-4 w-4" />
           </button>
@@ -396,7 +396,7 @@ export function ReviewStep({
                 borderColor: "var(--hmi-danger)",
                 color: "var(--hmi-danger)",
               }}
-              className="rounded-lg border px-3 py-2 font-medium"
+              className="rounded-xl border px-3 py-2 font-medium"
             >
               {addErr}
             </div>
@@ -449,7 +449,7 @@ export function ReviewStep({
                     ? "var(--hmi-warning)"
                     : "var(--hmi-emerald)",
               }}
-              className="space-y-1 rounded-lg border px-3 py-2 text-[11px]"
+              className="space-y-1 rounded-xl border px-3 py-2 text-[11px]"
             >
               <div className="flex items-center gap-1.5 font-semibold">
                 {addTagValidation.valid ? (
@@ -584,7 +584,7 @@ export function ReviewStep({
         </div>
 
         <div
-          style={{ borderColor: "var(--hmi-border)" }}
+          style={{ borderColor: "var(--hmi-divider)" }}
           className="flex items-center justify-end gap-2 border-t px-5 py-3.5"
         >
           <button
@@ -611,20 +611,23 @@ export function ReviewStep({
   if (instruments.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center p-8 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-          <FileUp className="h-6 w-6" />
+        <div
+          style={{ color: "var(--hmi-teal)" }}
+          className="neu-icon-orb h-16 w-16"
+        >
+          <FileUp className="h-7 w-7" />
         </div>
-        <h2 style={{ color: "var(--hmi-text)" }} className="mt-4 text-base font-bold">
+        <h2 style={{ color: "var(--hmi-text)" }} className="mt-5 text-base font-bold">
           {tr(lang, "Nenhum P&ID carregado", "No P&ID loaded")}
         </h2>
-        <p style={{ color: "var(--hmi-muted)" }} className="mt-1 max-w-md text-xs">
+        <p style={{ color: "var(--hmi-muted)" }} className="mt-1.5 max-w-md text-xs leading-relaxed">
           {tr(
             lang,
             "Arraste ou selecione um arquivo PDF, DXF, DWG, Excel (.xlsx), CSV ou JSON na aba Importar — ou adicione tags manualmente.",
             "Drag or select a PDF, DXF, DWG, Excel (.xlsx), CSV, or JSON file on the Import tab — or add tags manually."
           )}
         </p>
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => onNavigate("import")}
@@ -703,29 +706,23 @@ export function ReviewStep({
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Top Toolbar */}
-      <div
-        style={{
-          backgroundColor: "var(--hmi-panel)",
-          borderBottom: "1px solid var(--hmi-border)",
-        }}
-        className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5"
-      >
+      <div className="neu-bar flex flex-wrap items-center justify-between gap-3 px-5 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
             <Search
               style={{ color: "var(--hmi-muted)" }}
-              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
             />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={tr(lang, "Buscar tag, função, unidade…", "Search tag, function, unit…")}
-              className="hmi-input h-8 w-56 pl-8 pr-3 text-xs"
+              className="hmi-input h-8.5 w-56 pl-8.5 pr-3 text-xs"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="neu-pill-track flex-wrap">
             {(
               [
                 ["all", tr(lang, "Todos", "All"), snapshot.quality.total],
@@ -739,9 +736,11 @@ export function ReviewStep({
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`hmi-btn h-7 px-2.5 text-[11px] ${
-                  filter === id ? "hmi-btn-indigo" : ""
-                }`}
+                className={
+                  filter === id
+                    ? "hmi-btn hmi-btn-indigo h-7 px-2.5 text-[11px]"
+                    : "neu-pill-item h-7 px-2.5 text-[11px]"
+                }
               >
                 <span>{label}</span>
                 <span className="font-mono-tech text-[10px] opacity-80">{count}</span>
@@ -756,7 +755,7 @@ export function ReviewStep({
               aria-label={tr(lang, "Agrupar tags por", "Group tags by")}
               value={groupBy}
               onChange={(e) => setGroupBy(e.target.value as GroupMode)}
-              className="hmi-btn h-7 px-2 pr-6 text-[11px]"
+              className="hmi-btn h-7.5 px-2.5 pr-6 text-[11px]"
             >
               <option value="none">{tr(lang, "Lista plana", "Flat list")}</option>
               <option value="layer">{tr(lang, "Agrupar por Camada", "Group by Layer")}</option>
@@ -825,7 +824,7 @@ export function ReviewStep({
               <thead
                 style={{
                   backgroundColor: "var(--hmi-subtle)",
-                  borderBottom: "1px solid var(--hmi-border)",
+                  borderBottom: "1px solid var(--hmi-divider)",
                 }}
                 className="sticky top-0 z-10"
               >
@@ -850,7 +849,7 @@ export function ReviewStep({
                           onClick={() => toggleGroupCollapse(group.key)}
                           style={{
                             backgroundColor: "var(--hmi-subtle)",
-                            borderBottom: "1px solid var(--hmi-border)",
+                            borderBottom: "1px solid var(--hmi-divider)",
                           }}
                           className="cursor-pointer select-none"
                         >
@@ -883,9 +882,12 @@ export function ReviewStep({
                               onClick={() => onSelectIndex(index)}
                               style={{
                                 backgroundColor: isSelected ? "var(--hmi-hover)" : undefined,
-                                borderBottom: "1px solid var(--hmi-border)",
+                                borderBottom: "1px solid var(--hmi-divider)",
+                                boxShadow: isSelected
+                                  ? "inset 3px 0 0 var(--hmi-teal)"
+                                  : undefined,
                               }}
-                              className="cursor-pointer transition-colors hover:bg-[var(--hmi-subtle)]"
+                              className="cursor-pointer transition-colors hover:bg-[var(--hmi-hover)]"
                             >
                               <td className="font-mono-tech px-4 py-2.5 font-semibold">
                                 {inst.tag}
@@ -903,11 +905,8 @@ export function ReviewStep({
                               </td>
                               <td className="px-3 py-2.5">
                                 <span
-                                  style={{
-                                    backgroundColor: "var(--hmi-subtle)",
-                                    color: "var(--hmi-muted)",
-                                  }}
-                                  className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                                  style={{ color: "var(--hmi-muted)" }}
+                                  className="neu-badge px-2 py-0.5 text-[10px] font-semibold"
                                 >
                                   {sourceLabel(lang, inst.assignment_source)}
                                 </span>
@@ -928,7 +927,7 @@ export function ReviewStep({
                                           ? "var(--hmi-danger)"
                                           : "var(--hmi-warning)",
                                   }}
-                                  className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                  className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold"
                                 >
                                   {decisionLabel(lang, inst.decision)}
                                 </span>
@@ -951,13 +950,7 @@ export function ReviewStep({
 
           {/* Pagination Bar (P3 #8) */}
           {filtered.length > 0 && (
-            <div
-              style={{
-                backgroundColor: "var(--hmi-panel)",
-                borderTop: "1px solid var(--hmi-border)",
-              }}
-              className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[11px]"
-            >
+            <div className="neu-footer flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[11px]">
               <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech">
                 {tr(
                   lang,
@@ -966,7 +959,7 @@ export function ReviewStep({
                 )}
               </span>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <label className="inline-flex items-center gap-1.5">
                   <span style={{ color: "var(--hmi-muted)" }}>
                     {tr(lang, "Por página:", "Per page:")}
@@ -975,7 +968,7 @@ export function ReviewStep({
                     aria-label={tr(lang, "Tags por página", "Tags per page")}
                     value={pageSize}
                     onChange={(e) => setPageSize(Number(e.target.value))}
-                    className="hmi-btn h-6 px-2 pr-5 text-[11px]"
+                    className="hmi-btn h-6.5 px-2 pr-5 text-[11px]"
                   >
                     <option value={25}>25</option>
                     <option value={50}>50</option>
@@ -985,24 +978,24 @@ export function ReviewStep({
                 </label>
 
                 {totalPages > 1 && (
-                  <div className="inline-flex items-center gap-1">
+                  <div className="inline-flex items-center gap-1.5">
                     <button
                       type="button"
                       disabled={safePage <= 1}
                       onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      className="hmi-btn h-6 w-6 justify-center p-0 disabled:opacity-40"
+                      className="hmi-btn h-6.5 w-6.5 justify-center rounded-full p-0 disabled:opacity-40"
                       title={tr(lang, "Página anterior", "Previous page")}
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
                     </button>
-                    <span className="font-mono-tech px-1.5 font-semibold">
+                    <span className="neu-badge font-mono-tech px-2 py-0.5 font-semibold">
                       {safePage} / {totalPages}
                     </span>
                     <button
                       type="button"
                       disabled={safePage >= totalPages}
                       onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      className="hmi-btn h-6 w-6 justify-center p-0 disabled:opacity-40"
+                      className="hmi-btn h-6.5 w-6.5 justify-center rounded-full p-0 disabled:opacity-40"
                       title={tr(lang, "Próxima página", "Next page")}
                     >
                       <ChevronRight className="h-3.5 w-3.5" />
@@ -1017,15 +1010,15 @@ export function ReviewStep({
         {/* Right: Sticky Inspector */}
         <aside
           style={{
-            backgroundColor: "var(--hmi-panel)",
-            borderLeft: "1px solid var(--hmi-border)",
+            backgroundColor: "var(--hmi-bg)",
+            borderLeft: "1px solid var(--hmi-divider)",
           }}
-          className="flex w-92 shrink-0 flex-col"
+          className="flex w-96 shrink-0 flex-col"
         >
           {activeInst ? (
             <div className="flex h-full flex-col space-y-5 overflow-y-auto p-5">
               {/* Tag Header */}
-              <div>
+              <div className="hmi-panel p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tech text-lg font-bold tracking-tight">
                     {activeInst.tag}
@@ -1052,10 +1045,11 @@ export function ReviewStep({
                 </div>
                 <div
                   style={{ color: "var(--hmi-muted)" }}
-                  className="mt-1 flex flex-wrap items-center gap-2 text-[11px]"
+                  className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"
                 >
-                  <span>{activeInst.layer}</span>
-                  <span>·</span>
+                  <span className="neu-badge px-2 py-0.5 font-mono-tech text-[10px]">
+                    {activeInst.layer}
+                  </span>
                   <span>
                     {tr(lang, "Origem", "Source")}:{" "}
                     <strong style={{ color: "var(--hmi-text)" }}>
@@ -1063,48 +1057,54 @@ export function ReviewStep({
                     </strong>
                   </span>
                 </div>
-              </div>
 
-              {/* Decision Action Buttons */}
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  disabled={!ready}
-                  onClick={() => void saveEdit("accepted")}
-                  className={`hmi-btn h-8 text-xs ${
-                    activeInst.decision === "accepted" ? "hmi-btn-emerald" : ""
-                  }`}
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  <span>{tr(lang, "Aceitar", "Accept")}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!ready}
-                  onClick={() => void saveEdit("pending")}
-                  className={`hmi-btn h-8 text-xs ${
-                    activeInst.decision === "pending" ? "hmi-btn-indigo" : ""
-                  }`}
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>{tr(lang, "Pendente", "Pending")}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!ready}
-                  onClick={() => void saveEdit("rejected")}
-                  className={`hmi-btn h-8 text-xs ${
-                    activeInst.decision === "rejected" ? "hmi-btn-danger" : ""
-                  }`}
-                >
-                  <X className="h-3.5 w-3.5" />
-                  <span>{tr(lang, "Rejeitar", "Reject")}</span>
-                </button>
+                {/* Decision Action Buttons (Tactile 3-way Neumorphic Rail) */}
+                <div className="neu-pill-track mt-3.5 grid w-full grid-cols-3">
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => void saveEdit("accepted")}
+                    className={
+                      activeInst.decision === "accepted"
+                        ? "hmi-btn hmi-btn-emerald h-8 text-xs"
+                        : "neu-pill-item h-8 text-xs"
+                    }
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{tr(lang, "Aceitar", "Accept")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => void saveEdit("pending")}
+                    className={
+                      activeInst.decision === "pending"
+                        ? "hmi-btn hmi-btn-indigo h-8 text-xs"
+                        : "neu-pill-item h-8 text-xs"
+                    }
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>{tr(lang, "Pendente", "Pending")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => void saveEdit("rejected")}
+                    className={
+                      activeInst.decision === "rejected"
+                        ? "hmi-btn hmi-btn-danger h-8 text-xs"
+                        : "neu-pill-item h-8 text-xs"
+                    }
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>{tr(lang, "Rejeitar", "Reject")}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Inline Engineering Fields */}
               <div
-                style={{ borderTop: "1px solid var(--hmi-border)" }}
+                style={{ borderTop: "1px solid var(--hmi-divider)" }}
                 className="space-y-3 pt-4"
               >
                 <div>
@@ -1189,7 +1189,7 @@ export function ReviewStep({
                     type="button"
                     disabled={!ready}
                     onClick={() => void saveEdit()}
-                    className="hmi-btn hmi-btn-teal h-8 w-full text-xs"
+                    className="hmi-btn hmi-btn-teal h-8.5 w-full text-xs"
                   >
                     <Save className="h-3.5 w-3.5" />
                     <span>{tr(lang, "Salvar alterações do tag", "Save tag changes")}</span>
@@ -1199,8 +1199,8 @@ export function ReviewStep({
 
               {/* Editable Alarm Limits (REV-06 / REV-07) */}
               <div
-                style={{ borderTop: "1px solid var(--hmi-border)" }}
-                className="space-y-2 pt-4"
+                style={{ borderTop: "1px solid var(--hmi-divider)" }}
+                className="space-y-2.5 pt-4"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div
@@ -1227,7 +1227,7 @@ export function ReviewStep({
                     </button>
                   )}
                 </div>
-                <div className="grid grid-cols-4 gap-1.5 text-center">
+                <div className="grid grid-cols-4 gap-2 text-center">
                   {(
                     [
                       ["LL", editLL, setEditLL, "var(--hmi-danger)"],
@@ -1254,7 +1254,7 @@ export function ReviewStep({
 
               {/* Typed Safety Classification (SEG-P01 / SEG-P02) & Hydraulic Attachment (TOP-P02) */}
               <div
-                style={{ borderTop: "1px solid var(--hmi-border)" }}
+                style={{ borderTop: "1px solid var(--hmi-divider)" }}
                 className="space-y-3 pt-4"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -1273,7 +1273,7 @@ export function ReviewStep({
                             ? "var(--hmi-warning)"
                             : "var(--hmi-muted)",
                     }}
-                    className="font-mono-tech text-[10.5px] font-bold uppercase"
+                    className="neu-badge font-mono-tech px-2 py-0.5 text-[10px] font-bold uppercase"
                   >
                     {editSafety.confirmation}
                   </span>
@@ -1308,7 +1308,7 @@ export function ReviewStep({
                           setEditSafety(nextSafety);
                           void saveEdit(undefined, undefined, nextSafety);
                         }}
-                        className={`hmi-btn h-7 px-2 text-[11px] ${active ? "hmi-btn-teal" : ""}`}
+                        className={`hmi-btn h-7 px-2.5 text-[11px] ${active ? "hmi-btn-teal" : ""}`}
                       >
                         {lbl}
                       </button>
@@ -1327,7 +1327,7 @@ export function ReviewStep({
                       setEditSafety(cleared);
                       void saveEdit(undefined, undefined, cleared);
                     }}
-                    className="hmi-btn h-7 px-2 text-[11px]"
+                    className="hmi-btn h-7 px-2.5 text-[11px]"
                   >
                     {tr(lang, "Limpar", "Clear")}
                   </button>
@@ -1387,7 +1387,7 @@ export function ReviewStep({
                           }
                         )
                       }
-                      className="hmi-btn h-7 px-2 text-[10.5px]"
+                      className="hmi-btn h-7 px-2.5 text-[10.5px]"
                     >
                       {tr(
                         lang,
@@ -1442,7 +1442,7 @@ export function ReviewStep({
 
               {/* Spatial / PDF Traceability */}
               <div
-                style={{ borderTop: "1px solid var(--hmi-border)", color: "var(--hmi-muted)" }}
+                style={{ borderTop: "1px solid var(--hmi-divider)", color: "var(--hmi-muted)" }}
                 className="space-y-1.5 pt-4 text-[11px]"
               >
                 <div className="font-bold uppercase tracking-wider">
@@ -1454,7 +1454,7 @@ export function ReviewStep({
                   {activeInst.handle ? ` · handle ${activeInst.handle}` : ""}
                 </div>
                 {activeInst.pdf_sources?.map((src, i) => (
-                  <div key={i} className="hmi-subtle p-2 font-mono-tech text-[10px]">
+                  <div key={i} className="hmi-subtle p-2.5 font-mono-tech text-[10px]">
                     PDF p.{src.page} · {src.method} · {src.raw_text.replace(/\n/g, " / ")}
                   </div>
                 ))}
