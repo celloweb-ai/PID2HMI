@@ -21,16 +21,23 @@ pub mod stage6_export;
 
 pub use ir::{
     classify_pipe_class, extract_isa_parts, model_from_simple_instruments, normalize_tag_canonical,
-    sample_process_pump_model, DisplayMetadata, EquipmentKind, EquipmentNode, FlowElementNode,
-    HmiModel, InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, PipeEdge,
-    SignalEdge, SimpleInstrumentInput, TopologyConfidence, ValveKind, ValveNode, ZoneHint,
+    sample_process_pump_model, suggest_safety_heuristic, AttachmentRef, DisplayMetadata,
+    EquipmentKind, EquipmentNode, ExtractionCoverage, FailMode, FlowElementNode, HmiModel,
+    InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, PipeEdge,
+    PressureSetting, SafetyClassification, SafetyConfirmation, SafetyFunction, SafetyProvenance,
+    SignalEdge, SimpleInstrumentInput, StructuredAlarmLimit, StructuredAlarmLimits,
+    TopologyConfidence, TopologySource, TopologyVerification, ValveKind, ValveNode, ZoneHint,
     DEMO_PROCESS_PUMP_JSON,
 };
 pub use process_graph::{
-    EdgeDomain, GraphEdge, GraphNode, NodeSubtype, PortRole, PortSpec, ProcessGraph,
+    AllowedSimplification, AllowedSimplificationEntry, EdgeDomain, GraphEdge, GraphNode,
+    NodeSubtype, PortRole, PortSpec, ProcessGraph, SimplificationEffect, SimplificationTargetKind,
     TopologyAnalysis, TopologyKind,
 };
-pub use qa_gate::{validate_pre_render, QaGateReport, QaGateViolation, QaGateViolationKind};
+pub use qa_gate::{
+    validate_export_pre_write, validate_pre_render, ExportValidationReport, QaGateReport,
+    QaGateViolation, QaGateViolationKind,
+};
 pub use stage1_ingest::{ingest_pid_file, IngestConfig, IngestError, IngestResult, TileKind};
 pub use stage2_extract::{
     extract_from_ingest_with_vlm, extract_offline_from_ingest, reconcile_and_validate_models,
@@ -46,9 +53,9 @@ pub use stage5_svg::{
 };
 pub use stage6_export::{
     export_all_artifacts, parse_svg_tree, rasterize_4k_jpg, rasterize_4k_png,
-    rasterize_pivision_3072_jpg, rasterize_pivision_3072_png, sanitize_stem, ExportBundle,
-    ExportError, DEFAULT_JPG_QUALITY, PNG_4K_HEIGHT, PNG_4K_WIDTH, PNG_PIVISION_HEIGHT,
-    PNG_PIVISION_WIDTH,
+    rasterize_pivision_3072_jpg, rasterize_pivision_3072_png, sanitize_stem, write_file_atomic,
+    ExportBundle, ExportError, DEFAULT_JPG_QUALITY, PNG_4K_HEIGHT, PNG_4K_WIDTH,
+    PNG_PIVISION_HEIGHT, PNG_PIVISION_WIDTH,
 };
 
 use serde::{Deserialize, Serialize};
@@ -86,6 +93,9 @@ pub enum PipelineError {
     Export(#[from] ExportError),
     #[error("Background worker panicked or was cancelled: {0}")]
     Worker(String),
+    /// EXP-P01: the blocking pre-write export gate rejected the artifacts; nothing was written.
+    #[error("Export blocked by QA Gate (no artifact written): {0}")]
+    QaGateBlocked(String),
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +106,8 @@ pub struct PipelineRunOutput {
     pub svg: String,
     pub overlay_manifest: OverlayManifest,
     pub bundle: ExportBundle,
+    /// Result of the blocking pre-write export gate (always `passed == true` when returned `Ok`).
+    pub qa_report: ExportValidationReport,
 }
 
 /// Runs Stages 3 → 4 → 5 synchronously (fast, pure deterministic geometry + SVG + XML check).
@@ -151,6 +163,12 @@ where
         });
         let rendered = render_experion_4k_svg(&plan)?;
 
+        // EXP-P01: blocking QA Gate BEFORE any artifact is produced.
+        let qa_report = validate_export_pre_write(&model, &plan, &layout_audit, &rendered);
+        if !qa_report.passed {
+            return Err(PipelineError::QaGateBlocked(qa_report.blocking_summary()));
+        }
+
         cb_bg(PipelineProgress {
             stage: PipelineStage::ExportPngZip,
             percent: 82,
@@ -180,6 +198,7 @@ where
             svg: rendered.svg,
             overlay_manifest: rendered.overlay_manifest,
             bundle,
+            qa_report,
         })
     })
     .await
@@ -244,11 +263,18 @@ where
 }
 
 /// Convenience helper generating the 4K Experion PKS SVG for the built-in synthetic `P-101A`
-/// (`PID-100-001 Rev A`) process pump reference model.
+/// (`PID-100-001 Rev A`) process pump reference model. The layout audit is NOT discarded: the
+/// helper panics if the blocking export gate rejects the demo (it is a fixed, verified reference).
 pub fn generate_demo_process_experion_4k_svg() -> String {
     let model = sample_process_pump_model();
-    let (_plan, _audit, rendered) =
+    let (plan, audit, rendered) =
         render_model_preview_sync(&model).expect("Demo process SVG generation must succeed");
+    let report = validate_export_pre_write(&model, &plan, &audit, &rendered);
+    assert!(
+        report.passed,
+        "Demo reference model must pass the export QA Gate: {}",
+        report.blocking_summary()
+    );
     rendered.svg
 }
 
@@ -624,6 +650,7 @@ mod tests {
             layer: layer.into(),
             x_norm,
             y_norm,
+            ..Default::default()
         };
         let inputs = vec![
             mk(
@@ -825,13 +852,16 @@ mod tests {
                 .any(|s| s.from_tag == "10-FIC-200" && s.to_tag == "10-FCV-200"),
             "Area-prefixed FIC->FCV control signal must link automatically"
         );
-        // Verify transmitter footer never repeats long full tag and infers PAHH alarm automatically
+        // Verify transmitter footer never repeats long full tag, infers PAHH alarm, and NEVER fabricates PSD from HH alone (SEG-P01)
         let pahh = model
             .instruments
             .iter()
             .find(|i| i.tag == "10-PAHH-1150A1-01")
             .expect("PAHH tag present");
-        assert!(pahh.is_psd);
+        assert!(
+            !pahh.is_psd && !pahh.effective_safety().is_confirmed_shutdown(),
+            "SEG-P01: PAHH alarm alone must NOT silently mark instrument as confirmed PSD"
+        );
         assert_eq!(pahh.transmitter_tag, None);
         assert_eq!(pahh.alarms, vec!["PAHH".to_string()]);
 

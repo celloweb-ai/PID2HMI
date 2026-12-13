@@ -29,6 +29,16 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   project: { name: "", instruments: [] },
   can_undo: false,
   has_experion_model: false,
+  topology_confidence: "unverified",
+  topology_verification: {
+    source: "unknown",
+    extraction_coverage: "unknown",
+    conflicts_count: 0,
+    structural_validation_passed: false,
+    human_reviewed: false,
+    review_note: null,
+    invalidated_reason: null,
+  },
   resolved_export_stem: "PID2HMI",
   source_revision: 0,
   last_auto_assign: null,
@@ -374,6 +384,19 @@ export function App() {
                 );
               });
             }}
+            onBulkSafety={async (indices, safety) => {
+              await runAction(async () => {
+                setSnapshot(await api.bulkSetSafety(indices, safety));
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    `Classificação de segurança aplicada a ${indices.length} tag(s).`,
+                    `Safety classification applied to ${indices.length} tag(s).`
+                  )
+                );
+              });
+            }}
             onRunAutoAssign={async () => {
               await runAction(async () => {
                 const next = await api.runAutoAssign();
@@ -410,6 +433,19 @@ export function App() {
             onSnapshotUpdated={(next, notice) => {
               setSnapshot(next);
               if (notice) notify(notice.kind, notice.text);
+            }}
+            onConfirmTopology={async () => {
+              await runAction(async () => {
+                setSnapshot(await api.confirmTopology("Revisado na prévia Experion 4K"));
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    "Topologia confirmada manualmente pelo revisor.",
+                    "Topology explicitly confirmed by reviewer."
+                  )
+                );
+              });
             }}
             onNotify={notify}
             onLoadSampleDemo={handleLoadSampleDemo}
@@ -465,6 +501,19 @@ export function App() {
               return completed;
             }}
             onLoadSampleDemo={handleLoadSampleDemo}
+            onConfirmTopology={async () => {
+              await runAction(async () => {
+                setSnapshot(await api.confirmTopology("Revisado antes da exportação"));
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    "Topologia confirmada manualmente pelo revisor.",
+                    "Topology explicitly confirmed by reviewer."
+                  )
+                );
+              });
+            }}
             onNavigate={setNav}
             busy={busy}
             lang={lang}

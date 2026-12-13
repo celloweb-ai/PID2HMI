@@ -312,6 +312,120 @@ pub fn count_structural_pending_inclusions(project: &Project) -> usize {
         .count()
 }
 
+fn to_structured_alarms(inst: &Instrument) -> Option<pid_pipeline::StructuredAlarmLimits> {
+    let al = inst.alarms.as_ref()?;
+    if !al.has_any() {
+        return None;
+    }
+    let map_lim = |l: &Option<pid_tags::AlarmLimit>| {
+        l.as_ref().map(|v| match v {
+            pid_tags::AlarmLimit::Value(n) => pid_pipeline::StructuredAlarmLimit::Value(*n),
+            pid_tags::AlarmLimit::Configured => pid_pipeline::StructuredAlarmLimit::Configured,
+        })
+    };
+    Some(pid_pipeline::StructuredAlarmLimits {
+        ll: map_lim(&al.ll),
+        l: map_lim(&al.l),
+        h: map_lim(&al.h),
+        hh: map_lim(&al.hh),
+        unit: inst.unit.trim().to_string(),
+        origin: inst.assignment_source.clone(),
+    })
+}
+
+fn sync_process_graph_with_review(
+    pg: &mut pid_pipeline::ProcessGraph,
+    active_insts: &std::collections::HashSet<String>,
+    active_valves: &std::collections::HashSet<String>,
+    rejected_tags: &std::collections::HashSet<String>,
+    by_tag: &HashMap<String, &Instrument>,
+) {
+    let mut dropped_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut dropped_valves: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for node in &mut pg.nodes {
+        let key = pid_pipeline::normalize_tag_canonical(&node.tag);
+        if node.subtype.is_instrument() {
+            if !active_insts.contains(&key) {
+                dropped_ids.insert(node.id.clone());
+            } else if let Some(edited) = by_tag.get(&key) {
+                node.unit = edited.unit.trim().to_string();
+                node.alarms = instrument_alarm_codes(edited);
+                node.alarm_limits = to_structured_alarms(edited);
+                node.safety = Some(edited.safety.clone());
+                node.is_psd = edited.safety.is_confirmed_shutdown();
+            }
+        } else if node.subtype.is_valve() {
+            if !active_valves.contains(&key) {
+                dropped_ids.insert(node.id.clone());
+                dropped_valves.insert(node.id.clone());
+            } else if let Some(edited) = by_tag.get(&key) {
+                node.safety = Some(edited.safety.clone());
+                node.is_psd = edited.safety.is_confirmed_shutdown();
+            }
+        } else if node.subtype.is_equipment() && rejected_tags.contains(&key) {
+            dropped_ids.insert(node.id.clone());
+        }
+    }
+
+    if dropped_ids.is_empty() {
+        return;
+    }
+
+    // Stitch linear process pipes around removed valves so remaining equipment does not turn orphan.
+    let mut stitched: Vec<pid_pipeline::GraphEdge> = Vec::new();
+    let mut stitch_seq = 0usize;
+    for vid in &dropped_valves {
+        let incoming: Vec<&pid_pipeline::GraphEdge> = pg
+            .edges
+            .iter()
+            .filter(|e| {
+                e.domain == pid_pipeline::EdgeDomain::ProcessPipe
+                    && e.to_node == *vid
+                    && !dropped_ids.contains(&e.from_node)
+            })
+            .collect();
+        let outgoing: Vec<&pid_pipeline::GraphEdge> = pg
+            .edges
+            .iter()
+            .filter(|e| {
+                e.domain == pid_pipeline::EdgeDomain::ProcessPipe
+                    && e.from_node == *vid
+                    && !dropped_ids.contains(&e.to_node)
+            })
+            .collect();
+        if incoming.len() == 1 && outgoing.len() == 1 {
+            stitch_seq += 1;
+            let inc = incoming[0];
+            let out = outgoing[0];
+            stitched.push(pid_pipeline::GraphEdge {
+                id: format!("stitch-{stitch_seq}-{}-{}", inc.from_node, out.to_node),
+                domain: pid_pipeline::EdgeDomain::ProcessPipe,
+                line_number: if !inc.line_number.is_empty() {
+                    inc.line_number.clone()
+                } else {
+                    out.line_number.clone()
+                },
+                from_node: inc.from_node.clone(),
+                from_port: inc.from_port.clone(),
+                to_node: out.to_node.clone(),
+                to_port: out.to_port.clone(),
+                label: inc.label.clone().or_else(|| out.label.clone()),
+                is_psd: false,
+                is_crossover: inc.is_crossover || out.is_crossover,
+                is_bypass: inc.is_bypass || out.is_bypass,
+                is_return_path: inc.is_return_path || out.is_return_path,
+                anchor_edge: inc.anchor_edge.clone().or_else(|| out.anchor_edge.clone()),
+            });
+        }
+    }
+
+    pg.nodes.retain(|n| !dropped_ids.contains(&n.id));
+    pg.edges
+        .retain(|e| !dropped_ids.contains(&e.from_node) && !dropped_ids.contains(&e.to_node));
+    pg.edges.extend(stitched);
+}
+
 /// Converte o `Project` desktop (ou sincroniza edições do usuário sobre um `HmiModel` semântico
 /// carregado/demo) para `pid_pipeline::HmiModel`.
 pub fn project_to_hmi_model(
@@ -329,15 +443,24 @@ pub fn project_to_hmi_model(
             model.metadata.title = trimmed_name.to_ascii_uppercase();
         }
 
-        if !project.instruments.is_empty() {
+        // TOP-P03: distingue contexto de revisão não iniciado (`!review_initialized && empty`)
+        // de lista revisada intencionalmente vazia / todos rejeitados / todos removidos.
+        let review_active = project.review_initialized || !project.instruments.is_empty();
+        if review_active {
             let by_tag: HashMap<String, &Instrument> = project
                 .instruments
                 .iter()
                 .map(|i| (pid_pipeline::normalize_tag_canonical(&i.tag), i))
                 .collect();
+            let rejected_tags: std::collections::HashSet<String> = project
+                .instruments
+                .iter()
+                .filter(|i| i.decision == "rejected")
+                .map(|i| pid_pipeline::normalize_tag_canonical(&i.tag))
+                .collect();
 
-            // 1. Filtra e aplica TODAS as edições da Revisão (incluindo limpeza de campos e alarmes)
-            //    e remove nós sem correspondente na lista revisada (B1, B2, B3).
+            // 1. Filtra e aplica TODAS as edições da Revisão (unidade, função, descrição, alarmes
+            //    estruturados, segurança tipada SEG-P02 e vínculo hidráulico TOP-P02).
             let mut matched_keys: std::collections::HashSet<String> =
                 std::collections::HashSet::new();
             model.instruments.retain_mut(|node| {
@@ -347,42 +470,59 @@ pub fn project_to_hmi_model(
                     if !is_included(&edited.decision, only_accepted) {
                         return false;
                     }
-                    // Propaga unidade inclusive quando limpa pelo revisor (B2)
                     node.unit = edited.unit.trim().to_string();
-                    // Propaga função HMI inclusive quando limpa pelo revisor (B2)
                     let fn_clean = edited.function.trim().to_ascii_uppercase();
                     node.transmitter_tag = if fn_clean.is_empty() {
                         None
                     } else {
                         Some(fn_clean)
                     };
-                    // Propaga descrição inclusive quando limpa pelo revisor (B2)
                     let desc_clean = edited.description.trim().to_string();
                     node.detail_note = if desc_clean.is_empty() {
                         None
                     } else {
                         Some(desc_clean)
                     };
-                    // Substitui alarmes sempre que revisados, inclusive limpeza total (B1, B2)
+                    // ALM-P01: preserva contrato completo de alarmes (Value vs Configured + unidade + origem)
                     node.alarms = instrument_alarm_codes(edited);
+                    node.alarm_limits = to_structured_alarms(edited);
+                    // SEG-P02: sincroniza classificação de segurança explicitamente revisada (nunca via HH/LL)
+                    node.safety = Some(edited.safety.clone());
+                    node.is_psd = edited.safety.is_confirmed_shutdown();
+                    // TOP-P02: sincroniza associação hidráulica revisada
+                    node.attached_to = edited.attached_to.clone();
                     true
                 } else {
-                    // Nó sem correspondente na lista de revisão não é preservado silenciosamente (B3)
                     false
                 }
             });
 
-            model.valves.retain(|v| {
+            model.valves.retain_mut(|v| {
                 let key = pid_pipeline::normalize_tag_canonical(&v.tag);
                 if let Some(edited) = by_tag.get(&key) {
                     matched_keys.insert(key);
-                    is_included(&edited.decision, only_accepted)
+                    if !is_included(&edited.decision, only_accepted) {
+                        return false;
+                    }
+                    v.safety = Some(edited.safety.clone());
+                    true
                 } else {
                     false
                 }
             });
 
-            // 2. Inclui tags adicionados manualmente pelo revisor que não existiam no modelo base
+            // Remove equipamentos explicitamente rejeitados na revisão, preservando equipamentos
+            // legítimos de processo quando o usuário removeu apenas instrumentos (TOP-P03).
+            if !rejected_tags.is_empty() {
+                model.equipment.retain(|eq| {
+                    let key = pid_pipeline::normalize_tag_canonical(&eq.tag);
+                    !rejected_tags.contains(&key)
+                });
+            }
+
+            // 2. Inclui tags adicionados manualmente pelo revisor que não existiam no modelo base.
+            //    SEG-P01/SEG-P02: NUNCA infere PSD por HH/LL; usa `inst.safety`.
+            //    TOP-P02: NUNCA força `MainDischarge`; usa `inst.attached_to` (default `Unassigned`).
             for inst in &project.instruments {
                 let key = pid_pipeline::normalize_tag_canonical(&inst.tag);
                 if matched_keys.contains(&key) || !is_included(&inst.decision, only_accepted) {
@@ -391,19 +531,20 @@ pub fn project_to_hmi_model(
                 let fn_clean = inst.function.trim().to_ascii_uppercase();
                 let desc_clean = inst.description.trim().to_string();
                 let alarms = instrument_alarm_codes(inst);
-                let is_psd = alarms
-                    .iter()
-                    .any(|a| a.ends_with("HH") || a.ends_with("LL"));
+                let alarm_limits = to_structured_alarms(inst);
+                let is_psd = inst.safety.is_confirmed_shutdown();
                 model.instruments.push(pid_pipeline::InstrumentNode {
                     tag: key,
                     transmitter_tag: (!fn_clean.is_empty()).then_some(fn_clean),
                     unit: inst.unit.trim().to_string(),
                     alarms,
+                    alarm_limits,
                     is_psd,
+                    safety: Some(inst.safety.clone()),
                     is_local_gauge: false,
                     detail_note: (!desc_clean.is_empty()).then_some(desc_clean),
                     linked_to: None,
-                    attached_to: pid_pipeline::ir::AttachmentRef::MainDischarge,
+                    attached_to: inst.attached_to.clone(),
                     controls_valve: None,
                 });
             }
@@ -425,6 +566,17 @@ pub fn project_to_hmi_model(
                 (active_insts.contains(&f) || active_valves.contains(&f))
                     && (active_insts.contains(&t) || active_valves.contains(&t))
             });
+
+            // 4. Sincroniza `process_graph` para evitar modelo híbrido (TOP-P03)
+            if let Some(ref mut pg) = model.process_graph {
+                sync_process_graph_with_review(
+                    pg,
+                    &active_insts,
+                    &active_valves,
+                    &rejected_tags,
+                    &by_tag,
+                );
+            }
         }
         return model;
     }
@@ -448,9 +600,13 @@ pub fn project_to_hmi_model(
                 unit: i.unit.clone(),
                 description: i.description.clone(),
                 alarms: instrument_alarm_codes(i),
+                alarm_limits: to_structured_alarms(i),
+                safety: Some(i.safety.clone()),
+                attached_to: Some(i.attached_to.clone()),
                 layer: i.layer.clone(),
                 x_norm,
                 y_norm,
+                ..Default::default()
             }
         })
         .collect();
@@ -481,18 +637,37 @@ pub fn resolve_project_export_stem(
     resolve_export_stem(project, &model)
 }
 
-/// Gera os artefatos de exportação AVEVA PI Vision (SVG / PNG / JPG / ZIP) junto ao `LayoutAudit`
-/// e contagem de boxes de overlay, garantindo que avisos de colisão nunca sejam descartados (B5).
+/// Gera os artefatos de exportação AVEVA PI Vision (SVG / PNG / JPG / ZIP) aplicando o
+/// QA Gate bloqueante (`validate_export_pre_write`) ANTES de produzir/gravar qualquer arquivo (EXP-P01).
 pub fn build_artifacts_with_audit(
     project: &Project,
     target: ExportTarget,
     only_accepted: bool,
     override_model: Option<&pid_pipeline::HmiModel>,
-) -> Result<(Vec<ExportArtifact>, pid_pipeline::LayoutAudit, usize), String> {
+) -> Result<
+    (
+        Vec<ExportArtifact>,
+        pid_pipeline::LayoutAudit,
+        usize,
+        pid_pipeline::ExportValidationReport,
+    ),
+    String,
+> {
     let hmi_model = project_to_hmi_model(project, only_accepted, override_model);
     let stem = resolve_export_stem(project, &hmi_model);
-    let (_plan, audit, rendered) =
+    let (plan, audit, rendered) =
         pid_pipeline::render_model_preview_sync(&hmi_model).map_err(|e| e.to_string())?;
+
+    // EXP-P01: QA Gate bloqueante antes de rasterizar/empacotar/gravar.
+    let qa_report = pid_pipeline::validate_export_pre_write(&hmi_model, &plan, &audit, &rendered);
+    if !qa_report.passed {
+        return Err(format!(
+            "Exportação bloqueada pelo QA Gate ({} violação(ões) bloqueante(s)): {}",
+            qa_report.blocking_violations.len(),
+            qa_report.blocking_summary()
+        ));
+    }
+
     let overlay_count = rendered.overlay_manifest.overlays.len();
 
     let artifacts = match target {
@@ -535,22 +710,23 @@ pub fn build_artifacts_with_audit(
             vec![ExportArtifact::binary(target.filename_for_stem(&stem), jpg)]
         }
     };
-    Ok((artifacts, audit, overlay_count))
+    Ok((artifacts, audit, overlay_count, qa_report))
 }
 
-/// Gera os artefatos de exportação AVEVA PI Vision (SVG / PNG / JPG / ZIP) em memória.
+/// Restrito a testes: sempre passa pelo QA Gate bloqueante via `build_artifacts_with_audit`.
+#[cfg(test)]
 pub fn build_artifacts_with_model(
     project: &Project,
     target: ExportTarget,
     only_accepted: bool,
     override_model: Option<&pid_pipeline::HmiModel>,
 ) -> Result<Vec<ExportArtifact>, String> {
-    let (artifacts, _audit, _overlays) =
+    let (artifacts, _audit, _overlays, _qa) =
         build_artifacts_with_audit(project, target, only_accepted, override_model)?;
     Ok(artifacts)
 }
 
-/// Abre o diálogo nativo de salvamento e executa geração + gravação em background.
+/// Abre o diálogo nativo de salvamento e executa validação bloqueante + geração + gravação atômica em background.
 pub async fn export_via_dialog(
     project: Project,
     target: ExportTarget,
@@ -580,33 +756,46 @@ pub async fn export_via_dialog(
     else {
         return Ok(None);
     };
-    let (bytes, audit, overlay_count) = tokio::task::spawn_blocking(move || {
-        let (mut artifacts, audit, overlay_count) =
+    let dest_path = file.path().to_path_buf();
+    let file_name = file.file_name();
+    let (audit, overlay_count, qa_report) = tokio::task::spawn_blocking(move || {
+        let (mut artifacts, audit, overlay_count, qa_report) =
             build_artifacts_with_audit(&project, target, only_accepted, override_model.as_ref())?;
         let art = artifacts
             .pop()
             .ok_or_else(|| "Nenhum artefato de exportação gerado.".to_string())?;
-        Ok::<(Vec<u8>, pid_pipeline::LayoutAudit, usize), String>((
-            art.into_bytes(),
-            audit,
-            overlay_count,
-        ))
+        let bytes = art.into_bytes();
+        // EXP-P01: gravação atômica somente após aprovação do QA Gate.
+        pid_pipeline::write_file_atomic(&dest_path, &bytes)
+            .map_err(|e| format!("Falha ao gravar arquivo de exportação: {e}"))?;
+        Ok::<
+            (
+                pid_pipeline::LayoutAudit,
+                usize,
+                pid_pipeline::ExportValidationReport,
+            ),
+            String,
+        >((audit, overlay_count, qa_report))
     })
     .await
     .map_err(|e| format!("Export worker failed: {e}"))??;
-    file.write(&bytes).await.map_err(|e| e.to_string())?;
-    let overlap_note = if audit.residual_overlaps.is_empty() {
-        "0 colisões residuais".to_string()
-    } else {
-        format!(
-            "ATENÇÃO: {} colisão(ões) residual(is) no layout",
-            audit.residual_overlaps.len()
-        )
-    };
+
+    let mut notes = vec![format!(
+        "{} colisões residuais",
+        audit.residual_overlaps.len()
+    )];
+    if !qa_report.warnings.is_empty() {
+        notes.push(format!(
+            "ATENÇÃO: {} aviso(s) não bloqueante(s) ({})",
+            qa_report.warnings.len(),
+            qa_report.warnings.join(" | ")
+        ));
+    }
     Ok(Some(format!(
-        "{} -> {} ({overlay_count} boxes PI Vision · {overlap_note})",
+        "{} -> {} ({overlay_count} boxes PI Vision · {})",
         target.label_pt(),
-        file.file_name()
+        file_name,
+        notes.join(" · ")
     )))
 }
 
@@ -618,6 +807,7 @@ mod tests {
     fn sample_project() -> Project {
         Project {
             name: "UNIT 10 COMPRESSOR".into(),
+            review_initialized: true,
             instruments: vec![
                 Instrument {
                     tag: "10-K-101".into(),
@@ -632,6 +822,7 @@ mod tests {
                     x: Some(100.0),
                     y: Some(100.0),
                     pdf_sources: Vec::new(),
+                    ..Default::default()
                 },
                 Instrument {
                     tag: "10-FT-101".into(),
@@ -651,6 +842,7 @@ mod tests {
                     x: Some(150.0),
                     y: Some(200.0),
                     pdf_sources: Vec::new(),
+                    ..Default::default()
                 },
                 Instrument {
                     tag: "10-PT-202".into(),
@@ -665,6 +857,7 @@ mod tests {
                     x: Some(320.0),
                     y: Some(260.0),
                     pdf_sources: Vec::new(),
+                    ..Default::default()
                 },
             ],
         }
@@ -750,6 +943,7 @@ mod tests {
         let base = pid_pipeline::sample_process_pump_model();
         let mut project = Project {
             name: "CUSTOM PUMP SCREEN".into(),
+            review_initialized: true,
             instruments: vec![
                 Instrument {
                     tag: "PI-101".into(),
@@ -764,6 +958,7 @@ mod tests {
                     x: None,
                     y: None,
                     pdf_sources: Vec::new(),
+                    ..Default::default()
                 },
                 Instrument {
                     tag: "TI-102".into(),
@@ -778,6 +973,7 @@ mod tests {
                     x: None,
                     y: None,
                     pdf_sources: Vec::new(),
+                    ..Default::default()
                 },
             ],
         };

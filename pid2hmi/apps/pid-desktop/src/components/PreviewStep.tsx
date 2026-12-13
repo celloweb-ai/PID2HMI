@@ -49,6 +49,7 @@ interface PreviewStepProps {
     snapshot: AppSnapshot,
     notice?: { kind: "info" | "success" | "error"; text: string }
   ) => void;
+  onConfirmTopology?: () => Promise<void>;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
   onLoadSampleDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
@@ -77,6 +78,7 @@ export function PreviewStep({
   onSetAcceptedOnly,
   onUpdateInstrument,
   onSnapshotUpdated,
+  onConfirmTopology,
   onNotify,
   onLoadSampleDemo,
   onNavigate,
@@ -767,6 +769,57 @@ export function PreviewStep({
                     {experionPreview.overlay_manifest.canvas_height} ·{" "}
                     {residualOverlaps.length} {tr(lang, "colisões", "overlaps")}
                   </button>
+
+                  <span
+                    style={{
+                      backgroundColor: experionPreview.qa_report.passed
+                        ? "var(--hmi-success-bg)"
+                        : "var(--hmi-danger-soft)",
+                      color: experionPreview.qa_report.passed
+                        ? "var(--hmi-emerald)"
+                        : "var(--hmi-danger)",
+                      borderColor: experionPreview.qa_report.passed
+                        ? "var(--hmi-emerald)"
+                        : "var(--hmi-danger)",
+                    }}
+                    title={
+                      experionPreview.qa_report.passed
+                        ? experionPreview.qa_report.warnings.join(" | ") ||
+                          tr(lang, "QA Gate aprovado", "QA Gate passed")
+                        : experionPreview.qa_report.blocking_violations
+                            .map((v) => `[${v.kind}] ${v.message}`)
+                            .join(" | ")
+                    }
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border px-2 font-mono-tech text-[11px] font-bold"
+                  >
+                    {experionPreview.qa_report.passed
+                      ? tr(
+                          lang,
+                          `QA OK (${experionPreview.qa_report.warnings.length} aviso(s))`,
+                          `QA OK (${experionPreview.qa_report.warnings.length} warn)`
+                        )
+                      : tr(
+                          lang,
+                          `QA BLOQUEADO (${experionPreview.qa_report.blocking_violations.length})`,
+                          `QA BLOCKED (${experionPreview.qa_report.blocking_violations.length})`
+                        )}
+                  </span>
+
+                  {snapshot.topology_confidence !== "confirmed" && onConfirmTopology && (
+                    <button
+                      type="button"
+                      onClick={() => void onConfirmTopology()}
+                      className="hmi-btn hmi-btn-teal h-7 px-2.5 text-[11px]"
+                      title={tr(
+                        lang,
+                        "Confirmar explicitamente a topologia após revisão visual de engenharia",
+                        "Explicitly confirm process topology after engineering visual review"
+                      )}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>{tr(lang, "Confirmar Topologia", "Confirm Topology")}</span>
+                    </button>
+                  )}
                 </>
               )}
             </>

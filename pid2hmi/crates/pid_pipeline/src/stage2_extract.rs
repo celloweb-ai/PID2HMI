@@ -2,8 +2,9 @@
 //! & Topological Validation (`stage2_extract.rs`).
 
 use crate::ir::{
-    classify_pipe_class, model_from_simple_instruments, normalize_tag_canonical, HmiModel,
-    PipeClass, SimpleInstrumentInput, TopologyConfidence,
+    classify_pipe_class, model_from_simple_instruments, normalize_tag_canonical,
+    ExtractionCoverage, HmiModel, PipeClass, SafetyClassification, SafetyFunction,
+    SimpleInstrumentInput, TopologyConfidence, TopologySource, TopologyVerification,
 };
 use crate::stage1_ingest::{IngestResult, RenderedTile, TileKind, VectorMetadataHints};
 use base64::Engine;
@@ -224,23 +225,28 @@ pub fn vlm_system_prompt() -> &'static str {
 Return ONLY valid JSON conforming strictly to the `HmiModel` schema:
 {
   "metadata": { "doc_number": "", "revision": "", "title": "", "primary_tag": "", "module_code": "", "project_name": "", "equipment_rating": "" },
-  "equipment": [{ "tag": "P-101", "label": "FEED PUMP", "subtitle": "", "ref_doc": null, "kind": "centrifugal_pump|duplex_filter|vertical_vessel|horizontal_vessel|heat_exchanger|compressor|generic", "is_primary": true, "motor_tag": null, "motor_power": null, "nozzles": ["N1","N2"], "zone_hint": "main_process|top_mid" }],
+  "equipment": [{ "tag": "P-101", "label": "FEED PUMP", "subtitle": "", "ref_doc": null, "kind": "centrifugal_pump|duplex_filter|vertical_vessel|horizontal_vessel|heat_exchanger|compressor|tank|generic", "is_primary": true, "motor_tag": null, "motor_power": null, "nozzles": ["N1","N2"], "zone_hint": "main_process|top_mid" }],
   "nav_packages": [{ "tag": "", "title": "", "subtitle": "", "extra_lines": [], "target_sheet": null, "show_nav_button": true, "zone_hint": "top_left|top_mid|main_process", "is_motor_panel": false, "is_psd": false, "status_chips": [] }],
-  "valves": [{ "tag": "XV-101", "kind": { "type": "manual_isolation|check_non_return|shutdown_actuated|control_modulating|pressure_safety_angle|solenoid_three_way|rupture_disc", "fail_mode": "FC", "size": "8\"", "setpoint": "10 barg", "burst_pressure": "" }, "line_ref": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "order": 1, "normal_state": "LO|NC|null", "spec_break": null }],
-  "instruments": [{ "tag": "PI-101", "transmitter_tag": "PIT", "unit": "barg", "alarms": ["PAH","PAL"], "is_psd": false, "is_local_gauge": false, "detail_note": null, "linked_to": null, "attached_to": { "kind": "main_suction|main_discharge|recycle_line|flare_line|aux_zone" }, "controls_valve": null }],
+  "valves": [{ "tag": "XV-101", "kind": { "type": "manual_isolation|check_non_return|shutdown_actuated|motor_operated|control_modulating|pressure_safety_angle|solenoid_two_way|solenoid_three_way|rupture_disc", "fail_mode": "", "size": "", "setpoint": "", "burst_pressure": "" }, "line_ref": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "order": 1, "normal_state": null, "spec_break": null }],
+  "instruments": [{ "tag": "PI-101", "transmitter_tag": "PIT", "unit": "barg", "alarms": ["PAH","PAL"], "is_psd": false, "is_local_gauge": false, "detail_note": null, "linked_to": null, "attached_to": { "kind": "unassigned|main_suction|main_discharge|recycle_line|flare_line|aux_zone" }, "controls_valve": null }],
   "flow_elements": [{ "tag": "FE-101", "element_type": "FE|ORIFICE|VENTURI", "line_ref": "", "lane_hint": "main|recycle", "order": 1 }],
   "connectors": [{ "direction": "inbound|outbound", "title": "", "line_number": "", "sheet_ref": "", "pipe_class": "main_process|aux_relief_lube|drain", "lane_hint": "main|recycle|flare|drain1|drain2|drain3" }],
   "pipes": [{ "id": "p-1", "line_number": "", "service_code": "", "class": "main_process|aux_relief_lube|drain", "from": "", "to": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "spec_break": null }],
   "control_signals": [{ "from_tag": "FIC-101", "to_tag": "FV-101", "label": "CTRL", "is_psd": false }],
   "design_specs": [["KEY", "VALUE"]]
 }
+CRITICAL SAFETY & FIDELITY RULES — NEVER FABRICATE MISSING ENGINEERING DATA:
+- NEVER set "is_psd": true unless PSD/ESD/SIS shutdown function is EXPLICITLY shown in the P&ID (HH/LL alarms or XV/ZS tags alone are NOT PSD).
+- NEVER invent valve "fail_mode" (FC/FO/FL): leave "" when not explicitly annotated on the P&ID.
+- NEVER invent PSV "setpoint" or Rupture Disc "burst_pressure": leave "" when no numeric pressure setting is visible.
+- NEVER guess instrument hydraulic connection: use { "kind": "unassigned" } when attachment cannot be confirmed visually.
 CRITICAL NOISE FILTERING RULES — EXPLICITLY DISCARD:
 - Drawing sheet borders and alphanumeric grid coordinates (A..J, 1..10)
 - Pipe flanges (RF/RTJ), spectacle blinds, reducers, and minor weld/gasket specs
 - Local 0.75" instrument root drains/vents and tie-points (TP)
 - Minor thermal insulation/tracing callouts and approval/revision stamp signatures
 - Watermarks such as UNCONTROLLED WHEN PRINTED
-Preserve all process equipment, valves (XV, FV, PV, LV, PSV, NRV, HV), instruments (PI, TI, FI, LI, PDI, VI, FIC, etc. with units & alarm codes), flow elements (FE), off-page connectors with sheet references, main/aux/drain pipe line numbers, and control/PSD interlock signals."#
+Preserve all process equipment, valves (XV, MOV, SOV, FV, PV, LV, PSV, NRV, HV), instruments (PI, TI, FI, LI, PDI, VI, FIC, etc. with units & alarm codes), flow elements (FE), off-page connectors with sheet references, main/aux/drain pipe line numbers, and explicitly drawn control/interlock signals."#
 }
 
 /// Extracts a partial `HmiModel` from a single rendered tile via an OpenAI-compatible VLM endpoint.
@@ -439,9 +445,38 @@ pub async fn extract_from_ingest_with_vlm(
     audit.topology_warnings.extend(tile_errors);
 
     if audit.is_complete {
-        model.topology_confidence = TopologyConfidence::Confirmed;
+        // TOP-P01: Complete tile coverage is NOT topological verification.
+        // VLM output remains Unverified until explicit human engineering confirmation.
+        model.topology_confidence = TopologyConfidence::Unverified;
+        model.topology_verification = TopologyVerification {
+            source: TopologySource::VlmExtraction,
+            extraction_coverage: ExtractionCoverage::Complete {
+                tiles_ok,
+                tiles_expected,
+            },
+            conflict_count: audit.entity_conflicts.len(),
+            conflicts: audit.entity_conflicts.clone(),
+            structural_validation_passed: None,
+            human_reviewed: false,
+            reviewed_by: None,
+            invalidated_reason: None,
+        };
     } else {
         model.topology_confidence = TopologyConfidence::Partial;
+        model.topology_verification = TopologyVerification {
+            source: TopologySource::VlmExtraction,
+            extraction_coverage: ExtractionCoverage::Partial {
+                tiles_ok,
+                tiles_expected,
+                failed_tiles: failed_tiles.clone(),
+            },
+            conflict_count: audit.entity_conflicts.len(),
+            conflicts: audit.entity_conflicts.clone(),
+            structural_validation_passed: None,
+            human_reviewed: false,
+            reviewed_by: None,
+            invalidated_reason: None,
+        };
         model.topology_notes.push(format!(
             "Extração VLM parcial ({tiles_ok}/{tiles_expected} tiles): regiões incompletas em [{}].",
             failed_tiles.join(", ")
@@ -482,7 +517,8 @@ pub fn reconcile_and_validate_models(
     });
 
     let mut merged = HmiModel {
-        topology_confidence: TopologyConfidence::Confirmed,
+        // TOP-P01: Reconciled VLM tiles are Unverified by default; never silently Confirmed.
+        topology_confidence: TopologyConfidence::Unverified,
         ..Default::default()
     };
     let mut audit = ExtractionAudit {
@@ -604,8 +640,13 @@ pub fn reconcile_and_validate_models(
                         tile_kind.name()
                     );
                     audit.entity_conflicts.push(msg.clone());
-                    audit.topology_warnings.push(msg);
-                    existing.is_psd |= nav.is_psd;
+                    audit.topology_warnings.push(msg.clone());
+                    // Never confirm PSD silently when tiles disagree — downgrade to pending review.
+                    existing.is_psd = false;
+                    existing.safety = Some(SafetyClassification::suggested(
+                        SafetyFunction::Psd,
+                        Some(msg),
+                    ));
                 }
             } else {
                 nav_map.insert(nav.tag.clone(), merged.nav_packages.len());
@@ -702,7 +743,7 @@ pub fn reconcile_and_validate_models(
                     }
                 }
 
-                // Safety PSD flag: conservative OR + explicit conflict record
+                // Safety PSD flag: NEVER silently confirm PSD on tile disagreement — downgrade to SuggestedPending
                 if existing.is_psd != inst.is_psd {
                     let msg = format!(
                         "CONFLICT[{}]: instrument.is_psd {} vs {} ({})",
@@ -712,8 +753,12 @@ pub fn reconcile_and_validate_models(
                         tile_kind.name()
                     );
                     audit.entity_conflicts.push(msg.clone());
-                    audit.topology_warnings.push(msg);
-                    existing.is_psd |= inst.is_psd;
+                    audit.topology_warnings.push(msg.clone());
+                    existing.is_psd = false;
+                    existing.safety = Some(SafetyClassification::suggested(
+                        SafetyFunction::Psd,
+                        Some(msg),
+                    ));
                 }
 
                 // Controlled valve: backfill or record conflict
@@ -886,11 +931,22 @@ pub fn reconcile_and_validate_models(
                     from_tag: inst.tag.clone(),
                     to_tag: cv.clone(),
                     label: "CTRL".to_string(),
-                    is_psd: inst.is_psd,
+                    is_psd: inst.effective_safety().is_confirmed_shutdown(),
                 });
             }
         }
     }
+
+    merged.topology_verification = TopologyVerification {
+        source: TopologySource::VlmExtraction,
+        extraction_coverage: ExtractionCoverage::Unknown,
+        conflict_count: audit.entity_conflicts.len(),
+        conflicts: audit.entity_conflicts.clone(),
+        structural_validation_passed: None,
+        human_reviewed: false,
+        reviewed_by: None,
+        invalidated_reason: None,
+    };
 
     (merged, audit)
 }
@@ -908,13 +964,8 @@ pub fn extract_offline_from_ingest(
         .iter()
         .map(|t| SimpleInstrumentInput {
             tag: t.clone(),
-            function: String::new(),
-            unit: String::new(),
-            description: String::new(),
-            alarms: Vec::new(),
             layer: "PDF_VECTOR".to_string(),
-            x_norm: None,
-            y_norm: None,
+            ..Default::default()
         })
         .collect();
 
@@ -927,6 +978,16 @@ pub fn extract_offline_from_ingest(
         model.metadata.module_code = mod_code.clone();
     }
     model.topology_confidence = TopologyConfidence::Inferred;
+    model.topology_verification = TopologyVerification {
+        source: TopologySource::OfflineHeuristic,
+        extraction_coverage: ExtractionCoverage::OfflineFlat,
+        conflict_count: 0,
+        conflicts: Vec::new(),
+        structural_validation_passed: None,
+        human_reviewed: false,
+        reviewed_by: None,
+        invalidated_reason: None,
+    };
 
     let audit = ExtractionAudit {
         used_vlm: false,

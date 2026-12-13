@@ -1,7 +1,8 @@
 {
   "units": [
     { "canonical": "barg", "aliases": ["bar g", "bar(g)", "Barg"] },
-    { "canonical": "bar", "aliases": ["bara", "bar(a)", "barA"] },
+    { "canonical": "bara", "aliases": ["bar a", "bar(a)", "barA"] },
+    { "canonical": "bar", "aliases": [] },
     { "canonical": "bar/min", "aliases": [] },
     { "canonical": "mbar", "aliases": [] },
     { "canonical": "mmWC", "aliases": [] },
@@ -23,7 +24,10 @@
     { "canonical": "cm", "aliases": [] },
     { "canonical": "m", "aliases": [] },
     { "canonical": "%", "aliases": ["pct"] },
-    { "canonical": "mm/s", "aliases": ["mm/s pk", "mm/s p"] },
+    { "canonical": "mm/s", "aliases": [] },
+    { "canonical": "mm/s pk", "aliases": ["mm/s p", "mm/s peak"] },
+    { "canonical": "mm/s rms", "aliases": ["mm/s RMS"] },
+    { "canonical": "mm/s p-p", "aliases": ["mm/s pk-pk"] },
     { "canonical": "rpm", "aliases": ["RPM"] },
     { "canonical": "Hz", "aliases": [] },
     { "canonical": "ppm", "aliases": [] },

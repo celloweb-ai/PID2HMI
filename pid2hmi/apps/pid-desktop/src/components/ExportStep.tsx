@@ -32,6 +32,7 @@ interface ExportStepProps {
     pdfiumDir: string | null
   ) => Promise<boolean>;
   onLoadSampleDemo: () => Promise<void>;
+  onConfirmTopology?: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
   lang: Lang;
@@ -54,6 +55,7 @@ export function ExportStep({
   onExport,
   onExportExperionZip,
   onLoadSampleDemo,
+  onConfirmTopology,
   onNavigate,
   busy,
   lang,
@@ -268,8 +270,8 @@ export function ExportStep({
                 className="hmi-help-tip"
                 title={tr(
                   lang,
-                  "Quando marcado, exporta tags aprovados na Revisão (e equipamentos/válvulas estruturais pendentes para preservar o processo).",
-                  "When checked, exports tags approved in Review (plus pending structural equipment/valves to preserve process context)."
+                  "Quando marcado, exporta tags aprovados na Revisão (e equipamentos/elementos primários estruturais pendentes; válvulas exigem aprovação explícita).",
+                  "When checked, exports tags approved in Review (plus pending structural equipment/primary elements; valves require explicit approval)."
                 )}
               >
                 ?
@@ -641,45 +643,99 @@ export function ExportStep({
             </div>
           </div>
 
-          {/* Experion PKS / ISA-101 / ASM Compliance Strip */}
-          {quality.hmi_compliance && (
-            <div className="hmi-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  style={{
-                    backgroundColor: quality.hmi_compliance.compliant
-                      ? "var(--hmi-success-bg)"
-                      : "var(--hmi-warning-soft)",
-                    color: quality.hmi_compliance.compliant
-                      ? "var(--hmi-emerald)"
-                      : "var(--hmi-warning)",
-                  }}
-                  className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
-                >
-                  {quality.hmi_compliance.compliant
-                    ? tr(lang, "Conforme Experion PKS / ISA-101", "Experion PKS / ISA-101 Compliant")
-                    : tr(lang, "Revisão QA Experion PKS", "Experion PKS QA Attention")}
-                </span>
-                <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech text-[11px]">
-                  {quality.hmi_compliance.document_number} v{quality.hmi_compliance.revision} ·
-                  ASM Silver #C0C0C0
-                </span>
+          {/* Experion PKS / ISA-101 Profile Check & Topology Verification Strip */}
+          {quality.hmi_compliance && (() => {
+            const hc = quality.hmi_compliance;
+            const hasData = hc.data_bound_objects > 0;
+            const profileClean =
+              hasData &&
+              hc.compliant &&
+              hc.missing_eu_count === 0 &&
+              quality.unit_conflicts.length === 0;
+            const topoConfirmed = snapshot.topology_confidence === "confirmed";
+            return (
+              <div className="hmi-subtle space-y-2 px-4 py-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      style={{
+                        backgroundColor: !hasData
+                          ? "var(--hmi-panel)"
+                          : profileClean
+                            ? "var(--hmi-success-bg)"
+                            : "var(--hmi-warning-soft)",
+                        color: !hasData
+                          ? "var(--hmi-muted)"
+                          : profileClean
+                            ? "var(--hmi-emerald)"
+                            : "var(--hmi-warning)",
+                      }}
+                      className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                    >
+                      {!hasData
+                        ? tr(lang, "Sem tags avaliados", "No tags evaluated")
+                        : profileClean
+                          ? tr(
+                              lang,
+                              "Perfil QA verificado (checagens automáticas)",
+                              "QA profile passed (automated checks)"
+                            )
+                          : tr(lang, "Pendências no perfil QA", "QA profile attention")}
+                    </span>
+                    <span
+                      style={{
+                        backgroundColor: topoConfirmed
+                          ? "var(--hmi-success-bg)"
+                          : "var(--hmi-warning-soft)",
+                        color: topoConfirmed ? "var(--hmi-emerald)" : "var(--hmi-warning)",
+                      }}
+                      className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                    >
+                      {tr(lang, "Topologia", "Topology")}:{" "}
+                      {topoConfirmed
+                        ? tr(lang, "Confirmada", "Confirmed")
+                        : tr(lang, "Não verificada", "Unverified")}
+                    </span>
+                    <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech text-[11px]">
+                      {hc.document_number} v{hc.revision} · ASM Silver #C0C0C0
+                    </span>
+                  </div>
+                  <div
+                    style={{ color: "var(--hmi-muted)" }}
+                    className="font-mono-tech flex flex-wrap items-center gap-3 text-[11px]"
+                  >
+                    <span>
+                      {tr(lang, "Dados", "Bound")}: {hc.data_bound_objects}/
+                      {hc.max_data_bound_objects}
+                    </span>
+                    <span>
+                      {tr(lang, "Objetos", "Objects")}: {hc.estimated_total_objects}/
+                      {hc.max_total_objects}
+                    </span>
+                  </div>
+                </div>
+                {!topoConfirmed && onConfirmTopology && hasExportableContent && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                    <span style={{ color: "var(--hmi-muted)" }}>
+                      {tr(
+                        lang,
+                        "A topologia só passa a confirmada após revisão humana explícita.",
+                        "Topology becomes confirmed only after explicit human review."
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void onConfirmTopology()}
+                      className="hmi-btn hmi-btn-teal h-7 px-2.5 text-[11px]"
+                    >
+                      {tr(lang, "Confirmar Topologia", "Confirm Topology")}
+                    </button>
+                  </div>
+                )}
               </div>
-              <div
-                style={{ color: "var(--hmi-muted)" }}
-                className="font-mono-tech flex flex-wrap items-center gap-3 text-[11px]"
-              >
-                <span>
-                  {tr(lang, "Dados", "Bound")}: {quality.hmi_compliance.data_bound_objects}/
-                  {quality.hmi_compliance.max_data_bound_objects}
-                </span>
-                <span>
-                  {tr(lang, "Objetos", "Objects")}: {quality.hmi_compliance.estimated_total_objects}/
-                  {quality.hmi_compliance.max_total_objects}
-                </span>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {activeTarget && !hasExportableContent && (
             <div

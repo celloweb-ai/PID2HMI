@@ -151,13 +151,10 @@ fn main() -> Result<()> {
                             .iter()
                             .map(|inst| pid_pipeline::SimpleInstrumentInput {
                                 tag: inst.full_code(),
-                                function: String::new(),
-                                unit: String::new(),
-                                description: String::new(),
-                                alarms: Vec::new(),
                                 layer: inst.layer.clone(),
                                 x_norm: Some(((inst.x - min_x) / dx).clamp(0.0, 1.0)),
                                 y_norm: Some((1.0 - ((inst.y - min_y) / dy)).clamp(0.0, 1.0)),
+                                ..Default::default()
                             })
                             .collect();
                         pid_pipeline::model_from_simple_instruments(title, None, &inputs)
@@ -181,11 +178,31 @@ fn main() -> Result<()> {
             } else {
                 model.metadata.primary_tag.as_str()
             };
-            let (_plan, audit, rendered) = pid_pipeline::render_model_preview_sync(&model)?;
+            let (plan, audit, rendered) = pid_pipeline::render_model_preview_sync(&model)?;
+
+            // EXP-P01: blocking export gate BEFORE any file is written (never write then warn).
+            let qa = pid_pipeline::validate_export_pre_write(&model, &plan, &audit, &rendered);
+            for w in &qa.warnings {
+                eprintln!("AVISO (nao bloqueante): {w}");
+            }
+            if !qa.passed {
+                for v in &qa.blocking_violations {
+                    eprintln!("BLOQUEIO QA [{:?}] {}: {}", v.kind, v.subject, v.message);
+                }
+                anyhow::bail!(
+                    "Exportacao bloqueada pelo QA Gate ({} violacao(oes) bloqueante(s)); nenhum arquivo foi gravado",
+                    qa.blocking_violations.len()
+                );
+            }
+
+            let write = |path: &str, bytes: &[u8]| -> Result<()> {
+                pid_pipeline::write_file_atomic(Path::new(path), bytes)?;
+                Ok(())
+            };
             let out_lower = output.to_ascii_lowercase();
             let mut cached_tree = None;
             if out_lower.ends_with(".svg") {
-                std::fs::write(&output, &rendered.svg)?;
+                write(&output, rendered.svg.as_bytes())?;
             } else if out_lower.ends_with(".png") {
                 let tree = pid_pipeline::parse_svg_tree(&rendered.svg)?;
                 let bytes = if out_lower.contains("3072") || out_lower.contains("pivision") {
@@ -193,7 +210,7 @@ fn main() -> Result<()> {
                 } else {
                     pid_pipeline::rasterize_4k_png(&tree)?
                 };
-                std::fs::write(&output, bytes)?;
+                write(&output, &bytes)?;
                 cached_tree = Some(tree);
             } else if out_lower.ends_with(".jpg") || out_lower.ends_with(".jpeg") {
                 let tree = pid_pipeline::parse_svg_tree(&rendered.svg)?;
@@ -202,7 +219,7 @@ fn main() -> Result<()> {
                 } else {
                     pid_pipeline::rasterize_4k_jpg(&tree)?
                 };
-                std::fs::write(&output, bytes)?;
+                write(&output, &bytes)?;
                 cached_tree = Some(tree);
             } else {
                 let bundle = pid_pipeline::export_all_artifacts(
@@ -210,11 +227,11 @@ fn main() -> Result<()> {
                     &rendered.svg,
                     &rendered.overlay_manifest,
                 )?;
-                std::fs::write(&output, &bundle.zip_bytes)?;
+                write(&output, &bundle.zip_bytes)?;
             }
 
             if let Some(ref svg_path) = export_svg {
-                std::fs::write(svg_path, &rendered.svg)?;
+                write(svg_path, rendered.svg.as_bytes())?;
             }
             if let Some(ref png_path) = export_png {
                 let tree = match cached_tree.as_ref() {
@@ -230,7 +247,7 @@ fn main() -> Result<()> {
                 } else {
                     pid_pipeline::rasterize_4k_png(tree)?
                 };
-                std::fs::write(png_path, bytes)?;
+                write(png_path, &bytes)?;
             }
             if let Some(ref jpg_path) = export_jpg {
                 let tree = match cached_tree.as_ref() {
@@ -246,7 +263,7 @@ fn main() -> Result<()> {
                 } else {
                     pid_pipeline::rasterize_4k_jpg(tree)?
                 };
-                std::fs::write(jpg_path, bytes)?;
+                write(jpg_path, &bytes)?;
             }
 
             println!(

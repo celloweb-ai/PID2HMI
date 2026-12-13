@@ -486,6 +486,7 @@ pub fn ocr_pdf_tiles(
             Project {
                 name: name.to_string(),
                 instruments: Vec::new(),
+                review_initialized: false,
             }
         }
         Err(err) => return Err(err),
@@ -612,10 +613,15 @@ pub fn candidates_to_project(name: String, candidates: &[OcrTagCandidate]) -> Pr
                     raw_text: format!("{} (conf={:.2})", cand.raw_text, cand.confidence),
                     coordinates: "image-px-top-left".to_string(),
                 }],
+                ..Default::default()
             }
         })
         .collect();
-    Project { name, instruments }
+    Project {
+        name,
+        instruments,
+        review_initialized: false,
+    }
 }
 
 #[cfg(test)]

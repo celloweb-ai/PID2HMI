@@ -1,9 +1,14 @@
 {
   "units": [
     { "canonical": "barg", "aliases": ["bar g", "bar(g)", "BARG"] },
-    { "canonical": "bar", "aliases": ["bara", "bar(a)"] },
+    { "canonical": "bara", "aliases": ["bar a", "bar(a)", "barA"] },
+    { "canonical": "bar", "aliases": [] },
     { "canonical": "degC", "aliases": ["°C", "C", "deg C"] },
-    { "canonical": "m3/h", "aliases": ["m³/h", "m3/hr", "Nm3/h"] },
+    { "canonical": "m3/h", "aliases": ["m³/h", "m3/hr"] },
+    { "canonical": "Nm3/h", "aliases": ["Nm³/h", "Nm3/hr"] },
+    { "canonical": "mm/s", "aliases": [] },
+    { "canonical": "mm/s pk", "aliases": ["mm/s p", "mm/s peak"] },
+    { "canonical": "mm/s rms", "aliases": ["mm/s RMS"] },
     { "canonical": "%", "aliases": ["pct", "percent"] }
   ]
 }

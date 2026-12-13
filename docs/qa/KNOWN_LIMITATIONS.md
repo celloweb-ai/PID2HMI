@@ -42,3 +42,15 @@ Conforme a **Regra 5**, estes crates **não** foram removidos nesta entrega porq
 - O projeto é distribuído sob licença **MIT** (`LICENSE`).
 - A dependência `acadrust` (`0.6.9`, leitura de DXF/DWG) é licenciada sob **MPL-2.0** (copyleft por arquivo), aviso preservado integralmente no `README.md` e nos créditos do aplicativo.
 - Nenhum aviso legal obrigatório conflitou com o requisito de neutralidade de cliente (`NEU-01`–`NEU-04`).
+
+---
+
+## 5. Atualização da Auditoria `v0.11.0` (`fix/semantic-safety-and-export-integrity`)
+
+1. **AVEVA PI Vision (`PIV-01`–`PIV-06`) — `NÃO EXECUTADO`:** Continua não homologado operacionalmente em instância real do AVEVA PI Vision (ambiente Linux headless sem servidor PI Vision). Consulte o roteiro de posicionamento manual de objetos *Value* / *Multistate* sobre os boxes vazios `#F2F4F6` em [`docs/qa/TEST_PLAN.md`](TEST_PLAN.md#5-fase-13--protocolo-executável-de-validação-operacional-no-aveva-pi-vision).
+2. **Escopo das verificações automatizadas do QA Gate:** A aprovação no `validate_export_pre_write` garante invariantes estruturais, semânticos e geométricos definidos no projeto (paridade de inventário/conexões, separação de domínios, caixas vazias, bijeção SVG × manifesto, escala `0.8`, limites de alarme ordenados, ausência de badges PSD/ESD não confirmados e escrita atômica), **sem** substituir revisão de engenharia de processo, matriz Causa & Efeito, estudo HAZOP/LOPA ou certificação formal ISA-101 / IEC 61511.
+3. **Topologia padrão `Unverified`:** Modelos carregados sem confirmação humana explícita ou extraídos via VLM (mesmo com 100% dos tiles bem-sucedidos) iniciam como `TopologyConfidence::Unverified` e exigem ação explícita **Confirmar Topologia**; edições materiais posteriores na revisão invalidam automaticamente essa confirmação até nova revisão.
+4. **Riscos residuais conhecidos:**
+   - Campo `Instrument.decision` permanece como `String` na camada desktop (normalizado na entrada) para compatibilidade de serialização; migração para enum tipado fica planejada em fase futura.
+   - Em P&IDs extremamente densos ou com conectividade vetorial não estruturada (importação offline CAD/PDF/OCR sem `ProcessGraph`), o layout depende de revisão manual da associação hidráulica (`AttachmentRef::Unassigned` por padrão).
+   - Crates `pid-pdf`, `pid-geom`, `pid-symbols`, `pid-assoc` e `pid-graph` continuam preservados e testados no workspace sem consumo direto pelo binário `pid-desktop`.

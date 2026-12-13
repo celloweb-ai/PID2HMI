@@ -75,9 +75,9 @@
     "fgs_detector_types": ["PGD", "H2S", "O2", "H2", "CO2", "FD", "OPGD", "UGD", "GA", "PB"]
   },
   "engineering_units_whitelist": [
-    "%", "DegC", "bar", "barg", "Barg", "barA", "mbar", "kPa", "MPa", "mmWC", "psi", "psig",
-    "m3/h", "m3/hr", "Sm3/h", "Nm3/h", "Kg", "Kg/hr", "Kg/m3", "t/h", "l/h", "l/min",
-    "m", "mm", "cm", "mm/s", "mm/s pk", "mm/s p", "rpm",
+    "%", "DegC", "degC", "degF", "K", "bar", "bara", "barg", "Barg", "barA", "bar/min", "mbar", "kPa", "MPa", "mmWC", "psi", "psig",
+    "m3/h", "m3/hr", "Sm3/h", "Nm3/h", "Kg", "kg/h", "Kg/hr", "kg/m3", "Kg/m3", "t/h", "l/h", "l/min",
+    "m", "mm", "cm", "mm/s", "mm/s pk", "mm/s p", "mm/s rms", "mm/s p-p", "rpm",
     "ppm", "ppmCaCO3", "ppb", "mg/L", "pH", "mS/cm", "uS/cm", "µS/cm",
     "LEL%", "LEL.m", "dB", "CPS", "RH", "Hz",
     "A", "mA", "V", "kW", "MW", "s", "min", "hrs", "Minutes",

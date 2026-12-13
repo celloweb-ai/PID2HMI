@@ -295,12 +295,11 @@ fn top_05_control_loop_disambiguation_rejects_spurious_tag_similarity() {
         SimpleInstrumentInput {
             tag: "E-501".into(),
             function: "HEAT_EXCHANGER".into(),
-            unit: String::new(),
             description: "PROCESS COOLER".into(),
-            alarms: vec![],
             layer: "EQUIPMENT".into(),
             x_norm: Some(0.5),
             y_norm: Some(0.5),
+            ..Default::default()
         },
         SimpleInstrumentInput {
             tag: "FIC-501A".into(),
@@ -311,26 +310,25 @@ fn top_05_control_loop_disambiguation_rejects_spurious_tag_similarity() {
             layer: "INSTRUMENTS".into(),
             x_norm: Some(0.3),
             y_norm: Some(0.3),
+            ..Default::default()
         },
         SimpleInstrumentInput {
             tag: "FV-501A".into(),
             function: "FV-501A".into(),
-            unit: String::new(),
             description: "FLOW VALVE A".into(),
-            alarms: vec![],
             layer: "VALVES".into(),
             x_norm: Some(0.4),
             y_norm: Some(0.4),
+            ..Default::default()
         },
         SimpleInstrumentInput {
             tag: "FV-501B".into(),
             function: "FV-501B".into(),
-            unit: String::new(),
             description: "FLOW VALVE B".into(),
-            alarms: vec![],
             layer: "VALVES".into(),
             x_norm: Some(0.6),
             y_norm: Some(0.4),
+            ..Default::default()
         },
         SimpleInstrumentInput {
             tag: "PI-502".into(),
@@ -341,16 +339,16 @@ fn top_05_control_loop_disambiguation_rejects_spurious_tag_similarity() {
             layer: "INSTRUMENTS".into(),
             x_norm: Some(0.7),
             y_norm: Some(0.3),
+            ..Default::default()
         },
         SimpleInstrumentInput {
             tag: "PV-502".into(),
             function: "PV-502".into(),
-            unit: String::new(),
             description: "PRESSURE VALVE".into(),
-            alarms: vec![],
             layer: "VALVES".into(),
             x_norm: Some(0.75),
             y_norm: Some(0.5),
+            ..Default::default()
         },
     ];
     let synthesized = model_from_simple_instruments("M04_OFFLINE", None, &simple_inputs);
@@ -402,10 +400,16 @@ fn top_06_conflicting_entity_attributes_are_explicitly_recorded_not_silent() {
         .iter()
         .find(|i| i.tag == "PI-801")
         .unwrap();
-    // Safety-conservative OR on PSD + alarm union
+    // Safety honesty (SEG-P01 / TOP-P01): conflicting is_psd across tiles must NOT silently confirm PSD —
+    // it downgrades to SuggestedPending for explicit human review while still preserving alarm union.
     assert!(
-        pi.is_psd,
-        "TOP-06: safety-conservative OR must keep is_psd=true"
+        !pi.is_psd && !pi.effective_safety().is_confirmed_shutdown(),
+        "TOP-06: conflicting tile is_psd must NOT silently confirm PSD"
+    );
+    assert_eq!(
+        pi.effective_safety().confirmation,
+        pid_pipeline::SafetyConfirmation::SuggestedPending,
+        "TOP-06: conflicting tile is_psd must surface as SuggestedPending"
     );
     assert!(pi.alarms.contains(&"PAH".to_string()) && pi.alarms.contains(&"PAHH".to_string()));
 }
@@ -1100,9 +1104,40 @@ fn decode_prohibited_patterns_from_m09() -> Vec<String> {
 
 fn find_prohibited_matches(text: &str, patterns: &[String]) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
+    let tokens: Vec<String> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.' | '/'))
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            t.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
+
     patterns
         .iter()
-        .filter(|pat| lower.contains(pat.as_str()))
+        .filter(|pat| {
+            let p_low = pat.as_str();
+            if lower.contains(p_low) {
+                return true;
+            }
+            let p_cmp: String = p_low
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect();
+            if tokens.iter().any(|t| t == &p_cmp) {
+                return true;
+            }
+            if p_cmp.len() >= 8
+                && tokens
+                    .windows(2)
+                    .any(|w| format!("{}{}", w[0], w[1]) == p_cmp)
+            {
+                return true;
+            }
+            false
+        })
         .cloned()
         .collect()
 }
@@ -1133,13 +1168,21 @@ fn neu_01_to_neu_04_neutrality_self_test_and_full_distributed_scan() {
     let patterns = decode_prohibited_patterns_from_m09();
     assert_eq!(patterns.len(), 4);
 
-    // Self-test positive detection on dynamically assembled synthetic tokens
+    // Self-test positive detection on dynamically assembled synthetic tokens & separator variants
     for pat in &patterns {
         let synthetic_hit = format!("HEADER {} FOOTER", pat.to_ascii_uppercase());
         assert!(
             !find_prohibited_matches(&synthetic_hit, &patterns).is_empty(),
             "NEU self-test failed to detect pattern"
         );
+        if pat.len() >= 5 {
+            let split_idx = pat.len() / 2;
+            let sep_hit = format!("{}_{}", &pat[..split_idx], &pat[split_idx..]);
+            assert!(
+                !find_prohibited_matches(&sep_hit, &patterns).is_empty(),
+                "NEU self-test failed to detect separator variant"
+            );
+        }
     }
     // Self-test clean controls (no false positives)
     let m09 = load_json_fixture("process/M09_neutrality_cases.json");
@@ -1293,6 +1336,7 @@ fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression
                 order: 1,
                 normal_state: Some("N.C.".into()),
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "V-2".into(),
@@ -1302,6 +1346,7 @@ fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression
                 order: 2,
                 normal_state: Some("N.C.".into()),
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "PV-101A".into(),
@@ -1314,11 +1359,13 @@ fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression
                 order: 1,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "PSV-101".into(),
                 kind: ValveKind::PressureSafetyAngle {
                     setpoint: "10 barg".into(),
+                    setting: None,
                     note: Some("RELIEF".into()),
                 },
                 line_ref: "VENT".into(),
@@ -1326,6 +1373,7 @@ fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression
                 order: 1,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
         ],
         instruments: vec![
@@ -1334,7 +1382,9 @@ fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression
                 transmitter_tag: Some("PT-101".into()),
                 unit: "barg".into(),
                 alarms: vec!["PAH".into()],
+                alarm_limits: None,
                 is_psd: false,
+                safety: None,
                 is_local_gauge: false,
                 detail_note: None,
                 linked_to: Some("V-100".into()),
@@ -1346,7 +1396,9 @@ fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression
                 transmitter_tag: None,
                 unit: String::new(),
                 alarms: vec![],
+                alarm_limits: None,
                 is_psd: false,
+                safety: None,
                 is_local_gauge: true,
                 detail_note: None,
                 linked_to: Some("V-100".into()),
@@ -1420,12 +1472,11 @@ fn horizontal_vessel_psv_clearance_secondary_inbound_and_valve_labels_regression
         &[SimpleInstrumentInput {
             tag: "V-100".into(),
             function: "VESSEL".into(),
-            unit: String::new(),
             description: "Hot Water Storage Vessel".into(),
-            alarms: vec![],
             layer: "EQUIPMENT".into(),
             x_norm: Some(0.5),
             y_norm: Some(0.5),
+            ..Default::default()
         }],
     );
     assert_eq!(offline.equipment[0].kind, EquipmentKind::HorizontalVessel);
@@ -1457,6 +1508,7 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
             equipment_rating: "DUAL".into(),
         },
         topology_confidence: TopologyConfidence::Confirmed,
+        topology_verification: Default::default(),
         topology_notes: vec![],
         equipment: vec![
             EquipmentNode {
@@ -1530,6 +1582,7 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
             zone_hint: ZoneHint::BottomLeft,
             is_motor_panel: true,
             is_psd: false,
+            safety: None,
             status_chips: vec![
                 "P201A RUN".into(),
                 "P201B RUN".into(),
@@ -1550,6 +1603,7 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 order: 1,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "MOV-203".into(),
@@ -1563,6 +1617,7 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 order: 2,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "TV-201A".into(),
@@ -1575,6 +1630,7 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 order: 3,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "SOV-201A".into(),
@@ -1587,6 +1643,7 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 order: 4,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "TV-201B".into(),
@@ -1599,6 +1656,7 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 order: 1,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "SOV-201B".into(),
@@ -1611,11 +1669,13 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 order: 2,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "PSV-201".into(),
                 kind: ValveKind::PressureSafetyAngle {
                     setpoint: "10 barg".into(),
+                    setting: None,
                     note: None,
                 },
                 line_ref: "RELIEF".into(),
@@ -1623,17 +1683,20 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 order: 1,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
             ValveNode {
                 tag: "PSE-201".into(),
                 kind: ValveKind::RuptureDisc {
                     burst_pressure: "12 barg".into(),
+                    burst_setting: None,
                 },
                 line_ref: "RELIEF".into(),
                 lane_hint: LaneHint::Flare,
                 order: 2,
                 normal_state: None,
                 spec_break: None,
+                safety: None,
             },
         ],
         instruments: vec![
@@ -1642,7 +1705,9 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 transmitter_tag: Some("FT-201A".into()),
                 unit: String::new(),
                 alarms: vec![],
+                alarm_limits: None,
                 is_psd: false,
+                safety: None,
                 is_local_gauge: false,
                 detail_note: None,
                 linked_to: Some("FE-201A".into()),
@@ -1654,7 +1719,9 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 transmitter_tag: Some("TE-201A".into()),
                 unit: String::new(),
                 alarms: vec![],
+                alarm_limits: None,
                 is_psd: false,
+                safety: None,
                 is_local_gauge: false,
                 detail_note: None,
                 linked_to: None,
@@ -1666,7 +1733,9 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 transmitter_tag: Some("FT-201B".into()),
                 unit: String::new(),
                 alarms: vec![],
+                alarm_limits: None,
                 is_psd: false,
+                safety: None,
                 is_local_gauge: false,
                 detail_note: None,
                 linked_to: Some("FE-201B".into()),
@@ -1678,7 +1747,9 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 transmitter_tag: Some("TE-201B".into()),
                 unit: String::new(),
                 alarms: vec![],
+                alarm_limits: None,
                 is_psd: false,
+                safety: None,
                 is_local_gauge: false,
                 detail_note: None,
                 linked_to: None,
@@ -1866,20 +1937,19 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
                 function: "SAFETY".into(),
                 unit: "12 barg".into(),
                 description: "Rupture Disc".into(),
-                alarms: vec![],
                 layer: "VALVES".into(),
                 x_norm: Some(0.2),
                 y_norm: Some(0.2),
+                ..Default::default()
             },
             SimpleInstrumentInput {
                 tag: "FE-201B".into(),
                 function: "FLOW".into(),
-                unit: String::new(),
                 description: "Venturi Tube".into(),
-                alarms: vec![],
                 layer: "FLOW".into(),
                 x_norm: Some(0.5),
                 y_norm: Some(0.6),
+                ..Default::default()
             },
         ],
     );

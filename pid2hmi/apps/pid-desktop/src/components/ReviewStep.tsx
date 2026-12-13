@@ -16,9 +16,47 @@ import {
   type ActiveNav,
   type AddInstrumentInput,
   type AppSnapshot,
+  type AttachmentRef,
+  type SafetyClassification,
+  type SafetyFunction,
   type UpdateInstrumentInput,
 } from "../types";
 import { decisionLabel, sourceLabel, tr, type Lang } from "../i18n";
+
+const DEFAULT_SAFETY: SafetyClassification = {
+  functions: [],
+  provenance: "unknown",
+  confirmation: "unverified",
+  note: null,
+};
+
+const UNASSIGNED_ATTACH: AttachmentRef = { kind: "unassigned" };
+
+function attachmentKey(a?: AttachmentRef): string {
+  if (!a) return "unassigned";
+  if (a.kind === "equipment") return `eq:${a.tag}`;
+  if (a.kind === "valve") return `v:${a.tag}`;
+  if (a.kind === "drain_line") return `drain:${a.branch}`;
+  if (a.kind === "aux_zone") return `aux:${a.zone}`;
+  return a.kind;
+}
+
+function attachmentFromKey(k: string): AttachmentRef {
+  if (
+    k === "unassigned" ||
+    k === "main_suction" ||
+    k === "main_discharge" ||
+    k === "recycle_line" ||
+    k === "flare_line"
+  ) {
+    return { kind: k };
+  }
+  if (k.startsWith("eq:")) return { kind: "equipment", tag: k.slice(3) };
+  if (k.startsWith("v:")) return { kind: "valve", tag: k.slice(2) };
+  if (k.startsWith("drain:")) return { kind: "drain_line", branch: Number(k.slice(6)) || 0 };
+  if (k.startsWith("aux:")) return { kind: "aux_zone", zone: k.slice(4) };
+  return UNASSIGNED_ATTACH;
+}
 
 interface ReviewStepProps {
   snapshot: AppSnapshot;
@@ -27,6 +65,7 @@ interface ReviewStepProps {
   onAddInstrument: (input: AddInstrumentInput) => Promise<void>;
   onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
   onBulkDecision: (indices: number[], decision: string) => Promise<void>;
+  onBulkSafety?: (indices: number[], safety: SafetyClassification) => Promise<void>;
   onRunAutoAssign: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
@@ -42,6 +81,7 @@ export function ReviewStep({
   onAddInstrument,
   onUpdateInstrument,
   onBulkDecision,
+  onBulkSafety,
   onRunAutoAssign,
   onNavigate,
   busy,
@@ -57,6 +97,7 @@ export function ReviewStep({
     unit: "",
     description: "",
     layer: "MANUAL",
+    attached_to: UNASSIGNED_ATTACH,
   });
 
   const instruments = snapshot.project.instruments;
@@ -103,6 +144,8 @@ export function ReviewStep({
   const [editL, setEditL] = useState("");
   const [editH, setEditH] = useState("");
   const [editHH, setEditHH] = useState("");
+  const [editSafety, setEditSafety] = useState<SafetyClassification>(DEFAULT_SAFETY);
+  const [editAttach, setEditAttach] = useState<AttachmentRef>(UNASSIGNED_ATTACH);
 
   useEffect(() => {
     if (activeInst) {
@@ -113,6 +156,8 @@ export function ReviewStep({
       setEditL(formatAlarmLimit(activeInst.alarms?.l));
       setEditH(formatAlarmLimit(activeInst.alarms?.h));
       setEditHH(formatAlarmLimit(activeInst.alarms?.hh));
+      setEditSafety(activeInst.safety ?? DEFAULT_SAFETY);
+      setEditAttach(activeInst.attached_to ?? UNASSIGNED_ATTACH);
     }
   }, [
     activeIdx,
@@ -124,11 +169,20 @@ export function ReviewStep({
     activeInst?.alarms?.l,
     activeInst?.alarms?.h,
     activeInst?.alarms?.hh,
+    activeInst?.safety,
+    activeInst?.attached_to,
   ]);
 
   const openAddModal = () => {
     setAddErr(null);
-    setAddForm({ tag: "", function: "", unit: "", description: "", layer: "MANUAL" });
+    setAddForm({
+      tag: "",
+      function: "",
+      unit: "",
+      description: "",
+      layer: "MANUAL",
+      attached_to: UNASSIGNED_ATTACH,
+    });
     setAddOpen(true);
   };
 
@@ -253,6 +307,31 @@ export function ReviewStep({
               className="hmi-input mt-1 w-full px-3 py-1.5 text-xs"
             />
           </div>
+
+          <div>
+            <label style={{ color: "var(--hmi-muted)" }} className="block font-bold">
+              {tr(lang, "Associação Hidráulica (Opcional)", "Hydraulic Attachment (Optional)")}
+            </label>
+            <select
+              value={attachmentKey(addForm.attached_to)}
+              onChange={(e) =>
+                setAddForm({ ...addForm, attached_to: attachmentFromKey(e.target.value) })
+              }
+              className="hmi-input mt-1 w-full px-3 py-1.5 text-xs"
+            >
+              <option value="unassigned">
+                {tr(lang, "Não associado / pendente (padrão)", "Unassigned / pending (default)")}
+              </option>
+              <option value="main_suction">{tr(lang, "Sucção principal", "Main suction")}</option>
+              <option value="main_discharge">
+                {tr(lang, "Descarga principal", "Main discharge")}
+              </option>
+              <option value="recycle_line">{tr(lang, "Linha de reciclo", "Recycle line")}</option>
+              <option value="flare_line">
+                {tr(lang, "Linha de alívio / flare", "Relief / flare line")}
+              </option>
+            </select>
+          </div>
         </div>
 
         <div
@@ -329,6 +408,9 @@ export function ReviewStep({
   const origH = formatAlarmLimit(activeInst?.alarms?.h);
   const origHH = formatAlarmLimit(activeInst?.alarms?.hh);
 
+  const origSafety = activeInst?.safety ?? DEFAULT_SAFETY;
+  const origAttachKey = attachmentKey(activeInst?.attached_to);
+
   const isDirty =
     activeInst !== null &&
     (editFn.trim() !== activeInst.function ||
@@ -337,11 +419,15 @@ export function ReviewStep({
       editLL.trim() !== origLL ||
       editL.trim() !== origL ||
       editH.trim() !== origH ||
-      editHH.trim() !== origHH);
+      editHH.trim() !== origHH ||
+      JSON.stringify(editSafety) !== JSON.stringify(origSafety) ||
+      attachmentKey(editAttach) !== origAttachKey);
 
   const saveEdit = async (
     decisionOverride?: string,
-    alarmsOverride?: { ll: string; l: string; h: string; hh: string }
+    alarmsOverride?: { ll: string; l: string; h: string; hh: string },
+    safetyOverride?: SafetyClassification,
+    attachOverride?: AttachmentRef
   ) => {
     if (activeIdx === null || !activeInst) return;
     const al = alarmsOverride ?? { ll: editLL, l: editL, h: editH, hh: editHH };
@@ -356,6 +442,8 @@ export function ReviewStep({
       alarm_l: al.l,
       alarm_h: al.h,
       alarm_hh: al.hh,
+      safety: safetyOverride ?? editSafety,
+      attached_to: attachOverride ?? editAttach,
     });
   };
 
@@ -752,6 +840,194 @@ export function ReviewStep({
                       />
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* Typed Safety Classification (SEG-P01 / SEG-P02) & Hydraulic Attachment (TOP-P02) */}
+              <div
+                style={{ borderTop: "1px solid var(--hmi-border)" }}
+                className="space-y-3 pt-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    style={{ color: "var(--hmi-muted)" }}
+                    className="text-[11px] font-bold uppercase tracking-wider"
+                  >
+                    {tr(lang, "Classificação de Segurança", "Safety Classification")}
+                  </div>
+                  <span
+                    style={{
+                      color:
+                        editSafety.confirmation === "confirmed"
+                          ? "var(--hmi-emerald)"
+                          : editSafety.confirmation === "suggested_pending"
+                            ? "var(--hmi-warning)"
+                            : "var(--hmi-muted)",
+                    }}
+                    className="font-mono-tech text-[10.5px] font-bold uppercase"
+                  >
+                    {editSafety.confirmation}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["process_control", tr(lang, "Processo", "Process")],
+                      ["alarm", tr(lang, "Alarme", "Alarm")],
+                      ["psd", "PSD"],
+                      ["esd", "ESD"],
+                      ["fgs", "F&G"],
+                    ] as Array<[SafetyFunction, string]>
+                  ).map(([fnId, lbl]) => {
+                    const active = editSafety.functions.includes(fnId);
+                    return (
+                      <button
+                        key={fnId}
+                        type="button"
+                        disabled={!ready}
+                        onClick={() => {
+                          const nextFns = active
+                            ? editSafety.functions.filter((f) => f !== fnId)
+                            : [...editSafety.functions.filter((f) => f !== "unknown"), fnId];
+                          const nextSafety: SafetyClassification = {
+                            functions: nextFns,
+                            provenance: "manual_review",
+                            confirmation: nextFns.length > 0 ? "confirmed" : "unverified",
+                            note: editSafety.note ?? null,
+                          };
+                          setEditSafety(nextSafety);
+                          void saveEdit(undefined, undefined, nextSafety);
+                        }}
+                        className={`hmi-btn h-7 px-2 text-[11px] ${active ? "hmi-btn-teal" : ""}`}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={!ready}
+                    onClick={() => {
+                      const cleared: SafetyClassification = {
+                        functions: [],
+                        provenance: "manual_review",
+                        confirmation: "unverified",
+                        note: null,
+                      };
+                      setEditSafety(cleared);
+                      void saveEdit(undefined, undefined, cleared);
+                    }}
+                    className="hmi-btn h-7 px-2 text-[11px]"
+                  >
+                    {tr(lang, "Limpar", "Clear")}
+                  </button>
+                </div>
+
+                {editSafety.confirmation === "suggested_pending" && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!ready}
+                      onClick={() => {
+                        const confirmed: SafetyClassification = {
+                          ...editSafety,
+                          provenance: "manual_review",
+                          confirmation: "confirmed",
+                        };
+                        setEditSafety(confirmed);
+                        void saveEdit(undefined, undefined, confirmed);
+                      }}
+                      className="hmi-btn hmi-btn-emerald h-7 px-2.5 text-[11px]"
+                    >
+                      {tr(lang, "Confirmar sugestão", "Confirm suggestion")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!ready}
+                      onClick={() => {
+                        const rejected: SafetyClassification = {
+                          functions: [],
+                          provenance: "manual_review",
+                          confirmation: "rejected",
+                          note: editSafety.note ?? null,
+                        };
+                        setEditSafety(rejected);
+                        void saveEdit(undefined, undefined, rejected);
+                      }}
+                      className="hmi-btn hmi-btn-danger h-7 px-2.5 text-[11px]"
+                    >
+                      {tr(lang, "Rejeitar sugestão", "Reject suggestion")}
+                    </button>
+                  </div>
+                )}
+
+                {onBulkSafety && filtered.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[10.5px]">
+                    <button
+                      type="button"
+                      disabled={!ready}
+                      onClick={() =>
+                        void onBulkSafety(
+                          filtered.map(({ index }) => index),
+                          {
+                            functions: [],
+                            provenance: "manual_review",
+                            confirmation: "unverified",
+                            note: null,
+                          }
+                        )
+                      }
+                      className="hmi-btn h-7 px-2 text-[10.5px]"
+                    >
+                      {tr(
+                        lang,
+                        `Limpar segurança nos ${filtered.length} filtrados`,
+                        `Clear safety on ${filtered.length} filtered`
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    style={{ color: "var(--hmi-muted)" }}
+                    className="block text-[11px] font-bold"
+                  >
+                    {tr(lang, "Associação Hidráulica (TOP-P02)", "Hydraulic Attachment (TOP-P02)")}
+                  </label>
+                  <select
+                    value={attachmentKey(editAttach)}
+                    onChange={(e) => {
+                      const next = attachmentFromKey(e.target.value);
+                      setEditAttach(next);
+                      void saveEdit(undefined, undefined, undefined, next);
+                    }}
+                    className="hmi-input mt-1 w-full px-3 py-1.5 text-xs"
+                  >
+                    <option value="unassigned">
+                      {tr(lang, "Não associado (pendente)", "Unassigned (pending)")}
+                    </option>
+                    <option value="main_suction">
+                      {tr(lang, "Sucção principal", "Main suction")}
+                    </option>
+                    <option value="main_discharge">
+                      {tr(lang, "Descarga principal", "Main discharge")}
+                    </option>
+                    <option value="recycle_line">
+                      {tr(lang, "Linha de reciclo", "Recycle line")}
+                    </option>
+                    <option value="flare_line">
+                      {tr(lang, "Linha de alívio / flare", "Relief / flare line")}
+                    </option>
+                    {!["unassigned", "main_suction", "main_discharge", "recycle_line", "flare_line"].includes(
+                      editAttach.kind
+                    ) && (
+                      <option value={attachmentKey(editAttach)}>
+                        {attachmentKey(editAttach)}
+                      </option>
+                    )}
+                  </select>
                 </div>
               </div>
 

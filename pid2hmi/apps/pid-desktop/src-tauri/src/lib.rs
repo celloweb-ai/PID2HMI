@@ -38,6 +38,7 @@ pub struct ExperionPreviewDto {
     pub svg: String,
     pub layout_audit: pid_pipeline::LayoutAudit,
     pub overlay_manifest: pid_pipeline::OverlayManifest,
+    pub qa_report: pid_pipeline::ExportValidationReport,
     pub is_golden_demo: bool,
 }
 
@@ -251,6 +252,12 @@ impl BackendState {
         }
     }
 
+    fn invalidate_topology_confirmation(&mut self, reason: &str) {
+        if let Some(ref mut model) = self.experion_model {
+            model.invalidate_topology_confirmation(reason);
+        }
+    }
+
     fn snapshot(&self) -> AppSnapshot {
         let quality = QualityReport::compute(&self.project, &self.registry, &self.catalog);
         let preview = preview::build_preview_data(
@@ -263,11 +270,23 @@ impl BackendState {
         let last_tag_import = self.tag_db.last_import_at.clone();
         let resolved_export_stem =
             export::resolve_project_export_stem(&self.project, self.experion_model.as_ref());
+        let (topology_confidence, topology_verification) = self
+            .experion_model
+            .as_ref()
+            .map(|m| (m.topology_confidence, m.topology_verification.clone()))
+            .unwrap_or_else(|| {
+                (
+                    pid_pipeline::TopologyConfidence::Unverified,
+                    pid_pipeline::TopologyVerification::default(),
+                )
+            });
 
         AppSnapshot {
             project: self.project.clone(),
             can_undo: self.previous_project.is_some(),
             has_experion_model: self.experion_model.is_some(),
+            topology_confidence,
+            topology_verification,
             resolved_export_stem,
             source_revision: self.source_revision,
             last_auto_assign: self.last_auto_assign.clone(),
@@ -309,6 +328,8 @@ pub struct AppSnapshot {
     pub project: Project,
     pub can_undo: bool,
     pub has_experion_model: bool,
+    pub topology_confidence: pid_pipeline::TopologyConfidence,
+    pub topology_verification: pid_pipeline::TopologyVerification,
     pub resolved_export_stem: String,
     pub source_revision: u64,
     pub last_auto_assign: Option<AutoAssignReport>,
@@ -404,6 +425,12 @@ pub struct UpdateInstrumentInput {
     pub alarm_h: String,
     #[serde(default)]
     pub alarm_hh: String,
+    /// When `Some`, replaces `inst.safety` with the reviewer's explicit safety classification (SEG-P02).
+    #[serde(default)]
+    pub safety: Option<pid_pipeline::SafetyClassification>,
+    /// When `Some`, updates `inst.attached_to` (TOP-P02).
+    #[serde(default)]
+    pub attached_to: Option<pid_pipeline::AttachmentRef>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -413,6 +440,10 @@ pub struct AddInstrumentInput {
     pub unit: String,
     pub description: String,
     pub layer: String,
+    #[serde(default)]
+    pub safety: Option<pid_pipeline::SafetyClassification>,
+    #[serde(default)]
+    pub attached_to: Option<pid_pipeline::AttachmentRef>,
 }
 
 #[tauri::command]
@@ -707,6 +738,7 @@ async fn import_any_path_inner(
                         let empty = Project {
                             name: fname_clone,
                             instruments: Vec::new(),
+                            review_initialized: false,
                         };
                         Ok((empty, backdrop, None, Some(err)))
                     }
@@ -758,6 +790,7 @@ async fn import_any_path_inner(
                         let empty = Project {
                             name: fname_clone,
                             instruments: Vec::new(),
+                            review_initialized: false,
                         };
                         let notes = if ocr::is_native_ocr_available() {
                             let engine = ocr::active_ocr_engine_name();
@@ -931,19 +964,34 @@ pub(crate) fn merge_tag_database_json(
     Ok((inserted, updated, rejected))
 }
 
-async fn load_hmi_model_into_state(
-    model: pid_pipeline::HmiModel,
+fn structured_alarms_to_tag_limits(
+    al: &pid_pipeline::StructuredAlarmLimits,
+) -> Option<AlarmLimits> {
+    if !al.has_any() {
+        return None;
+    }
+    let map_lim = |l: &Option<pid_pipeline::StructuredAlarmLimit>| {
+        l.as_ref().map(|v| match v {
+            pid_pipeline::StructuredAlarmLimit::Value(n) => AlarmLimit::Value(*n),
+            pid_pipeline::StructuredAlarmLimit::Configured => AlarmLimit::Configured,
+        })
+    };
+    Some(AlarmLimits {
+        ll: map_lim(&al.ll),
+        l: map_lim(&al.l),
+        h: map_lim(&al.h),
+        hh: map_lim(&al.hh),
+    })
+}
+
+pub(crate) fn project_from_hmi_model(
+    model: &pid_pipeline::HmiModel,
     source_tag: &str,
-    state: &tauri::State<'_, ManagedState>,
-) -> AppSnapshot {
-    let inst_count = model.instruments.len();
-    let valve_count = model.valves.len();
-    let conn_count = model.connectors.len();
-    let mut s = state.0.write().await;
+    catalog: &Catalog,
+) -> Project {
     let mut instruments = Vec::new();
     for (idx, inst) in model.instruments.iter().enumerate() {
-        let unit = s
-            .catalog
+        let unit = catalog
             .normalize(&inst.unit)
             .unwrap_or_else(|| inst.unit.clone());
         let description = if let Some(note) = &inst.detail_note {
@@ -953,15 +1001,21 @@ async fn load_hmi_model_into_state(
         } else {
             format!("{} ({})", model.metadata.title, inst.alarms.join("/"))
         };
+        let eff_safety = inst.effective_safety();
+        let alarms = inst
+            .alarm_limits
+            .as_ref()
+            .and_then(structured_alarms_to_tag_limits)
+            .or_else(|| alarm_limits_from_codes(&inst.alarms));
         instruments.push(domain::Instrument {
             tag: inst.tag.clone(),
             function: inst.transmitter_tag.clone().unwrap_or_default(),
             unit,
             description,
-            alarms: alarm_limits_from_codes(&inst.alarms),
+            alarms,
             assignment_source: source_tag.to_string(),
             decision: "accepted".to_string(),
-            layer: if inst.is_psd {
+            layer: if eff_safety.is_confirmed_shutdown() {
                 "SIS_PSD".to_string()
             } else {
                 "INSTRUMENTS".to_string()
@@ -970,6 +1024,8 @@ async fn load_hmi_model_into_state(
             x: Some(200.0 + (idx as f64) * 85.0),
             y: Some(260.0),
             pdf_sources: Vec::new(),
+            safety: eff_safety,
+            attached_to: inst.attached_to.clone(),
         });
     }
     for (idx, v) in model.valves.iter().enumerate() {
@@ -986,17 +1042,32 @@ async fn load_hmi_model_into_state(
             x: Some(200.0 + (idx as f64) * 75.0),
             y: Some(460.0),
             pdf_sources: Vec::new(),
+            safety: v.effective_safety(),
+            attached_to: pid_pipeline::AttachmentRef::Unassigned,
         });
     }
 
-    let proj = Project {
+    Project {
         name: if model.metadata.primary_tag.trim().is_empty() {
             model.metadata.title.clone()
         } else {
             format!("{} ({})", model.metadata.title, model.metadata.primary_tag)
         },
         instruments,
-    };
+        review_initialized: true,
+    }
+}
+
+async fn load_hmi_model_into_state(
+    model: pid_pipeline::HmiModel,
+    source_tag: &str,
+    state: &tauri::State<'_, ManagedState>,
+) -> AppSnapshot {
+    let inst_count = model.instruments.len();
+    let valve_count = model.valves.len();
+    let conn_count = model.connectors.len();
+    let mut s = state.0.write().await;
+    let proj = project_from_hmi_model(&model, source_tag, &s.catalog);
 
     if s.has_active_workspace() {
         s.push_undo_snapshot();
@@ -1091,6 +1162,8 @@ async fn run_auto_assign(state: tauri::State<'_, ManagedState>) -> Result<AppSna
         report.from_isa_heuristic
     ));
     s.project = assigned;
+    s.project.review_initialized = true;
+    s.invalidate_topology_confirmation("Atribuição automática alterou os tags do projeto");
     s.last_auto_assign = Some(report);
     Ok(s.snapshot())
 }
@@ -1102,6 +1175,8 @@ async fn run_registry_mapping(
     let mut s = state.0.write().await;
     s.push_undo_snapshot();
     s.project = domain::enrich(&s.project, &s.registry, s.expand_registry_multiple);
+    s.project.review_initialized = true;
+    s.invalidate_topology_confirmation("Mapeamento do Registro HMI alterou os tags do projeto");
     s.log("Mapeamento do Registro HMI aplicado ao projeto.");
     Ok(s.snapshot())
 }
@@ -1130,6 +1205,7 @@ pub(crate) fn apply_instrument_update(
             hh: AlarmLimit::parse_cell(&input.alarm_hh)?,
         };
         if parsed.has_any() {
+            pid_tags::validate_alarm_consistency(&parsed).map_err(|e| e.to_string())?;
             Some(parsed)
         } else {
             None
@@ -1137,12 +1213,29 @@ pub(crate) fn apply_instrument_update(
     } else {
         inst.alarms.clone()
     };
-    let changed_assignment =
-        inst.function != next_fn || inst.unit != next_unit || inst.alarms != next_alarms;
+    let safety_changed = input
+        .safety
+        .as_ref()
+        .is_some_and(|next_s| *next_s != inst.safety);
+    let attach_changed = input
+        .attached_to
+        .as_ref()
+        .is_some_and(|next_a| *next_a != inst.attached_to);
+    let changed_assignment = inst.function != next_fn
+        || inst.unit != next_unit
+        || inst.alarms != next_alarms
+        || safety_changed
+        || attach_changed;
     inst.function = next_fn;
     inst.unit = next_unit;
     inst.description = next_desc;
     inst.alarms = next_alarms;
+    if let Some(next_safety) = &input.safety {
+        inst.safety = next_safety.clone();
+    }
+    if let Some(next_attached) = &input.attached_to {
+        inst.attached_to = next_attached.clone();
+    }
     inst.decision = match input.decision.as_str() {
         "accepted" => "accepted".into(),
         "rejected" => "rejected".into(),
@@ -1151,7 +1244,9 @@ pub(crate) fn apply_instrument_update(
     if changed_assignment {
         inst.assignment_source = "manual".into();
     }
-    Ok((inst.tag.clone(), inst.decision.clone()))
+    let res = (inst.tag.clone(), inst.decision.clone());
+    project.review_initialized = true;
+    Ok(res)
 }
 
 pub(crate) fn apply_bulk_decision(
@@ -1171,7 +1266,29 @@ pub(crate) fn apply_bulk_decision(
             count += 1;
         }
     }
+    if count > 0 {
+        project.review_initialized = true;
+    }
     (count, normalized)
+}
+
+pub(crate) fn apply_bulk_safety(
+    project: &mut Project,
+    indices: &[usize],
+    safety: &pid_pipeline::SafetyClassification,
+) -> usize {
+    let mut count = 0usize;
+    for &idx in indices {
+        if let Some(inst) = project.instruments.get_mut(idx) {
+            inst.safety = safety.clone();
+            inst.assignment_source = "manual".into();
+            count += 1;
+        }
+    }
+    if count > 0 {
+        project.review_initialized = true;
+    }
+    count
 }
 
 #[tauri::command]
@@ -1182,6 +1299,7 @@ async fn update_instrument(
     let mut s = state.0.write().await;
     let catalog = s.catalog.clone();
     let (tag, dec) = apply_instrument_update(&mut s.project, &catalog, &input)?;
+    s.invalidate_topology_confirmation(&format!("Tag {tag} editado na revisão"));
     s.log(format!("Instrumento {tag} atualizado ({dec})."));
     Ok(s.snapshot())
 }
@@ -1230,7 +1348,11 @@ async fn add_instrument(
         x: None,
         y: None,
         pdf_sources: Vec::new(),
+        safety: input.safety.unwrap_or_default(),
+        attached_to: input.attached_to.unwrap_or_default(),
     });
+    s.project.review_initialized = true;
+    s.invalidate_topology_confirmation(&format!("Tag manual {tag} adicionado"));
     s.log(format!("Tag {tag} adicionado manualmente ao projeto."));
     Ok(s.snapshot())
 }
@@ -1243,9 +1365,50 @@ async fn bulk_set_decision(
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
     let (count, normalized) = apply_bulk_decision(&mut s.project, &indices, &decision);
+    if count > 0 {
+        s.invalidate_topology_confirmation("Decisão em lote alterou escopo do projeto");
+    }
     s.log(format!(
         "Decisão em lote aplicada: {count} tag(s) marcados como '{normalized}'."
     ));
+    Ok(s.snapshot())
+}
+
+#[tauri::command]
+async fn bulk_set_safety(
+    indices: Vec<usize>,
+    safety: pid_pipeline::SafetyClassification,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<AppSnapshot, String> {
+    let mut s = state.0.write().await;
+    let count = apply_bulk_safety(&mut s.project, &indices, &safety);
+    if count > 0 {
+        s.invalidate_topology_confirmation("Classificação de segurança alterada em lote");
+    }
+    s.log(format!(
+        "Classificação de segurança aplicada em lote a {count} tag(s) ({:?}).",
+        safety.confirmation
+    ));
+    Ok(s.snapshot())
+}
+
+#[tauri::command]
+async fn confirm_topology(
+    note: Option<String>,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<AppSnapshot, String> {
+    let mut s = state.0.write().await;
+    if s.experion_model.is_none() {
+        if s.project.instruments.is_empty() {
+            return Err("Nenhum modelo ou tag carregado para confirmar topologia.".into());
+        }
+        let materialized = export::project_to_hmi_model(&s.project, false, None);
+        s.experion_model = Some(materialized);
+    }
+    if let Some(ref mut model) = s.experion_model {
+        model.confirm_topology(note.clone());
+    }
+    s.log("Topologia confirmada explicitamente pelo revisor de engenharia.");
     Ok(s.snapshot())
 }
 
@@ -1366,12 +1529,15 @@ async fn render_experion_4k_preview(
         } else {
             export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref())
         };
-        let (_plan, layout_audit, rendered) =
+        let (plan, layout_audit, rendered) =
             pid_pipeline::render_model_preview_sync(&model).map_err(|e| e.to_string())?;
+        let qa_report =
+            pid_pipeline::validate_export_pre_write(&model, &plan, &layout_audit, &rendered);
         Ok::<ExperionPreviewDto, String>(ExperionPreviewDto {
             svg: rendered.svg,
             layout_audit,
             overlay_manifest: rendered.overlay_manifest,
+            qa_report,
             is_golden_demo: is_golden,
         })
     })
@@ -1435,7 +1601,7 @@ pub(crate) fn validate_vlm_export_request(
 }
 
 /// Formats the user-facing summary for an Experion 4K ZIP export, explicitly surfacing
-/// residual overlaps, partial tile failures, entity conflicts, and inferred topology (`B5`/`A4`/`A5`).
+/// residual overlaps, partial tile failures, entity conflicts, and unverified/inferred topology.
 pub(crate) fn format_pipeline_export_summary(
     file_name: &str,
     output: &pid_pipeline::PipelineRunOutput,
@@ -1460,11 +1626,18 @@ pub(crate) fn format_pipeline_export_summary(
     }
     if output.model.topology_confidence != pid_pipeline::TopologyConfidence::Confirmed {
         let label = match output.model.topology_confidence {
+            pid_pipeline::TopologyConfidence::Unverified => "topologia não verificada",
             pid_pipeline::TopologyConfidence::Partial => "topologia parcial",
             pid_pipeline::TopologyConfidence::Inferred => "topologia inferida (offline)",
             pid_pipeline::TopologyConfidence::Confirmed => "confirmada",
         };
         warnings.push(label.to_string());
+    }
+    if !output.qa_report.warnings.is_empty() {
+        warnings.push(format!(
+            "{} aviso(s) QA não bloqueante(s)",
+            output.qa_report.warnings.len()
+        ));
     }
     let warn_prefix = if warnings.is_empty() {
         String::new()
@@ -1588,14 +1761,22 @@ async fn export_experion_pipeline_zip(
             .map_err(|e| e.to_string())?
     };
 
-    file.write(&output.bundle.zip_bytes)
+    let dest_path = file.path().to_path_buf();
+    let file_name = file.file_name();
+    let zip_bytes = output.bundle.zip_bytes.clone();
+    tokio::task::spawn_blocking(move || pid_pipeline::write_file_atomic(&dest_path, &zip_bytes))
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Atomic write worker failed: {e}"))?
+        .map_err(|e| format!("Falha ao gravar pacote ZIP: {e}"))?;
 
-    let summary = format_pipeline_export_summary(&file.file_name(), &output);
+    let summary = format_pipeline_export_summary(&file_name, &output);
     {
         let mut s = state.0.write().await;
         if use_vlm_on_source {
+            // Sincroniza s.project com o modelo recém-extraído pelo VLM para evitar dessincronia pós-exportação.
+            let synced_project =
+                project_from_hmi_model(&output.model, "vlm_extraction", &s.catalog);
+            s.project = synced_project;
             s.experion_model = Some(output.model);
         }
         s.log(format!("Pipeline Experion 4K exportado: {summary}"));
@@ -1829,6 +2010,8 @@ async fn enrich_project_from_db(
     s.push_undo_snapshot();
     let (enriched, matched) = domain::enrich_from_tag_database(&s.project, &s.tag_db, &s.catalog);
     s.project = enriched;
+    s.project.review_initialized = true;
+    s.invalidate_topology_confirmation("Projeto enriquecido a partir da Base de Tags");
     s.log(format!(
         "Projeto enriquecido com a Base de Tags ({matched} tag(s) atualizados)."
     ));
@@ -2002,6 +2185,7 @@ async fn augment_pdf_from_words(
             Err(_) => Ok(Project {
                 name: project_name,
                 instruments: Vec::new(),
+                review_initialized: false,
             }),
         }
     })
@@ -2065,6 +2249,8 @@ pub fn run() {
             update_instrument,
             add_instrument,
             bulk_set_decision,
+            bulk_set_safety,
+            confirm_topology,
             pick_and_load_registry,
             pick_and_load_units,
             export_project,

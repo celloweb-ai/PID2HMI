@@ -25,31 +25,31 @@ export function HelpModal({ open, onClose, lang }: HelpModalProps) {
     {
       num: "2",
       color: "var(--hmi-indigo-btn)",
-      title: tr(lang, "Revisar tags e unidades", "Review tags & units"),
+      title: tr(lang, "Revisar tags, segurança e vínculos", "Review tags, safety & attachments"),
       body: tr(
         lang,
-        "Confira apenas as exceções pendentes: ajuste funções HMI, unidades canônicas (bar ≠ barg) e rejeite falsos positivos antes da geração da tela.",
-        "Inspect pending exceptions only: adjust HMI functions, canonical units (bar ≠ barg), and reject false positives before screen generation."
+        "Ajuste funções HMI, unidades canônicas (bar ≠ bara ≠ barg; mm/s ≠ mm/s pk), classificação de segurança (PSD/ESD nunca é confirmada automaticamente por HH/LL ou prefixo) e associação hidráulica dos instrumentos.",
+        "Adjust HMI functions, canonical units (bar ≠ bara ≠ barg; mm/s ≠ mm/s pk), safety classification (PSD/ESD is never auto-confirmed from HH/LL or tag prefix), and hydraulic instrument attachments."
       ),
     },
     {
       num: "3",
       color: "var(--hmi-violet-btn)",
-      title: tr(lang, "Prévia Original e Experion 4K", "Original & Experion 4K Preview"),
+      title: tr(lang, "Prévia, Topologia e QA Gate", "Preview, Topology & QA Gate"),
       body: tr(
         lang,
-        "Inspecione os tags sobre o P&ID original (com OCR nativo para fontes CAD SHX traçadas) e alterne para Experion 4K (PI Vision) para conferir o layout de 9 camadas, guias 3072×1806 e auditoria de colisões.",
-        "Inspect tags over the original P&ID (with native OCR for outlined CAD SHX strokes) and switch to Experion 4K (PI Vision) to verify the 9-layer layout, 3072×1806 overlay guides, and collision audit."
+        "Inspecione os tags sobre o P&ID original e alterne para Experion 4K (PI Vision) para revisar o QA Gate bloqueante, colisões e confirmar explicitamente a topologia antes da exportação.",
+        "Inspect tags over the original P&ID and switch to Experion 4K (PI Vision) to review the blocking QA Gate, collisions, and explicitly confirm topology before export."
       ),
     },
     {
       num: "4",
       color: "var(--hmi-emerald-btn)",
-      title: tr(lang, "Exportar para AVEVA PI Vision", "Export for AVEVA PI Vision"),
+      title: tr(lang, "Exportar Fundo Estático PI Vision", "Export Static PI Vision Background"),
       body: tr(
         lang,
-        "Exporte exclusivamente formatos compatíveis com fundo de tela AVEVA PI Vision: SVG 4K (≤ 2 MB), PNG lossless RGB8 (3072×1806 e 4K), JPG alta qualidade RGB8 (3072×1806 e 4K) ou o pacote completo .zip com mapa de coordenadas.",
-        "Export exclusively AVEVA PI Vision background-compatible formats: 4K SVG (≤ 2 MB), lossless RGB8 PNG (3072×1806 & 4K), high-quality RGB8 JPG (3072×1806 & 4K), or the complete .zip bundle with coordinate map."
+        "Exporte fundos estáticos com caixas de PV vazias (SVG 4K ≤ 2 MB, PNG/JPG 3072×1806 e 4K, ou pacote .zip com mapa de coordenadas). A tela gerada é fundo estático para revisão humana, não interface de controle ou SIS.",
+        "Export static backgrounds with empty PV boxes (4K SVG ≤ 2 MB, 3072×1806 & 4K PNG/JPG, or .zip bundle with coordinate map). The output is a static background for engineering review, not a live control or SIS interface."
       ),
     },
   ];

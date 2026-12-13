@@ -235,6 +235,7 @@ mod tests {
             x: Some(10.0),
             y: Some(20.0),
             pdf_sources: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -245,6 +246,8 @@ mod tests {
             unit_canonical: unit.into(),
             description: "demo".into(),
             status: status.into(),
+            safety_class: String::new(),
+            safety_provenance: String::new(),
         }
     }
 
@@ -257,6 +260,7 @@ mod tests {
                 inst("PIT-201", "", "", "pending"),
                 inst("LIT-301", "", "", "rejected"),
             ],
+            ..Default::default()
         };
         let registry = vec![
             row("FIT-101", "FI-101", "m3/h", "active"),
@@ -292,6 +296,7 @@ mod tests {
                 inst("TIT-102", "TI-102", "", "accepted"),
                 inst("PT-103", "PI-103", "bar", "accepted"),
             ],
+            ..Default::default()
         };
         let registry = vec![
             row("PIT-9001-41", "PI-9001-41", "barg", "active"),

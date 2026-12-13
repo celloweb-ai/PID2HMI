@@ -8,6 +8,7 @@ import type {
   ExternalPdfPageInput,
   PdfAugmentResult,
   PdfOcrTileInput,
+  SafetyClassification,
   SmartImportResult,
   SourcePreviewPayload,
   StaticMetadata,
@@ -64,6 +65,10 @@ export const api = {
     call<AppSnapshot>("update_instrument", { input }),
   bulkSetDecision: (indices: number[], decision: string) =>
     call<AppSnapshot>("bulk_set_decision", { indices, decision }),
+  bulkSetSafety: (indices: number[], safety: SafetyClassification) =>
+    call<AppSnapshot>("bulk_set_safety", { indices, safety }),
+  confirmTopology: (note?: string | null) =>
+    call<AppSnapshot>("confirm_topology", { note: note ?? null }),
   pickAndLoadRegistry: () => call<AppSnapshot | null>("pick_and_load_registry"),
   pickAndLoadUnits: () => call<AppSnapshot | null>("pick_and_load_units"),
   exportProject: (target: ExportTarget, acceptedOnly: boolean) =>

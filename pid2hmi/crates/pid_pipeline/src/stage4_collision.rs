@@ -147,7 +147,7 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         .chain(plan.nav_packages.iter().map(|p| p.rect))
         .collect();
     for v in &mut plan.valves {
-        if let ValveKind::PressureSafetyAngle { setpoint, note } = &v.node.kind {
+        if matches!(v.node.kind, ValveKind::PressureSafetyAngle { .. }) {
             let has_left = left_obstacles
                 .iter()
                 .any(|r| r.max_x() < v.cx && (r.cy() - v.cy).abs() < 420.0);
@@ -155,12 +155,13 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                 v.label_x = v.cx + 32.0;
                 v.label_anchor = "start".to_string();
                 let tag_r = text_rect(v.label_x, v.label_y, &v.node.tag, 20.0, true, "start");
-                let sp_line = match note {
-                    Some(n) if !n.is_empty() => format!("SET {setpoint} | {n}"),
-                    _ => format!("SET {setpoint}"),
+                v.label_rect = if let Some(sp_line) = v.node.kind.psv_display_caption() {
+                    let sp_r =
+                        text_rect(v.label_x, v.label_y + 18.0, &sp_line, 14.0, false, "start");
+                    union_rect(tag_r, sp_r)
+                } else {
+                    tag_r
                 };
-                let sp_r = text_rect(v.label_x, v.label_y + 18.0, &sp_line, 14.0, false, "start");
-                v.label_rect = union_rect(tag_r, sp_r);
                 resolved_count += 1;
             }
         }

@@ -4,7 +4,10 @@
 //! branching `1→N` manifolds, bypass loops, crossovers (`LO`/`LC`), relief headers, sample analyzers,
 //! and strictly isolated utility/control domains — without coupling to any fixed equipment template.
 
-use crate::ir::{ConnectorDirection, EquipmentKind, HmiModel, LaneHint, PipeClass, ValveKind};
+use crate::ir::{
+    ConnectorDirection, EquipmentKind, HmiModel, LaneHint, PipeClass, PressureSetting,
+    SafetyClassification, StructuredAlarmLimits, ValveKind,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -24,6 +27,7 @@ pub enum NodeSubtype {
     // Valves & Safety Relief
     ManualValve,
     CheckValve,
+    ShutdownValve,
     Mov,
     Aov,
     Psv,
@@ -68,6 +72,7 @@ impl NodeSubtype {
             self,
             Self::ManualValve
                 | Self::CheckValve
+                | Self::ShutdownValve
                 | Self::Mov
                 | Self::Aov
                 | Self::Psv
@@ -114,6 +119,7 @@ impl NodeSubtype {
                 self,
                 Self::ManualValve
                     | Self::CheckValve
+                    | Self::ShutdownValve
                     | Self::Mov
                     | Self::Aov
                     | Self::Solenoid2Way
@@ -163,6 +169,12 @@ impl NodeSubtype {
             Self::ManualValve | Self::CheckValve => vec![
                 p("process_in", PortRole::ProcessIn),
                 p("process_out", PortRole::ProcessOut),
+            ],
+            Self::ShutdownValve => vec![
+                p("process_in", PortRole::ProcessIn),
+                p("process_out", PortRole::ProcessOut),
+                p("utility_air", PortRole::UtilityAir),
+                p("signal_in", PortRole::SignalIn),
             ],
             Self::Mov => vec![
                 p("process_in", PortRole::ProcessIn),
@@ -230,9 +242,12 @@ impl NodeSubtype {
     }
 
     /// True ONLY for physical field devices that consume instrument air / pneumatic utility
-    /// (AOV I/P converters, pneumatic actuators, solenoid manifolds). Logical DCS faceplates return `false`.
+    /// (AOV I/P converters, pneumatic shutdown actuators, solenoid manifolds). Logical DCS faceplates return `false`.
     pub fn is_physical_utility_consumer(self) -> bool {
-        matches!(self, Self::Aov | Self::Solenoid2Way | Self::Solenoid3Way)
+        matches!(
+            self,
+            Self::Aov | Self::ShutdownValve | Self::Solenoid2Way | Self::Solenoid3Way
+        )
     }
 
     /// Canonical ISA-5.1 / plant tag prefix for deterministic tag generation.
@@ -247,6 +262,7 @@ impl NodeSubtype {
             Self::GenericEquipment => "EQ",
             Self::ManualValve => "HV",
             Self::CheckValve => "NRV",
+            Self::ShutdownValve => "XV",
             Self::Mov => "MOV",
             Self::Aov => "AOV",
             Self::Psv => "PSV",
@@ -277,13 +293,14 @@ impl NodeSubtype {
             }
             Self::CentrifugalPump => &["P", "PUMP", "PM", "PU", "G"],
             Self::Compressor => &["K", "C", "COMP", "CP", "B", "BL"],
-            Self::HeatExchanger => &["E", "HX", "HE", "EX", "AC", "H"],
+            Self::HeatExchanger => &["E", "HX", "HE", "EX", "AC", "H", "HAP"],
             Self::DuplexFilter => &["F", "FL", "STR", "S", "DF"],
             Self::GenericEquipment => &[],
             Self::ManualValve => &[
                 "HV", "V", "MV", "BV", "GV", "XV", "BYP", "VALVE", "BLOCK", "ISV", "IV",
             ],
             Self::CheckValve => &["NRV", "CHK", "CK", "CV", "V", "CHV"],
+            Self::ShutdownValve => &["XV", "SDV", "BDV", "ESDV", "ESV", "SSV", "UV"],
             Self::Mov => &["MOV", "MV", "XV", "SDV", "BDV", "ESV", "UV"],
             Self::Aov => &[
                 "AOV", "FV", "FCV", "PV", "PCV", "LV", "LCV", "TV", "TCV", "CV", "XV", "HV", "AV",
@@ -415,12 +432,18 @@ pub struct GraphNode {
     pub unit: String,
     #[serde(default)]
     pub alarms: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm_limits: Option<StructuredAlarmLimits>,
     #[serde(default)]
     pub setpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure_setting: Option<PressureSetting>,
     #[serde(default)]
     pub transmitter_tag: Option<String>,
     #[serde(default)]
     pub is_psd: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<SafetyClassification>,
     #[serde(default)]
     pub is_local_gauge: bool,
     #[serde(default)]
@@ -448,14 +471,21 @@ impl GraphNode {
             size: String::new(),
             unit: String::new(),
             alarms: Vec::new(),
+            alarm_limits: None,
             setpoint: None,
+            pressure_setting: None,
             transmitter_tag: None,
             is_psd: false,
+            safety: None,
             is_local_gauge: false,
             detail_note: None,
             motor_tag: None,
             status_chips: Vec::new(),
         }
+    }
+
+    pub fn effective_safety(&self) -> SafetyClassification {
+        SafetyClassification::resolve(self.safety.as_ref(), self.is_psd)
     }
 
     pub fn port_role(&self, port_name: &str) -> PortRole {
@@ -488,10 +518,50 @@ pub struct GraphEdge {
     pub is_crossover: bool,
     #[serde(default)]
     pub is_bypass: bool,
+    /// Explicit structural flag for legitimate reverse/return/recycle flow paths (replaces text heuristics).
+    #[serde(default)]
+    pub is_return_path: bool,
     /// Optional explicit backbone segment `(u, v)` to which a branch tap (relief, sample, crossover, drain)
     /// is strictly anchored. Prevents branch drift across adjacent components during layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_edge: Option<(String, String)>,
+}
+
+/// Entity category targeted by an individually authorized HMI simplification (`QA-P01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SimplificationTargetKind {
+    Equipment,
+    Valve,
+    FlowElement,
+    Instrument,
+    Edge,
+}
+
+/// Specific permitted effect of an individual simplification (never allow-all).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SimplificationEffect {
+    OmitFromRender,
+    MergeWithParent,
+}
+
+/// Structured, auditable per-entity simplification authorization (`QA-P01`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllowedSimplification {
+    pub target_id: String,
+    pub entity_kind: SimplificationTargetKind,
+    pub effect: SimplificationEffect,
+    pub justification: String,
+}
+
+/// Backward-compatible wrapper so legacy bare string entries deserialize cleanly and are
+/// explicitly rejected by QA Gate for lacking target/type/justification (never acting as allow-all).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AllowedSimplificationEntry {
+    Scoped(AllowedSimplification),
+    LegacyUnscoped(String),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -500,9 +570,9 @@ pub struct ProcessGraph {
     pub nodes: Vec<GraphNode>,
     #[serde(default)]
     pub edges: Vec<GraphEdge>,
-    /// Explicitly authorized HMI simplification notes (never silent).
+    /// Individually scoped, justified HMI simplifications (never disables global parity).
     #[serde(default)]
-    pub allowed_simplifications: Vec<String>,
+    pub allowed_simplifications: Vec<AllowedSimplificationEntry>,
 }
 
 /// High-level topological pattern derived strictly from graph connectivity.
@@ -655,56 +725,68 @@ impl ProcessGraph {
         }
 
         for v in &model.valves {
-            let (subtype, fail_mode, size, setpoint) = match &v.kind {
-                ValveKind::ManualIsolation => (NodeSubtype::ManualValve, None, String::new(), None),
-                ValveKind::CheckNonReturn => (NodeSubtype::CheckValve, None, String::new(), None),
+            let (subtype, fail_mode, size, setpoint, pressure_setting) = match &v.kind {
+                ValveKind::ManualIsolation => {
+                    (NodeSubtype::ManualValve, None, String::new(), None, None)
+                }
+                ValveKind::CheckNonReturn => {
+                    (NodeSubtype::CheckValve, None, String::new(), None, None)
+                }
                 ValveKind::ShutdownActuated {
                     fail_mode, size, ..
                 } => (
-                    NodeSubtype::Mov,
-                    Some(fail_mode.clone()),
+                    NodeSubtype::ShutdownValve,
+                    (!fail_mode.trim().is_empty()).then(|| fail_mode.clone()),
                     size.clone(),
+                    None,
                     None,
                 ),
                 ValveKind::MotorOperated { fail_mode, size } => (
                     NodeSubtype::Mov,
-                    Some(fail_mode.clone()),
+                    (!fail_mode.trim().is_empty()).then(|| fail_mode.clone()),
                     size.clone(),
+                    None,
                     None,
                 ),
                 ValveKind::ControlModulating { fail_mode, size } => (
                     NodeSubtype::Aov,
-                    Some(fail_mode.clone()),
+                    (!fail_mode.trim().is_empty()).then(|| fail_mode.clone()),
                     size.clone(),
                     None,
+                    None,
                 ),
-                ValveKind::PressureSafetyAngle { setpoint, .. } => (
+                ValveKind::PressureSafetyAngle {
+                    setpoint, setting, ..
+                } => (
                     NodeSubtype::Psv,
                     None,
                     String::new(),
-                    Some(setpoint.clone()),
+                    (!setpoint.trim().is_empty()).then(|| setpoint.clone()),
+                    setting.clone(),
                 ),
                 ValveKind::SolenoidTwoWay { fail_mode, size } => (
                     NodeSubtype::Solenoid2Way,
-                    Some(fail_mode.clone()),
+                    (!fail_mode.trim().is_empty()).then(|| fail_mode.clone()),
                     size.clone(),
+                    None,
                     None,
                 ),
                 ValveKind::SolenoidThreeWay { fail_mode, size } => (
                     NodeSubtype::Solenoid3Way,
-                    Some(fail_mode.clone()),
+                    (!fail_mode.trim().is_empty()).then(|| fail_mode.clone()),
                     size.clone(),
                     None,
+                    None,
                 ),
-                ValveKind::RuptureDisc { burst_pressure } => (
+                ValveKind::RuptureDisc {
+                    burst_pressure,
+                    burst_setting,
+                } => (
                     NodeSubtype::RuptureDisc,
                     None,
                     String::new(),
-                    if burst_pressure.is_empty() {
-                        None
-                    } else {
-                        Some(burst_pressure.clone())
-                    },
+                    (!burst_pressure.trim().is_empty()).then(|| burst_pressure.clone()),
+                    burst_setting.clone(),
                 ),
             };
             let mut n = GraphNode::new(&v.tag, &v.tag, subtype);
@@ -712,6 +794,9 @@ impl ProcessGraph {
             n.fail_mode = fail_mode;
             n.size = size;
             n.setpoint = setpoint;
+            n.pressure_setting = pressure_setting;
+            n.safety = v.safety.clone();
+            n.is_psd = v.effective_safety().is_confirmed_shutdown();
             if existing_ids.insert(n.id.clone()) {
                 g.nodes.push(n);
             }
@@ -742,8 +827,10 @@ impl ProcessGraph {
             let mut n = GraphNode::new(&inst.tag, &inst.tag, subtype);
             n.unit = inst.unit.clone();
             n.alarms = inst.alarms.clone();
+            n.alarm_limits = inst.alarm_limits.clone();
             n.transmitter_tag = inst.transmitter_tag.clone();
-            n.is_psd = inst.is_psd;
+            n.safety = Some(inst.effective_safety());
+            n.is_psd = inst.has_confirmed_shutdown();
             n.is_local_gauge = inst.is_local_gauge;
             n.detail_note = inst.detail_note.clone();
             if existing_ids.insert(n.id.clone()) {
@@ -791,6 +878,7 @@ impl ProcessGraph {
                     is_psd: false,
                     is_crossover: false,
                     is_bypass: false,
+                    is_return_path: p.lane_hint == LaneHint::Recycle,
                     anchor_edge: None,
                 });
             }
@@ -810,6 +898,7 @@ impl ProcessGraph {
                     is_psd: sig.is_psd,
                     is_crossover: false,
                     is_bypass: false,
+                    is_return_path: false,
                     anchor_edge: None,
                 });
             }
