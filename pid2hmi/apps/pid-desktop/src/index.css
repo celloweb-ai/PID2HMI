@@ -166,6 +166,7 @@
   }
 }
 
+@layer components {
 /* Subtle sculptural tricolor accent groove below Brand Header */
 .hmi-tricolor-bar {
   height: 3px;
@@ -605,6 +606,7 @@ input[type="range"].neu-range::-webkit-slider-thumb {
 
 .dark input[type="range"].neu-range::-webkit-slider-thumb {
   border-color: #212a36;
+}
 }
 
 /* Custom sleek neumorphic scrollbars */
