@@ -1222,14 +1222,26 @@ pub fn extract_isa_parts(tag: &str) -> (Option<String>, String, String) {
 fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind> {
     if matches!(
         prefix,
-        "PBE" | "P" | "PMP" | "PU" | "PBA" | "PBB" | "PBC" | "PBD" | "PBG"
+        "PBE" | "P" | "PMP" | "PU" | "PBA" | "PBB" | "PBC" | "PBD" | "PBG" | "PAT"
     ) || (prefix.len() <= 3 && desc_up.contains("PUMP"))
     {
         return Some(EquipmentKind::CentrifugalPump);
     }
     if matches!(
         prefix,
-        "K" | "C" | "CMP" | "COMP" | "GB" | "KBA" | "KBB" | "KBC" | "KBE"
+        "K" | "C"
+            | "CMP"
+            | "COMP"
+            | "GB"
+            | "KBA"
+            | "KBB"
+            | "KBC"
+            | "KBE"
+            | "CBA"
+            | "CBB"
+            | "CBC"
+            | "CBD"
+            | "CBE"
     ) || desc_up.contains("COMPRESSOR")
         || desc_up.contains("BLOWER")
     {
@@ -1265,6 +1277,7 @@ fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind>
             | "MBA"
             | "MBV"
             | "MBF"
+            | "MAJ"
     ) || desc_up.contains("VESSEL")
         || desc_up.contains("SEPARATOR")
         || desc_up.contains("DRUM")
@@ -1281,7 +1294,7 @@ fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind>
         }
         return Some(EquipmentKind::VerticalVessel);
     }
-    if matches!(prefix, "R" | "RX" | "B" | "M" | "EQ") {
+    if matches!(prefix, "R" | "RX" | "B" | "M" | "EQ" | "MPC") {
         return Some(EquipmentKind::Generic);
     }
     None
@@ -1953,11 +1966,20 @@ pub fn model_from_simple_instruments(
         }
     }
 
-    // Promote first major process equipment (pump/compressor/exchanger/vessel/tank) as primary,
-    // falling back to Generic, then DuplexFilter; synthesize neutral process unit only if none detected.
+    // Promote first major process equipment (pump/compressor/exchanger/vessel/tank, preferring
+    // physical equipment tags over ZZZ package headers) as primary, falling back to Generic,
+    // then DuplexFilter; synthesize neutral process unit only if none detected.
     if let Some(prim_idx) = detected_equipment
         .iter()
-        .position(|e| !matches!(e.kind, EquipmentKind::DuplexFilter | EquipmentKind::Generic))
+        .position(|e| {
+            !matches!(e.kind, EquipmentKind::DuplexFilter | EquipmentKind::Generic)
+                && !e.tag.starts_with("ZZZ-")
+        })
+        .or_else(|| {
+            detected_equipment.iter().position(|e| {
+                !matches!(e.kind, EquipmentKind::DuplexFilter | EquipmentKind::Generic)
+            })
+        })
         .or_else(|| {
             detected_equipment
                 .iter()
