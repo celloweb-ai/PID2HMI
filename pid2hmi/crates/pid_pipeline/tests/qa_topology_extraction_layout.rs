@@ -2183,3 +2183,100 @@ fn dense_offline_80_unassigned_tags_zero_overlaps_and_qa_gate_passes() {
         qa.blocking_summary()
     );
 }
+
+#[test]
+fn dense_multi_valve_3letter_equipment_and_upward_fe_signal_passes_qa_gate() {
+    let mut inputs: Vec<SimpleInstrumentInput> = Vec::new();
+    // 3-letter industrial equipment prefixes (heat exchangers & drums) + auxiliary strainers
+    for (tag, func) in [
+        ("HBG-2010A", "HBG"),
+        ("HPL-2010B", "HPL"),
+        ("MBD-2010", "MBD"),
+        ("MBK-2011", "MBK"),
+        ("SPS-201001", "SPS"),
+    ] {
+        inputs.push(SimpleInstrumentInput {
+            tag: tag.into(),
+            function: func.into(),
+            ..Default::default()
+        });
+    }
+    // 10 valves (dense SDVs + TVs + PSVs) + 1 primary flow element
+    for (tag, func) in [
+        ("SDV-2010-01", "SDV"),
+        ("SDV-2010-08", "SDV"),
+        ("SDV-2010-12", "SDV"),
+        ("SDV-2010-18", "SDV"),
+        ("SDV-2010-23", "SDV"),
+        ("FV-2010-11A", "FV"),
+        ("TV-2010-05", "TV"),
+        ("PSV-2010-22", "PSV"),
+        ("PSV-2010-30", "PSV"),
+        ("PSV-2010-31", "PSV"),
+        ("FE-2010-11", "FE"),
+    ] {
+        inputs.push(SimpleInstrumentInput {
+            tag: tag.into(),
+            function: func.into(),
+            ..Default::default()
+        });
+    }
+    // Flow instruments linked to FE-2010-11 (enough to spill into row below Y_MAIN) + dense Unassigned
+    for tag in [
+        "FIC-2010-11A",
+        "FI-2010-11B",
+        "FIT-2010-11A",
+        "FT-2010-11B",
+        "FI-2010-11C",
+        "FI-2010-11D",
+    ] {
+        inputs.push(SimpleInstrumentInput {
+            tag: tag.into(),
+            function: tag.split('-').next().unwrap_or("FI").into(),
+            unit: "m3/h".into(),
+            ..Default::default()
+        });
+    }
+    for i in 0..40usize {
+        inputs.push(SimpleInstrumentInput {
+            tag: format!("PI-2010-{:02}", 20 + i),
+            function: "PI".into(),
+            unit: "barg".into(),
+            ..Default::default()
+        });
+    }
+
+    let model = model_from_simple_instruments("DENSE_10VALVE_3LET_SYNTH", None, &inputs);
+    // Major 3-letter equipment (HBG/HPL/MBD/MBK) must be recognized as equipment and promoted ahead of SPS
+    assert_eq!(
+        model.equipment.len(),
+        5,
+        "all 5 equipment items must be classified as equipment"
+    );
+    assert_eq!(
+        model.metadata.primary_tag, "HBG-2010A",
+        "major 3-letter heat exchanger must be promoted as primary ahead of SPS"
+    );
+    assert!(
+        model
+            .equipment
+            .iter()
+            .any(|e| e.tag == "MBK-2011" && e.kind == pid_pipeline::EquipmentKind::VerticalVessel),
+        "MBK-2011 must classify as VerticalVessel"
+    );
+
+    let mut plan = compute_layout(&model);
+    let audit = resolve_collisions(&mut plan);
+    assert!(
+        audit.residual_overlaps.is_empty(),
+        "10-valve + 3-letter equipment layout must have 0 overlaps, got: {:?}",
+        audit.residual_overlaps
+    );
+    let rendered = render_experion_4k_svg(&plan).expect("render SVG");
+    let qa = pid_pipeline::validate_export_pre_write(&model, &plan, &audit, &rendered);
+    assert!(
+        qa.passed,
+        "10-valve + upward FE signal layout must pass blocking QA Gate: {}",
+        qa.blocking_summary()
+    );
+}

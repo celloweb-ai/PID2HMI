@@ -414,18 +414,35 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                     let cands = if v.chip_rect.is_some() {
                         vec![
                             (v.cx, v.cy + 40.0),
-                            (v.cx + 28.0, v.cy + 40.0),
-                            (v.cx - 28.0, v.cy + 40.0),
+                            (v.cx + 34.0, v.cy + 40.0),
+                            (v.cx - 34.0, v.cy + 40.0),
+                            (v.cx, v.cy + 66.0),
+                            (v.cx + 36.0, v.cy + 66.0),
+                            (v.cx - 36.0, v.cy + 66.0),
                             (v.cx, v.cy + 94.0),
+                            (v.cx + 42.0, v.cy + 94.0),
+                            (v.cx - 42.0, v.cy + 94.0),
+                            (v.cx, v.cy + 118.0),
+                            (v.cx, v.cy - 88.0),
+                            (v.cx + 42.0, v.cy - 88.0),
+                            (v.cx - 42.0, v.cy - 88.0),
+                            (v.cx, v.cy - 112.0),
+                            (v.cx + 68.0, v.cy + 40.0),
+                            (v.cx - 68.0, v.cy + 40.0),
                         ]
                     } else {
                         vec![
                             (v.cx, v.cy + 40.0),
-                            (v.cx, v.cy + 62.0),
+                            (v.cx, v.cy + 64.0),
                             (v.cx, v.cy - 44.0),
-                            (v.cx + 24.0, v.cy + 40.0),
-                            (v.cx - 24.0, v.cy + 40.0),
-                            (v.cx, v.cy + 84.0),
+                            (v.cx + 32.0, v.cy + 40.0),
+                            (v.cx - 32.0, v.cy + 40.0),
+                            (v.cx + 32.0, v.cy + 64.0),
+                            (v.cx - 32.0, v.cy + 64.0),
+                            (v.cx, v.cy + 88.0),
+                            (v.cx, v.cy - 68.0),
+                            (v.cx + 64.0, v.cy + 40.0),
+                            (v.cx - 64.0, v.cy + 40.0),
                         ]
                     };
                     let mut chosen = None;
