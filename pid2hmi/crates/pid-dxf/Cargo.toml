@@ -2,8 +2,10 @@
 name = "pid-dxf"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 
 [dependencies]
 acadrust = "0.6.9"
+kurbo = { workspace = true }
 memmap2 = "0.9"
 thiserror = { workspace = true }

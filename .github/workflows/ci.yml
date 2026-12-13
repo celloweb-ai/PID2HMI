@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
 jobs:
   build-test:
     name: Linux — Workspace Build, Tests & Clippy
@@ -29,11 +33,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Build
-        run: cargo build --workspace --all-targets
+        run: cargo build --locked --workspace --all-targets
       - name: Test
-        run: cargo test --workspace --all-targets
+        run: cargo test --locked --workspace --all-targets
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   windows-build-test:
     name: Windows MSVC — Workspace Build, Tests & Clippy
@@ -55,11 +59,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Build on Windows MSVC
-        run: cargo build --workspace --all-targets --target x86_64-pc-windows-msvc
+        run: cargo build --locked --workspace --all-targets --target x86_64-pc-windows-msvc
       - name: Test on Windows MSVC
-        run: cargo test --workspace --all-targets --target x86_64-pc-windows-msvc
+        run: cargo test --locked --workspace --all-targets --target x86_64-pc-windows-msvc
       - name: Clippy on Windows MSVC
-        run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 
   ocr-ort-check:
     name: OCR ort-sys (${{ matrix.os }})
@@ -80,4 +84,19 @@ jobs:
           workspaces: pid2hmi
           key: ocr-${{ matrix.os }}
       - name: Build and test pid-ocr with oar-ocr (ort-sys)
-        run: cargo test -p pid-ocr --features oar-ocr --all-targets
+        run: cargo test --locked -p pid-ocr --features oar-ocr --all-targets
+
+  supply-chain-audit:
+    name: Supply Chain — License, Bans & Advisories (cargo-deny)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit root workspace (pid2hmi)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --manifest-path pid2hmi/Cargo.toml --config deny.toml check bans licenses sources
+      - name: Audit desktop workspace (pid-desktop)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --config deny.toml check bans licenses sources

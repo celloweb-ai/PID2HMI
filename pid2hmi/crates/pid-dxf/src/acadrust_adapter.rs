@@ -7,12 +7,14 @@ use crate::error::DxfError;
 use crate::parser;
 use crate::Result;
 use acadrust::{CadDocument, DwgReader, DxfReader, DxfReaderConfiguration, EntityType};
+use kurbo::{Arc as KurboArc, BezPath, PathEl, Point, Shape, Vec2};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
 
 const MAX_BLOCK_DEPTH: usize = 8;
+const CURVE_FLATTEN_TOLERANCE: f64 = 0.25;
 const DWG_MAGIC_PREFIX: &[u8; 4] = b"AC10";
 const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF";
 
@@ -218,6 +220,97 @@ fn attrib_dedup_key(attr: &acadrust::entities::AttributeEntity) -> AttribKey {
     )
 }
 
+fn emit_line_segment(drawing: &mut Drawing, layer: &str, handle: &str, a: Point, b: Point) {
+    if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
+        return;
+    }
+    if (a.x - b.x).hypot(a.y - b.y) < 1e-6 {
+        return;
+    }
+    let mut e = DxfEntity::new("LINE", layer, handle);
+    e.start_x = Some(a.x);
+    e.start_y = Some(a.y);
+    e.end_x = Some(b.x);
+    e.end_y = Some(b.y);
+    drawing.add_entity(e);
+}
+
+fn emit_flattened_bezpath(
+    drawing: &mut Drawing,
+    layer: &str,
+    handle: &str,
+    path: &BezPath,
+    tolerance: f64,
+) {
+    let mut current: Option<Point> = None;
+    let mut start: Option<Point> = None;
+    kurbo::flatten(path.iter(), tolerance.max(1e-3), |el| match el {
+        PathEl::MoveTo(p) => {
+            current = Some(p);
+            start = Some(p);
+        }
+        PathEl::LineTo(p) => {
+            if let Some(prev) = current {
+                emit_line_segment(drawing, layer, handle, prev, p);
+            }
+            current = Some(p);
+        }
+        PathEl::ClosePath => {
+            if let (Some(prev), Some(s)) = (current, start) {
+                emit_line_segment(drawing, layer, handle, prev, s);
+            }
+            current = start;
+        }
+        _ => {}
+    });
+}
+
+fn emit_lwpolyline_segment(
+    drawing: &mut Drawing,
+    layer: &str,
+    handle: &str,
+    a: acadrust::entities::LwVertex,
+    b: acadrust::entities::LwVertex,
+) {
+    let p0 = Point::new(a.location.x, a.location.y);
+    let p1 = Point::new(b.location.x, b.location.y);
+    if !a.bulge.is_finite() || a.bulge.abs() <= 1e-9 {
+        emit_line_segment(drawing, layer, handle, p0, p1);
+        return;
+    }
+    let dx = p1.x - p0.x;
+    let dy = p1.y - p0.y;
+    let chord = dx.hypot(dy);
+    if chord < 1e-6 {
+        return;
+    }
+    // DXF bulge = tan(sweep / 4); positivo = CCW, negativo = CW.
+    let sweep = 4.0 * a.bulge.atan();
+    let half_sweep = sweep * 0.5;
+    let sin_half = half_sweep.sin();
+    if sin_half.abs() < 1e-9 {
+        emit_line_segment(drawing, layer, handle, p0, p1);
+        return;
+    }
+    let radius = (chord / (2.0 * sin_half)).abs();
+    let cot_half = half_sweep.cos() / sin_half;
+    let mid_x = (p0.x + p1.x) * 0.5;
+    let mid_y = (p0.y + p1.y) * 0.5;
+    let cx = mid_x - dy * 0.5 * cot_half;
+    let cy = mid_y + dx * 0.5 * cot_half;
+    let start_angle = (p0.y - cy).atan2(p0.x - cx);
+    let tol = (radius * 0.005).clamp(0.05, CURVE_FLATTEN_TOLERANCE);
+    let arc = KurboArc::new(
+        Point::new(cx, cy),
+        Vec2::new(radius, radius),
+        start_angle,
+        sweep,
+        0.0,
+    );
+    let path: BezPath = arc.to_path(tol);
+    emit_flattened_bezpath(drawing, layer, handle, &path, tol);
+}
+
 fn emit_entity(
     doc: &CadDocument,
     entity: &EntityType,
@@ -247,6 +340,98 @@ fn emit_entity(
             e.radius = Some(circle.radius);
             drawing.add_entity(e);
         }
+        EntityType::Arc(arc) => {
+            let layer = effective_layer(&arc.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let handle = format_handle(arc.common.handle);
+            let radius = arc.radius.abs();
+            if radius > 1e-6 {
+                let mut sweep = arc.end_angle - arc.start_angle;
+                if sweep <= 0.0 {
+                    sweep += std::f64::consts::TAU;
+                }
+                let tol = (radius * 0.005).clamp(0.05, CURVE_FLATTEN_TOLERANCE);
+                let k_arc = KurboArc::new(
+                    Point::new(arc.center.x, arc.center.y),
+                    Vec2::new(radius, radius),
+                    arc.start_angle,
+                    sweep,
+                    0.0,
+                );
+                let path: BezPath = k_arc.to_path(tol);
+                emit_flattened_bezpath(drawing, &layer, &handle, &path, tol);
+            }
+        }
+        EntityType::Ellipse(ell) => {
+            let layer = effective_layer(&ell.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let handle = format_handle(ell.common.handle);
+            let rx = ell.major_axis.x.hypot(ell.major_axis.y);
+            let ry = (rx * ell.minor_axis_ratio).abs();
+            if rx > 1e-6 && ry > 1e-6 {
+                let x_rot = ell.major_axis.y.atan2(ell.major_axis.x);
+                let mut sweep = ell.end_parameter - ell.start_parameter;
+                if sweep <= 0.0 {
+                    sweep += std::f64::consts::TAU;
+                }
+                let tol = (rx.max(ry) * 0.005).clamp(0.05, CURVE_FLATTEN_TOLERANCE);
+                let k_arc = KurboArc::new(
+                    Point::new(ell.center.x, ell.center.y),
+                    Vec2::new(rx, ry),
+                    ell.start_parameter,
+                    sweep,
+                    x_rot,
+                );
+                let path: BezPath = k_arc.to_path(tol);
+                emit_flattened_bezpath(drawing, &layer, &handle, &path, tol);
+            }
+        }
+        EntityType::Spline(sp) => {
+            let layer = effective_layer(&sp.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let handle = format_handle(sp.common.handle);
+            let pts: Vec<Point> = if !sp.control_points.is_empty() {
+                sp.control_points
+                    .iter()
+                    .map(|p| Point::new(p.x, p.y))
+                    .collect()
+            } else {
+                sp.fit_points.iter().map(|p| Point::new(p.x, p.y)).collect()
+            };
+            if pts.len() >= 2 {
+                let mut path = BezPath::new();
+                path.move_to(pts[0]);
+                if sp.degree == 3 && pts.len() >= 4 {
+                    let mut i = 1;
+                    while i + 2 < pts.len() {
+                        path.curve_to(pts[i], pts[i + 1], pts[i + 2]);
+                        i += 3;
+                    }
+                    while i < pts.len() {
+                        path.line_to(pts[i]);
+                        i += 1;
+                    }
+                } else if sp.degree == 2 && pts.len() >= 3 {
+                    let mut i = 1;
+                    while i + 1 < pts.len() {
+                        path.quad_to(pts[i], pts[i + 1]);
+                        i += 2;
+                    }
+                    while i < pts.len() {
+                        path.line_to(pts[i]);
+                        i += 1;
+                    }
+                } else {
+                    for &p in &pts[1..] {
+                        path.line_to(p);
+                    }
+                }
+                if sp.flags.closed {
+                    path.close_path();
+                }
+                emit_flattened_bezpath(drawing, &layer, &handle, &path, CURVE_FLATTEN_TOLERANCE);
+            }
+        }
         EntityType::LwPolyline(poly) => {
             let layer = effective_layer(&poly.common.layer, inherited_layer);
             register_layer(&layer, drawing, layer_set);
@@ -257,22 +442,13 @@ fn emit_entity(
                     let [a, b] = pair else {
                         continue;
                     };
-                    let mut e = DxfEntity::new("LINE", &layer, &handle);
-                    e.start_x = Some(a.location.x);
-                    e.start_y = Some(a.location.y);
-                    e.end_x = Some(b.location.x);
-                    e.end_y = Some(b.location.y);
-                    drawing.add_entity(e);
+                    emit_lwpolyline_segment(drawing, &layer, &handle, *a, *b);
                 }
                 if poly.is_closed {
-                    if let (Some(first), Some(last)) = (poly.vertices.first(), poly.vertices.last())
+                    if let (Some(&first), Some(&last)) =
+                        (poly.vertices.first(), poly.vertices.last())
                     {
-                        let mut e = DxfEntity::new("LINE", &layer, &handle);
-                        e.start_x = Some(last.location.x);
-                        e.start_y = Some(last.location.y);
-                        e.end_x = Some(first.location.x);
-                        e.end_y = Some(first.location.y);
-                        drawing.add_entity(e);
+                        emit_lwpolyline_segment(drawing, &layer, &handle, last, first);
                     }
                 }
             }
@@ -521,5 +697,89 @@ EOF
             .join("../../../exemplo_fpso/PID_FPSO_Topsides.dxf");
         let drawing = parse_cad_file(&path).expect("deve ler PID_FPSO_Topsides.dxf via mmap");
         assert!(!drawing.entities.is_empty());
+    }
+
+    #[test]
+    fn flattens_arc_ellipse_spline_and_lwpolyline_bulge_with_kurbo() {
+        let mut doc = CadDocument::new();
+
+        let mut arc = acadrust::entities::Arc::new();
+        arc.common.layer = "PIPING".into();
+        arc.center = acadrust::Vector3::new(0.0, 0.0, 0.0);
+        arc.radius = 20.0;
+        arc.start_angle = 0.0;
+        arc.end_angle = std::f64::consts::FRAC_PI_2;
+        doc.add_entity(EntityType::Arc(arc)).expect("add arc");
+
+        let mut ellipse = acadrust::entities::Ellipse::from_center_axes(
+            acadrust::Vector3::new(100.0, 0.0, 0.0),
+            acadrust::Vector3::new(30.0, 0.0, 0.0),
+            0.5,
+        );
+        ellipse.common.layer = "VESSELS".into();
+        doc.add_entity(EntityType::Ellipse(ellipse))
+            .expect("add ellipse");
+
+        let mut poly = acadrust::entities::LwPolyline::new();
+        poly.common.layer = "ELBOWS".into();
+        poly.vertices.push(acadrust::entities::LwVertex::with_bulge(
+            acadrust::Vector2::new(0.0, 50.0),
+            1.0, // 180° CCW semicircle
+        ));
+        poly.vertices
+            .push(acadrust::entities::LwVertex::from_coords(40.0, 50.0));
+        doc.add_entity(EntityType::LwPolyline(poly))
+            .expect("add lwpolyline with bulge");
+
+        let mut spline = acadrust::entities::Spline::new();
+        spline.common.layer = "SIGNALS".into();
+        spline.degree = 3;
+        spline.control_points = vec![
+            acadrust::Vector3::new(0.0, 100.0, 0.0),
+            acadrust::Vector3::new(10.0, 125.0, 0.0),
+            acadrust::Vector3::new(30.0, 75.0, 0.0),
+            acadrust::Vector3::new(40.0, 100.0, 0.0),
+        ];
+        doc.add_entity(EntityType::Spline(spline))
+            .expect("add spline");
+
+        let drawing = convert_document(&doc);
+        let piping = drawing
+            .entities_by_type("LINE")
+            .into_iter()
+            .filter(|e| e.layer == "PIPING")
+            .count();
+        let vessels = drawing
+            .entities_by_type("LINE")
+            .into_iter()
+            .filter(|e| e.layer == "VESSELS")
+            .count();
+        let elbows = drawing
+            .entities_by_type("LINE")
+            .into_iter()
+            .filter(|e| e.layer == "ELBOWS")
+            .count();
+        let signals = drawing
+            .entities_by_type("LINE")
+            .into_iter()
+            .filter(|e| e.layer == "SIGNALS")
+            .count();
+
+        assert!(
+            piping >= 3,
+            "ARC must flatten to multiple chord segments, got {piping}"
+        );
+        assert!(
+            vessels >= 8,
+            "ELLIPSE must flatten to multiple segments, got {vessels}"
+        );
+        assert!(
+            elbows >= 4,
+            "LWPOLYLINE with bulge=1.0 must flatten to arc segments, got {elbows}"
+        );
+        assert!(
+            signals >= 4,
+            "Cubic SPLINE must flatten to multiple segments, got {signals}"
+        );
     }
 }

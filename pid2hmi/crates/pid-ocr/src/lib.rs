@@ -16,5 +16,6 @@ pub use config::{
 };
 pub use engine::{ocr_backend_enabled, OarOcrEngine};
 pub use postprocess::{
-    extract_pid_tags_from_spans, is_rotated_90_or_270, OcrTagCandidate, OcrTextSpan,
+    bbox_iou, extract_pid_tags_from_spans, fuse_overlapping_tile_spans_wbf, is_rotated_90_or_270,
+    OcrTagCandidate, OcrTextSpan,
 };
