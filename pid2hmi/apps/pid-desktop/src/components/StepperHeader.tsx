@@ -171,7 +171,7 @@ export function StepperHeader({
           </div>
         </div>
 
-        {/* Right: Project Name Input + Session Controls + LOCAL + RUST / v0.12.0 */}
+        {/* Right: Project Name Input + Session Controls + LOCAL + RUST / v0.13.0 */}
         <div className="flex flex-wrap items-center gap-3">
           <input
             type="text"
@@ -229,7 +229,7 @@ export function StepperHeader({
               <span className="h-2 w-2 rounded-full bg-[#5AE8B9]" />
               LOCAL
             </span>
-            <span className="font-mono-tech text-[#A5C3D2]">RUST / v0.12.0</span>
+            <span className="font-mono-tech text-[#A5C3D2]">RUST / v0.13.0</span>
           </div>
         </div>
       </div>
