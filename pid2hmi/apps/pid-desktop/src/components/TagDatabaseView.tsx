@@ -197,20 +197,22 @@ export function TagDatabaseView({
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Header & Action Bar */}
-      <div
-        style={{ backgroundColor: "var(--hmi-panel)", borderColor: "var(--hmi-border)" }}
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5"
-      >
-        <div>
-          <h1 style={{ color: "var(--hmi-text)" }} className="text-base font-bold">
-            {tr(lang, "Base de Tags (Excel .xlsx)", "Tag Database (Excel .xlsx)")}
-          </h1>
-          <p style={{ color: "var(--hmi-muted)" }} className="text-[11px]">
-            {snapshot.tag_db_count} {tr(lang, "tags cadastrados", "registered tags")}
-            {snapshot.last_tag_import
-              ? ` · ${tr(lang, "Última importação", "Last import")}: ${snapshot.last_tag_import}`
-              : ""}
-          </p>
+      <div className="neu-bar flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+        <div className="flex items-center gap-3">
+          <div style={{ color: "var(--hmi-emerald)" }} className="neu-icon-orb h-10 w-10 shrink-0">
+            <FileSpreadsheet className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <h1 style={{ color: "var(--hmi-text)" }} className="text-base font-bold">
+              {tr(lang, "Base de Tags (Excel .xlsx)", "Tag Database (Excel .xlsx)")}
+            </h1>
+            <p style={{ color: "var(--hmi-muted)" }} className="text-[11px]">
+              {snapshot.tag_db_count} {tr(lang, "tags cadastrados", "registered tags")}
+              {snapshot.last_tag_import
+                ? ` · ${tr(lang, "Última importação", "Last import")}: ${snapshot.last_tag_import}`
+                : ""}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -308,7 +310,7 @@ export function TagDatabaseView({
             borderColor: "var(--hmi-warning)",
             color: "var(--hmi-warning)",
           }}
-          className="mx-5 mt-3 rounded-xl border px-4 py-2.5 text-xs"
+          className="mx-5 mt-3 rounded-2xl border px-4 py-2.5 text-xs"
         >
           <div className="flex items-center gap-2 font-bold">
             <AlertCircle className="h-4 w-4" />
@@ -330,11 +332,11 @@ export function TagDatabaseView({
 
       {/* Search & Filter Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
             <Search
               style={{ color: "var(--hmi-muted)" }}
-              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
             />
             <input
               type="text"
@@ -344,11 +346,11 @@ export function TagDatabaseView({
                 setPage(0);
               }}
               placeholder={tr(lang, "Filtrar por tag, descrição ou unidade…", "Filter by tag, description or unit…")}
-              className="hmi-input h-8 w-72 pl-8 pr-3 text-xs"
+              className="hmi-input h-8.5 w-72 pl-8.5 pr-3 text-xs"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="neu-pill-track">
             {[
               ["all", tr(lang, "Todos", "All")],
               ["active", tr(lang, "Ativos", "Active")],
@@ -363,9 +365,11 @@ export function TagDatabaseView({
                   setStatusFilter(id);
                   setPage(0);
                 }}
-                className={`hmi-btn h-7 px-2.5 text-[11px] ${
-                  statusFilter === id ? "hmi-btn-teal" : ""
-                }`}
+                className={
+                  statusFilter === id
+                    ? "hmi-btn hmi-btn-teal h-7 px-2.5 text-[11px]"
+                    : "neu-pill-item h-7 px-2.5 text-[11px]"
+                }
               >
                 {label}
               </button>
@@ -374,17 +378,17 @@ export function TagDatabaseView({
         </div>
 
         <div style={{ color: "var(--hmi-muted)" }} className="flex items-center gap-2 text-xs">
-          <span>
+          <span className="neu-badge font-mono-tech px-2.5 py-1 text-[11px]">
             {filtered.length} {tr(lang, "itens", "items")} · {tr(lang, "Pág.", "Page")}{" "}
             {safePage + 1}/{totalPages}
           </span>
           {totalPages > 1 && (
-            <div className="flex gap-1">
+            <div className="flex gap-1.5">
               <button
                 type="button"
                 disabled={safePage === 0}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
-                className="hmi-btn h-6 px-2 text-[11px]"
+                className="hmi-btn h-7 w-7 rounded-full p-0 text-[11px]"
               >
                 ←
               </button>
@@ -392,7 +396,7 @@ export function TagDatabaseView({
                 type="button"
                 disabled={safePage >= totalPages - 1}
                 onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                className="hmi-btn h-6 px-2 text-[11px]"
+                className="hmi-btn h-7 w-7 rounded-full p-0 text-[11px]"
               >
                 →
               </button>
@@ -420,17 +424,15 @@ export function TagDatabaseView({
                 void onPickXlsx(false);
               }
             }}
-            style={{
-              backgroundColor: "var(--hmi-panel)",
-              borderColor: "var(--hmi-border)",
-            }}
-            className="flex h-64 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed text-center transition hover:border-[var(--hmi-teal)]"
+            className="neu-dropzone flex h-68 cursor-pointer flex-col items-center justify-center px-6 text-center"
           >
-            <FileSpreadsheet style={{ color: "var(--hmi-emerald)" }} className="h-8 w-8" />
-            <p style={{ color: "var(--hmi-text)" }} className="mt-3 text-sm font-bold">
+            <div style={{ color: "var(--hmi-emerald)" }} className="neu-icon-orb h-16 w-16">
+              <FileSpreadsheet className="h-7 w-7" />
+            </div>
+            <p style={{ color: "var(--hmi-text)" }} className="mt-4 text-sm font-bold">
               {tr(lang, "Base de Tags vazia — clique para importar Excel (.xlsx)", "Tag Database is empty — click to import Excel (.xlsx)")}
             </p>
-            <p style={{ color: "var(--hmi-muted)" }} className="mt-1 max-w-md text-xs">
+            <p style={{ color: "var(--hmi-muted)" }} className="mt-1.5 max-w-md text-xs leading-relaxed">
               {tr(
                 lang,
                 "Importe sua planilha Excel (.xlsx) para preencher automaticamente funções HMI, unidades e limites LL/L/H/HH em todos os P&IDs.",
@@ -444,7 +446,7 @@ export function TagDatabaseView({
               <thead
                 style={{
                   backgroundColor: "var(--hmi-subtle)",
-                  borderColor: "var(--hmi-border)",
+                  borderColor: "var(--hmi-divider)",
                   color: "var(--hmi-muted)",
                 }}
                 className="border-b text-[11px] font-bold uppercase tracking-wider"
@@ -465,8 +467,8 @@ export function TagDatabaseView({
                 {visible.map((r) => (
                   <tr
                     key={r.tag}
-                    style={{ borderColor: "var(--hmi-border)" }}
-                    className="border-b transition hover:bg-[var(--hmi-subtle)]"
+                    style={{ borderColor: "var(--hmi-divider)" }}
+                    className="border-b transition hover:bg-[var(--hmi-hover)]"
                   >
                     <td
                       style={{ color: "var(--hmi-text)" }}
@@ -500,22 +502,18 @@ export function TagDatabaseView({
                     </td>
                     <td className="px-3 py-2">
                       <span
-                        style={{
-                          backgroundColor: "var(--hmi-subtle)",
-                          color: "var(--hmi-text)",
-                          borderColor: "var(--hmi-border)",
-                        }}
-                        className="rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                        style={{ color: "var(--hmi-text)" }}
+                        className="neu-badge px-2.5 py-0.5 text-[10px] font-semibold"
                       >
                         {tagStatusLabel(lang, formatTagStatus(r.status))}
                       </span>
                     </td>
                     <td className="px-4 py-2 text-right">
-                      <div className="inline-flex items-center gap-1">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => openEdit(r)}
-                          className="hmi-btn h-7 w-7 justify-center p-0"
+                          className="hmi-btn h-7 w-7 justify-center rounded-full p-0"
                           title={tr(lang, "Editar", "Edit")}
                         >
                           <Edit2 className="h-3.5 w-3.5" />
@@ -523,7 +521,7 @@ export function TagDatabaseView({
                         <button
                           type="button"
                           onClick={() => setConfirmDelete(r.tag)}
-                          className="hmi-btn hmi-btn-danger h-7 w-7 justify-center p-0"
+                          className="hmi-btn hmi-btn-danger h-7 w-7 justify-center rounded-full p-0"
                           title={tr(lang, "Excluir", "Delete")}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -540,10 +538,10 @@ export function TagDatabaseView({
 
       {/* XLSX Import Mapping Modal */}
       {pendingXlsx && activeMapping && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
-          <div className="hmi-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+          <div className="hmi-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl">
             <div
-              style={{ borderColor: "var(--hmi-border)" }}
+              style={{ borderColor: "var(--hmi-divider)" }}
               className="flex items-center justify-between border-b px-5 py-4"
             >
               <div>
@@ -560,7 +558,7 @@ export function TagDatabaseView({
               <button
                 type="button"
                 onClick={() => void onCancelXlsx()}
-                className="hmi-btn h-8 w-8 justify-center p-0"
+                className="hmi-btn h-8 w-8 justify-center rounded-full p-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -593,22 +591,26 @@ export function TagDatabaseView({
                   <label style={{ color: "var(--hmi-text)" }} className="block font-bold">
                     {tr(lang, "Modo de Importação", "Import Mode")}
                   </label>
-                  <div className="mt-1 grid grid-cols-2 gap-2">
+                  <div className="neu-pill-track mt-1 grid w-full grid-cols-2">
                     <button
                       type="button"
                       onClick={() => setImportMode("Merge")}
-                      className={`hmi-btn justify-center px-3 py-2 text-xs ${
-                        importMode === "Merge" ? "hmi-btn-teal" : ""
-                      }`}
+                      className={
+                        importMode === "Merge"
+                          ? "hmi-btn hmi-btn-teal justify-center px-3 py-1.5 text-xs"
+                          : "neu-pill-item justify-center px-3 py-1.5 text-xs"
+                      }
                     >
                       {tr(lang, "Mesclar (seguro)", "Merge (safe)")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setImportMode("Replace")}
-                      className={`hmi-btn justify-center px-3 py-2 text-xs ${
-                        importMode === "Replace" ? "hmi-btn-danger" : ""
-                      }`}
+                      className={
+                        importMode === "Replace"
+                          ? "hmi-btn hmi-btn-danger justify-center px-3 py-1.5 text-xs"
+                          : "neu-pill-item justify-center px-3 py-1.5 text-xs"
+                      }
                     >
                       {tr(lang, "Substituir base", "Replace DB")}
                     </button>
@@ -663,10 +665,7 @@ export function TagDatabaseView({
 
               {/* Sample Preview */}
               {pendingXlsx.preview.sample_rows.length > 0 && (
-                <div
-                  style={{ borderColor: "var(--hmi-border)" }}
-                  className="overflow-x-auto rounded-lg border"
-                >
+                <div className="hmi-subtle overflow-x-auto">
                   <table className="w-full text-left text-[11px]">
                     <thead style={{ backgroundColor: "var(--hmi-subtle)", color: "var(--hmi-muted)" }}>
                       <tr>
@@ -679,7 +678,7 @@ export function TagDatabaseView({
                     </thead>
                     <tbody>
                       {pendingXlsx.preview.sample_rows.slice(0, 4).map((row, rIdx) => (
-                        <tr key={rIdx} style={{ borderColor: "var(--hmi-border)" }} className="border-t">
+                        <tr key={rIdx} style={{ borderColor: "var(--hmi-divider)" }} className="border-t">
                           {row.slice(0, 7).map((cell, cIdx) => (
                             <td key={cIdx} style={{ color: "var(--hmi-text)" }} className="font-mono-tech px-2.5 py-1.5">
                               {cell}
@@ -694,7 +693,7 @@ export function TagDatabaseView({
             </div>
 
             <div
-              style={{ borderColor: "var(--hmi-border)" }}
+              style={{ borderColor: "var(--hmi-divider)" }}
               className="flex items-center justify-end gap-2 border-t px-5 py-3.5"
             >
               <button
@@ -725,10 +724,10 @@ export function TagDatabaseView({
 
       {/* Manual Add/Edit Tag Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
-          <div className="hmi-panel w-full max-w-lg rounded-2xl shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+          <div className="hmi-panel w-full max-w-lg rounded-3xl">
             <div
-              style={{ borderColor: "var(--hmi-border)" }}
+              style={{ borderColor: "var(--hmi-divider)" }}
               className="flex items-center justify-between border-b px-5 py-4"
             >
               <h2 style={{ color: "var(--hmi-text)" }} className="text-sm font-bold">
@@ -739,7 +738,7 @@ export function TagDatabaseView({
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="hmi-btn h-8 w-8 justify-center p-0"
+                className="hmi-btn h-8 w-8 justify-center rounded-full p-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -753,7 +752,7 @@ export function TagDatabaseView({
                     borderColor: "var(--hmi-danger)",
                     color: "var(--hmi-danger)",
                   }}
-                  className="rounded-lg border px-3 py-2 font-medium"
+                  className="rounded-xl border px-3 py-2 font-medium"
                 >
                   {formErr}
                 </div>
@@ -848,7 +847,7 @@ export function TagDatabaseView({
             </div>
 
             <div
-              style={{ borderColor: "var(--hmi-border)" }}
+              style={{ borderColor: "var(--hmi-divider)" }}
               className="flex items-center justify-end gap-2 border-t px-5 py-3.5"
             >
               <button
@@ -873,8 +872,8 @@ export function TagDatabaseView({
 
       {/* Confirm Delete Dialog */}
       {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
-          <div className="hmi-panel w-full max-w-sm rounded-2xl p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+          <div className="hmi-panel w-full max-w-sm rounded-3xl p-5">
             <h3 style={{ color: "var(--hmi-text)" }} className="text-sm font-bold">
               {tr(lang, "Excluir tag da base?", "Delete tag from database?")}
             </h3>
@@ -885,11 +884,11 @@ export function TagDatabaseView({
                 `Tag ${confirmDelete} will be permanently removed from the local database.`
               )}
             </p>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmDelete(null)}
-                className="hmi-btn h-8 px-3 text-xs"
+                className="hmi-btn h-8 px-3.5 text-xs"
               >
                 {tr(lang, "Cancelar", "Cancel")}
               </button>

@@ -250,20 +250,20 @@ export function ExportStep({
         </div>
       )}
 
-      {/* Left Configuration Rail (1:1 with HMI-Migration-Tool step4_export.png) */}
+      {/* Left Configuration Rail */}
       <aside
         style={{
-          backgroundColor: "var(--hmi-panel)",
-          borderRight: "1px solid var(--hmi-border)",
+          backgroundColor: "var(--hmi-bg)",
+          borderRight: "1px solid var(--hmi-divider)",
         }}
-        className="w-full shrink-0 space-y-4 overflow-y-auto p-4 lg:w-80"
+        className="w-full shrink-0 space-y-5 overflow-y-auto p-5 lg:w-80"
       >
-        <div className="hmi-subtle space-y-3.5 p-4 text-xs">
-          <div style={{ color: "var(--hmi-teal)" }} className="text-[12px] font-bold">
+        <div className="hmi-panel space-y-4 p-5 text-xs">
+          <div style={{ color: "var(--hmi-teal)" }} className="text-[12px] font-extrabold uppercase tracking-wider">
             {tr(lang, "Saída", "Output")}
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="flex items-center gap-1.5 font-semibold">
               <span>{tr(lang, "Escopo de tags", "Tag scope")}</span>
               <span
@@ -277,14 +277,14 @@ export function ExportStep({
                 ?
               </span>
             </div>
-            <label className="flex cursor-pointer items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-2.5">
               <input
                 type="checkbox"
                 checked={acceptedOnly}
                 onChange={(e) => onSetAcceptedOnly(e.target.checked)}
-                className="h-4 w-4 rounded accent-[var(--hmi-teal-btn)]"
+                className="neu-switch"
               />
-              <span>{tr(lang, "Somente tags aceitos", "Accepted tags only")}</span>
+              <span className="font-medium">{tr(lang, "Somente tags aceitos", "Accepted tags only")}</span>
             </label>
           </div>
 
@@ -311,12 +311,12 @@ export function ExportStep({
             </p>
           </div>
 
-          <div className="flex flex-col gap-2 pt-1">
+          <div className="flex flex-col gap-2.5 pt-1">
             <button
               type="button"
               disabled={busy}
               onClick={() => void onLoadSampleDemo()}
-              className="hmi-btn h-8 w-full px-3 text-[11.5px]"
+              className="hmi-btn h-9 w-full px-3 text-[11.5px]"
             >
               <Sparkles style={{ color: "var(--hmi-warning)" }} className="h-3.5 w-3.5" />
               <span>{tr(lang, "Carregar Demo (P-101A)", "Load Demo (P-101A)")}</span>
@@ -324,7 +324,7 @@ export function ExportStep({
             <button
               type="button"
               onClick={() => setShowVlmPanel((v) => !v)}
-              className="hmi-btn h-8 w-full px-3 text-[11.5px]"
+              className={`hmi-btn h-9 w-full px-3 text-[11.5px] ${showVlmPanel ? "hmi-btn-indigo" : ""}`}
             >
               <Settings2 className="h-3.5 w-3.5" />
               <span>{tr(lang, "VLM / PDFium (Opcional)", "VLM / PDFium (Optional)")}</span>
@@ -332,7 +332,7 @@ export function ExportStep({
           </div>
 
           {showVlmPanel && (
-            <div className="space-y-2 border-t border-[var(--hmi-border)] pt-3">
+            <div style={{ borderTop: "1px solid var(--hmi-divider)" }} className="space-y-2.5 pt-3.5">
               <label className="block">
                 <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
                   {tr(lang, "Endpoint VLM (HTTPS ou localhost)", "VLM Endpoint (HTTPS or localhost)")}
@@ -341,7 +341,7 @@ export function ExportStep({
                   type="text"
                   value={vlmEndpoint}
                   onChange={(e) => setVlmEndpoint(e.target.value)}
-                  className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
+                  className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
                 />
               </label>
               <label className="block">
@@ -352,7 +352,7 @@ export function ExportStep({
                   type="text"
                   value={vlmModel}
                   onChange={(e) => setVlmModel(e.target.value)}
-                  className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
+                  className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
                 />
               </label>
               <label className="block">
@@ -364,15 +364,15 @@ export function ExportStep({
                   value={vlmApiKey}
                   onChange={(e) => setVlmApiKey(e.target.value)}
                   placeholder="sk-..."
-                  className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
+                  className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
                 />
               </label>
-              <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px]">
+              <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-[11px]">
                 <input
                   type="checkbox"
                   checked={requireCompleteTiles}
                   onChange={(e) => setRequireCompleteTiles(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-[var(--hmi-teal-btn)]"
+                  className="neu-switch"
                 />
                 <span>
                   {tr(lang, "Bloquear exportação se algum tile VLM falhar", "Block export if any VLM tile fails")}
@@ -387,22 +387,22 @@ export function ExportStep({
                   value={pdfiumDir}
                   onChange={(e) => setPdfiumDir(e.target.value)}
                   placeholder="C:\PID2HMI\"
-                  className="hmi-input mt-1 w-full px-2.5 py-1.5 text-[11.5px]"
+                  className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
                 />
               </label>
             </div>
           )}
         </div>
 
-        {/* Batch / Export Summary Box (matching step4_export.png bottom-left card) */}
+        {/* Batch / Export Summary Recessed Card */}
         <div className="hmi-subtle space-y-2 p-4 text-xs">
           <div
             style={{ color: "var(--hmi-teal)" }}
-            className="text-[10.5px] font-bold uppercase tracking-wider"
+            className="text-[10.5px] font-extrabold uppercase tracking-wider"
           >
             {tr(lang, "RESUMO DA EXPORTAÇÃO", "EXPORT SUMMARY")}
           </div>
-          <div className="font-semibold">
+          <div className="font-bold">
             {exportCount} {tr(lang, "de", "of")} {quality.total}{" "}
             {tr(lang, "tags no escopo", "tags in scope")}
           </div>
@@ -425,13 +425,13 @@ export function ExportStep({
         </div>
       </aside>
 
-      {/* Right Main Export Area (1:1 with HMI-Migration-Tool step4_export.png) */}
+      {/* Right Main Export Area */}
       <div className="flex-1 overflow-y-auto p-6">
-        <div className="mx-auto max-w-4xl space-y-5">
+        <div className="mx-auto max-w-4xl space-y-6">
           {/* Header + Primary Export CTA */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h1 className="text-[22px] font-bold tracking-tight">
+              <h1 className="text-[23px] font-extrabold tracking-tight">
                 {tr(lang, "Pronto para o AVEVA PI Vision", "Ready for AVEVA PI Vision")}
               </h1>
               <p style={{ color: "var(--hmi-muted)" }} className="mt-1 text-[13px]">
@@ -447,7 +447,7 @@ export function ExportStep({
               type="button"
               disabled={busy || !hasExportableContent}
               onClick={handlePrimaryExport}
-              className="hmi-btn hmi-btn-teal h-10 px-5 text-xs"
+              className="hmi-btn hmi-btn-teal h-11 px-6 text-xs"
             >
               <Download className="h-4 w-4" />
               <span>
@@ -458,8 +458,8 @@ export function ExportStep({
             </button>
           </div>
 
-          {/* 4 KPI Summary Cards Row (matching step4_export.png) */}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {/* 4 Extruded Neumorphic KPI Tiles */}
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             <div className="hmi-panel p-4">
               <div
                 style={{ color: "var(--hmi-muted)" }}
@@ -469,7 +469,7 @@ export function ExportStep({
               </div>
               <div
                 style={{ color: "var(--hmi-teal)" }}
-                className="font-mono-tech mt-1.5 text-xl font-bold"
+                className="font-mono-tech mt-1.5 text-2xl font-extrabold"
               >
                 {exportCount}
               </div>
@@ -484,7 +484,7 @@ export function ExportStep({
               </div>
               <div
                 style={{ color: "var(--hmi-teal)" }}
-                className="font-mono-tech mt-1.5 text-xl font-bold"
+                className="font-mono-tech mt-1.5 text-xl font-extrabold"
               >
                 {selectedTarget.includes("3072") ? "3072 × 1806" : "3840 × 2160"}
               </div>
@@ -497,7 +497,7 @@ export function ExportStep({
               >
                 {tr(lang, "ALERTAS QA", "QA ALERTS")}
               </div>
-              <div className="font-mono-tech mt-1.5 flex items-center justify-between text-xl font-bold">
+              <div className="font-mono-tech mt-1.5 flex items-center justify-between text-xl font-extrabold">
                 <span
                   style={{
                     color:
@@ -536,43 +536,42 @@ export function ExportStep({
               </div>
               <div
                 style={{ color: "var(--hmi-teal)" }}
-                className="mt-1.5 truncate text-base font-bold"
+                className="mt-1.5 truncate text-base font-extrabold"
               >
                 {SHORT_FORMAT_LABEL[selectedTarget]}
               </div>
             </div>
           </div>
 
-          {/* Live 6-Stage Async Progress Bar */}
+          {/* Live 6-Stage Async Progress Bar (Neumorphic Recessed Groove) */}
           {progress && (
-            <div className="hmi-panel space-y-2 p-4">
+            <div className="hmi-panel space-y-2.5 p-5">
               <div className="flex items-center justify-between text-xs">
                 <span
                   style={{ color: "var(--hmi-teal)" }}
-                  className="font-mono-tech font-semibold"
+                  className="font-mono-tech font-bold"
                 >
                   [{progress.stage.toUpperCase()}] {progress.message}
                 </span>
-                <span className="font-mono-tech font-bold">{progress.percent}%</span>
+                <span className="font-mono-tech font-extrabold">{progress.percent}%</span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--hmi-subtle)]">
+              <div className="neu-progress-track h-2.5 w-full">
                 <div
                   style={{
                     width: `${Math.min(100, Math.max(4, progress.percent))}%`,
-                    backgroundColor: "var(--hmi-teal-btn)",
                   }}
-                  className="h-full rounded-full transition-all duration-300"
+                  className="neu-progress-fill h-full transition-all duration-300"
                 />
               </div>
             </div>
           )}
 
-          {/* Output Format Cards */}
-          <div className="space-y-2.5">
+          {/* Tactile Soft-3D Output Format Cards */}
+          <div className="space-y-3">
             <div className="flex items-center gap-1.5">
               <span
                 style={{ color: "var(--hmi-teal)" }}
-                className="text-[11px] font-bold uppercase tracking-wider"
+                className="text-[11px] font-extrabold uppercase tracking-wider"
               >
                 {tr(lang, "FORMATO DE SAÍDA (EXCLUSIVO AVEVA PI VISION)", "OUTPUT FORMAT (EXCLUSIVE AVEVA PI VISION)")}
               </span>
@@ -588,7 +587,7 @@ export function ExportStep({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               {targets.map((t) => {
                 const isSelected = t.id === selectedTarget;
                 return (
@@ -596,18 +595,19 @@ export function ExportStep({
                     key={t.id}
                     type="button"
                     onClick={() => setSelectedTarget(t.id)}
-                    style={{
-                      backgroundColor: isSelected ? "var(--hmi-hover)" : "var(--hmi-panel)",
-                      borderColor: isSelected ? "var(--hmi-teal)" : "var(--hmi-border)",
-                    }}
-                    className="flex items-start gap-3 rounded-xl border p-3.5 text-left transition hover:border-[var(--hmi-teal)]"
+                    className={`flex cursor-pointer items-start gap-3.5 p-4 text-left ${
+                      isSelected ? "neu-select-card-active" : "neu-select-card"
+                    }`}
                   >
                     <div
-                      style={{
-                        backgroundColor: isSelected ? "var(--hmi-teal-btn)" : "var(--hmi-subtle)",
-                        color: isSelected ? "#ffffff" : "var(--hmi-muted)",
-                      }}
-                      className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                      style={
+                        isSelected
+                          ? { background: "var(--hmi-teal-grad)", color: "#ffffff" }
+                          : { color: "var(--hmi-muted)" }
+                      }
+                      className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                        isSelected ? "shadow-md" : "neu-icon-orb"
+                      }`}
                     >
                       <FileOutput className="h-4 w-4" />
                     </div>
@@ -628,11 +628,11 @@ export function ExportStep({
             </div>
           </div>
 
-          {/* Package Contents Preview Box (1:1 with step4_export.png "CONTEÚDO DO PACOTE") */}
-          <div className="hmi-panel space-y-2 p-4">
+          {/* Package Contents Preview Recessed Box */}
+          <div className="hmi-subtle space-y-2 p-4">
             <div
               style={{ color: "var(--hmi-teal)" }}
-              className="text-[10.5px] font-bold uppercase tracking-wider"
+              className="text-[10.5px] font-extrabold uppercase tracking-wider"
             >
               {tr(lang, "CONTEÚDO DO PACOTE", "PACKAGE CONTENTS")}
             </div>

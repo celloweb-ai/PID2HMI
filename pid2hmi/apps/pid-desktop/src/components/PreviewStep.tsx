@@ -523,20 +523,20 @@ export function PreviewStep({
   if (!hasAnything) {
     return (
       <div className="flex h-full flex-col items-center justify-center p-8 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-          <Eye className="h-6 w-6" />
+        <div style={{ color: "var(--hmi-teal)" }} className="neu-icon-orb h-16 w-16">
+          <Eye className="h-7 w-7" />
         </div>
-        <h2 style={{ color: "var(--hmi-text)" }} className="mt-4 text-base font-bold">
+        <h2 style={{ color: "var(--hmi-text)" }} className="mt-5 text-base font-bold">
           {tr(lang, "Nenhum arquivo aberto na prévia", "No file loaded in preview")}
         </h2>
-        <p style={{ color: "var(--hmi-muted)" }} className="mt-1 max-w-md text-xs">
+        <p style={{ color: "var(--hmi-muted)" }} className="mt-1.5 max-w-md text-xs leading-relaxed">
           {tr(
             lang,
             "Arraste ou selecione um PDF, DXF, DWG, imagem P&ID, Excel, CSV ou JSON para visualizar o documento com os tags sobrepostos, ou carregue a demonstração P-101A.",
             "Drag or choose a PDF, DXF, DWG, P&ID image, Excel, CSV, or JSON to view the document with overlaid tags, or load the P-101A demo."
           )}
         </p>
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => onNavigate("import")}
@@ -622,35 +622,29 @@ export function PreviewStep({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Toolbar (matching HMI-Migration-Tool step2_crop / step3_review header bar) */}
-      <div
-        style={{
-          backgroundColor: "var(--hmi-panel)",
-          borderBottom: "1px solid var(--hmi-border)",
-        }}
-        className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2"
-      >
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Toolbar */}
+      <div className="neu-bar flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {/* Zoom Controls (- 100% + Ajustar) */}
-          <div className="inline-flex items-center gap-1">
+          <div className="inline-flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.25, Number((z / 1.25).toFixed(2))))}
-              className="hmi-btn h-7 w-7 p-0"
+              className="hmi-btn h-7 w-7 rounded-full p-0"
               title="Zoom -"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
             <span
-              style={{ color: "var(--hmi-muted)" }}
-              className="font-mono-tech min-w-[3rem] text-center text-[11.5px] font-semibold"
+              style={{ color: "var(--hmi-text)" }}
+              className="neu-badge font-mono-tech min-w-[3.4rem] justify-center px-2 py-1 text-[11px] font-bold"
             >
               {Math.round(zoom * 100)}%
             </span>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(8, Number((z * 1.25).toFixed(2))))}
-              className="hmi-btn h-7 w-7 p-0"
+              className="hmi-btn h-7 w-7 rounded-full p-0"
               title="Zoom +"
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -669,10 +663,10 @@ export function PreviewStep({
             </button>
           </div>
 
-          <span style={{ backgroundColor: "var(--hmi-border)" }} className="h-5 w-px" />
+          <span style={{ backgroundColor: "var(--hmi-divider)" }} className="h-5 w-px" />
 
-          {/* View Mode Switcher (Original + Tags / Original Only / Experion 4K / Side-by-Side) */}
-          <div className="inline-flex items-center gap-1 text-[11.5px]">
+          {/* View Mode Switcher (Concave Neumorphic Pill Track) */}
+          <div className="neu-pill-track text-[11.5px]">
             {(
               [
                 ...(hasSource
@@ -688,34 +682,39 @@ export function PreviewStep({
                     >)
                   : []),
               ] as Array<[ViewMode, string]>
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setViewMode(mode)}
-                className={`hmi-btn h-7 px-2.5 text-[11.5px] ${
-                  viewMode === mode
-                    ? mode === "experion4k" || mode === "side_by_side"
-                      ? "hmi-btn-violet"
-                      : "hmi-btn-teal"
-                    : ""
-                }`}
-              >
-                {mode === "side_by_side" && <Columns2 className="h-3.5 w-3.5" />}
-                <span>{label}</span>
-              </button>
-            ))}
+            ).map(([mode, label]) => {
+              const active = viewMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setViewMode(mode)}
+                  className={
+                    active
+                      ? `hmi-btn h-7 px-2.5 text-[11.5px] ${
+                          mode === "experion4k" || mode === "side_by_side"
+                            ? "hmi-btn-violet"
+                            : "hmi-btn-teal"
+                        }`
+                      : "neu-pill-item h-7 px-2.5 text-[11.5px]"
+                  }
+                >
+                  {mode === "side_by_side" && <Columns2 className="h-3.5 w-3.5" />}
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
 
           {/* Experion 4K PI Vision Audit & Overlay Controls */}
           {isExperionMode && (
             <>
-              <label className="hmi-btn h-7 cursor-pointer px-2.5 text-[11px]">
+              <label className="neu-badge cursor-pointer px-2.5 py-1 text-[11px] font-semibold">
                 <input
                   type="checkbox"
                   checked={acceptedOnly}
                   onChange={(e) => onSetAcceptedOnly(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-[var(--hmi-teal-btn)]"
+                  className="neu-switch scale-75"
                 />
                 <span>{tr(lang, "Somente aceitos", "Accepted only")}</span>
               </label>
@@ -769,7 +768,7 @@ export function PreviewStep({
                       color: hasOverlaps ? "var(--hmi-warning)" : "var(--hmi-emerald)",
                       borderColor: hasOverlaps ? "var(--hmi-warning)" : "var(--hmi-emerald)",
                     }}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 font-mono-tech text-[11px] font-bold ${
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 font-mono-tech text-[11px] font-bold ${
                       hasOverlaps ? "cursor-pointer" : "cursor-default"
                     }`}
                   >
@@ -798,7 +797,7 @@ export function PreviewStep({
                             .map((v) => `[${v.kind}] ${v.message}`)
                             .join(" | ")
                     }
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border px-2 font-mono-tech text-[11px] font-bold"
+                    className="inline-flex h-7 items-center gap-1 rounded-full border px-2.5 font-mono-tech text-[11px] font-bold"
                   >
                     {experionPreview.qa_report.passed
                       ? tr(
@@ -837,7 +836,7 @@ export function PreviewStep({
           {showSourceLayer && (
             <label
               style={{ color: "var(--hmi-muted)" }}
-              className="hidden items-center gap-1.5 text-[11px] xl:inline-flex"
+              className="hidden items-center gap-2 text-[11px] font-semibold xl:inline-flex"
             >
               <span>{tr(lang, "Fundo", "Backdrop")}</span>
               <input
@@ -846,7 +845,7 @@ export function PreviewStep({
                 max={100}
                 value={Math.round(backdropOpacity * 100)}
                 onChange={(e) => setBackdropOpacity(Number(e.target.value) / 100)}
-                className="w-20 accent-[var(--hmi-teal-btn)]"
+                className="neu-range w-24"
               />
             </label>
           )}
@@ -855,23 +854,23 @@ export function PreviewStep({
           {showSourceLayer &&
             sourcePreview.kind === "pdf_document" &&
             sourcePreview.page_count > 1 && (
-              <div className="inline-flex items-center gap-1 text-[11px]">
+              <div className="inline-flex items-center gap-1.5 text-[11px]">
                 <button
                   type="button"
                   disabled={pdfPage <= 1}
                   onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
-                  className="hmi-btn h-7 w-7 p-0"
+                  className="hmi-btn h-7 w-7 rounded-full p-0"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
-                <span className="font-mono-tech px-1 font-semibold">
+                <span className="neu-badge font-mono-tech px-2.5 py-0.5 font-semibold">
                   {tr(lang, "Pág.", "Page")} {pdfPage}/{sourcePreview.page_count}
                 </span>
                 <button
                   type="button"
                   disabled={pdfPage >= sourcePreview.page_count}
                   onClick={() => setPdfPage((p) => Math.min(sourcePreview.page_count, p + 1))}
-                  className="hmi-btn h-7 w-7 p-0"
+                  className="hmi-btn h-7 w-7 rounded-full p-0"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
@@ -905,12 +904,8 @@ export function PreviewStep({
 
           {showSourceLayer && sourceBadge && (
             <span
-              style={{
-                backgroundColor: "var(--hmi-subtle)",
-                color: "var(--hmi-muted)",
-                borderColor: "var(--hmi-border)",
-              }}
-              className="hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono-tech text-[11px] lg:inline-flex"
+              style={{ color: "var(--hmi-muted)" }}
+              className="neu-badge hidden px-3 py-1 font-mono-tech text-[11px] lg:inline-flex"
             >
               <sourceBadge.icon style={{ color: "var(--hmi-teal)" }} className="h-3.5 w-3.5" />
               <span className="max-w-52 truncate">{sourceBadge.label}</span>
@@ -924,7 +919,7 @@ export function PreviewStep({
         <div
           style={{
             backgroundColor: "var(--hmi-teal-soft)",
-            borderBottom: "1px solid var(--hmi-border)",
+            borderBottom: "1px solid var(--hmi-divider)",
           }}
           className="flex items-center justify-between gap-3 px-4 py-1.5 text-xs"
         >
@@ -953,10 +948,10 @@ export function PreviewStep({
       {isExperionMode && showOverlayTable && experionPreview && (
         <div
           style={{
-            backgroundColor: "var(--hmi-panel)",
-            borderBottom: "1px solid var(--hmi-border)",
+            backgroundColor: "var(--hmi-bg)",
+            borderBottom: "1px solid var(--hmi-divider)",
           }}
-          className="px-4 py-2.5 text-xs"
+          className="px-4 py-3 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -972,7 +967,7 @@ export function PreviewStep({
               <button
                 type="button"
                 onClick={() => copyOverlayMap("csv")}
-                className="hmi-btn h-6 px-2 text-[10.5px]"
+                className="hmi-btn h-6.5 px-2.5 text-[10.5px]"
               >
                 <Copy className="h-3 w-3" />
                 <span>CSV</span>
@@ -980,7 +975,7 @@ export function PreviewStep({
               <button
                 type="button"
                 onClick={() => copyOverlayMap("json")}
-                className="hmi-btn h-6 px-2 text-[10.5px]"
+                className="hmi-btn h-6.5 px-2.5 text-[10.5px]"
               >
                 <Copy className="h-3 w-3" />
                 <span>JSON</span>
@@ -988,29 +983,29 @@ export function PreviewStep({
               <button
                 type="button"
                 onClick={() => setShowOverlayTable(false)}
-                className="hmi-btn h-6 w-6 justify-center p-0"
+                className="hmi-btn h-6.5 w-6.5 justify-center rounded-full p-0"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
-          <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-[var(--hmi-border)]">
+          <div className="hmi-subtle mt-2 max-h-40 overflow-y-auto">
             <table className="w-full border-collapse text-left font-mono-tech text-[11px]">
               <thead style={{ backgroundColor: "var(--hmi-subtle)", color: "var(--hmi-muted)" }}>
                 <tr>
-                  <th className="px-2.5 py-1">Tag</th>
-                  <th className="px-2 py-1">{tr(lang, "Tipo", "Kind")}</th>
-                  <th className="px-2 py-1">{tr(lang, "Unidade", "Unit")}</th>
-                  <th className="px-2 py-1">PI Vision X, Y (px)</th>
-                  <th className="px-2 py-1">W × H (px)</th>
-                  <th className="px-2 py-1">{tr(lang, "Alarmes", "Alarms")}</th>
+                  <th className="px-2.5 py-1.5">Tag</th>
+                  <th className="px-2 py-1.5">{tr(lang, "Tipo", "Kind")}</th>
+                  <th className="px-2 py-1.5">{tr(lang, "Unidade", "Unit")}</th>
+                  <th className="px-2 py-1.5">PI Vision X, Y (px)</th>
+                  <th className="px-2 py-1.5">W × H (px)</th>
+                  <th className="px-2 py-1.5">{tr(lang, "Alarmes", "Alarms")}</th>
                 </tr>
               </thead>
               <tbody>
                 {experionPreview.overlay_manifest.overlays.map((ov, idx) => (
                   <tr
                     key={`${ov.tag}-${ov.kind}-${idx}`}
-                    style={{ borderTop: "1px solid var(--hmi-border)" }}
+                    style={{ borderTop: "1px solid var(--hmi-divider)" }}
                   >
                     <td className="px-2.5 py-1 font-semibold">{ov.tag}</td>
                     <td style={{ color: "var(--hmi-muted)" }} className="px-2 py-1">
@@ -1057,7 +1052,7 @@ export function PreviewStep({
             <button
               type="button"
               onClick={() => setShowOverlapDetails(false)}
-              className="rounded p-0.5 hover:bg-black/10"
+              className="rounded-full p-0.5 hover:bg-black/10"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1070,7 +1065,7 @@ export function PreviewStep({
                   backgroundColor: "var(--hmi-panel)",
                   borderColor: "var(--hmi-warning)",
                 }}
-                className="rounded border px-2 py-0.5"
+                className="rounded-full border px-2.5 py-0.5"
               >
                 {ov.a_id} ∩ {ov.b_id} ({Math.round(ov.area_px2)} px²)
               </span>
@@ -1084,7 +1079,7 @@ export function PreviewStep({
         <div
           style={{
             backgroundColor: "var(--hmi-subtle)",
-            borderBottom: "1px solid var(--hmi-border)",
+            borderBottom: "1px solid var(--hmi-divider)",
           }}
           className="flex flex-wrap items-center gap-1.5 px-4 py-1.5 text-[11px]"
         >
@@ -1096,7 +1091,7 @@ export function PreviewStep({
                 key={layer}
                 type="button"
                 onClick={() => toggleLayer(layer)}
-                className={`hmi-btn h-6 px-2 text-[11px] ${hidden ? "line-through opacity-55" : ""}`}
+                className={`hmi-btn h-6 px-2.5 text-[11px] ${hidden ? "line-through opacity-55" : ""}`}
               >
                 {layer}
               </button>
@@ -1168,7 +1163,7 @@ export function PreviewStep({
             <button
               type="button"
               onClick={() => setDismissDiagBanner(true)}
-              className="rounded p-1 hover:bg-black/10"
+              className="rounded-full p-1 hover:bg-black/10"
               title={tr(lang, "Fechar aviso", "Dismiss notice")}
             >
               <X className="h-3.5 w-3.5" />
@@ -1177,7 +1172,7 @@ export function PreviewStep({
         </div>
       )}
 
-      {/* Interactive Document + Overlay Viewport (exact HMI-Migration-Tool --hmi-canvas backdrop) */}
+      {/* Interactive Document + Overlay Viewport */}
       <div
         ref={viewportRef}
         onMouseDown={handleMouseDown}
@@ -1186,7 +1181,7 @@ export function PreviewStep({
         onMouseLeave={handleMouseUp}
         style={{ backgroundColor: "var(--hmi-canvas)" }}
         className={`relative flex flex-1 items-center justify-center overflow-hidden select-none ${
-          isSideBySide ? "grid grid-cols-1 gap-3 p-3 lg:grid-cols-2" : ""
+          isSideBySide ? "grid grid-cols-1 gap-4 p-4 lg:grid-cols-2" : ""
         } ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
       >
         {/* Left/Single Pane: Original P&ID Source + Interactive Instrument Overlay */}
@@ -1194,23 +1189,22 @@ export function PreviewStep({
           <div
             className={
               isSideBySide
-                ? "relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--hmi-border)] bg-black/15"
+                ? "hmi-panel relative flex h-full w-full flex-col overflow-hidden"
                 : "contents"
             }
           >
             {isSideBySide && (
               <div
                 style={{
-                  backgroundColor: "var(--hmi-panel)",
-                  borderBottom: "1px solid var(--hmi-border)",
+                  borderBottom: "1px solid var(--hmi-divider)",
                 }}
-                className="z-10 flex shrink-0 items-center justify-between px-3 py-1.5 text-[11px] font-bold"
+                className="z-10 flex shrink-0 items-center justify-between px-4 py-2 text-[11px] font-bold"
               >
                 <span style={{ color: "var(--hmi-teal)" }}>
                   {tr(lang, "P&ID Original", "Original P&ID")}
                   {sourceBadge ? ` · ${sourceBadge.label}` : ""}
                 </span>
-                <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech">
+                <span style={{ color: "var(--hmi-muted)" }} className="neu-badge font-mono-tech px-2 py-0.5 text-[10px]">
                   {visibleItems.length} {tr(lang, "tag(s)", "tag(s)")}
                 </span>
               </div>
@@ -1218,7 +1212,7 @@ export function PreviewStep({
             <div
               className={
                 isSideBySide
-                  ? "relative flex flex-1 items-center justify-center overflow-hidden p-2"
+                  ? "relative flex flex-1 items-center justify-center overflow-hidden p-2.5"
                   : "contents"
               }
             >
@@ -1511,23 +1505,22 @@ export function PreviewStep({
           <div
             className={
               isSideBySide
-                ? "relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-[var(--hmi-border)] bg-black/15"
+                ? "hmi-panel relative flex h-full w-full flex-col overflow-hidden"
                 : "contents"
             }
           >
             {isSideBySide && (
               <div
                 style={{
-                  backgroundColor: "var(--hmi-panel)",
-                  borderBottom: "1px solid var(--hmi-border)",
+                  borderBottom: "1px solid var(--hmi-divider)",
                 }}
-                className="z-10 flex shrink-0 items-center justify-between px-3 py-1.5 text-[11px] font-bold"
+                className="z-10 flex shrink-0 items-center justify-between px-4 py-2 text-[11px] font-bold"
               >
                 <span style={{ color: "var(--hmi-violet)" }}>
                   {tr(lang, "Experion PKS 4K / PI Vision", "Experion PKS 4K / PI Vision")}
                 </span>
                 {experionPreview && (
-                  <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech">
+                  <span style={{ color: "var(--hmi-muted)" }} className="neu-badge font-mono-tech px-2 py-0.5 text-[10px]">
                     {experionPreview.overlay_manifest.overlays.length}{" "}
                     {tr(lang, "boxes", "boxes")}
                   </span>
@@ -1537,7 +1530,7 @@ export function PreviewStep({
             <div
               className={
                 isSideBySide
-                  ? "relative flex flex-1 items-center justify-center overflow-hidden p-2"
+                  ? "relative flex flex-1 items-center justify-center overflow-hidden p-2.5"
                   : "contents"
               }
             >
@@ -1619,21 +1612,21 @@ export function PreviewStep({
         {/* PDF Loading / Error Status */}
         {showSourceLayer && pdfRendering && (
           <div
-            style={{ backgroundColor: "var(--hmi-header-top)", color: "var(--hmi-teal)" }}
-            className="pointer-events-none absolute top-4 right-4 rounded-lg px-3 py-1.5 text-xs font-semibold shadow"
+            style={{ color: "var(--hmi-teal)" }}
+            className="hmi-panel pointer-events-none absolute top-4 right-4 px-3.5 py-1.5 text-xs font-semibold"
           >
             {tr(lang, "Renderizando PDF…", "Rendering PDF…")}
           </div>
         )}
         {showSourceLayer && pdfError && (
-          <div className="absolute top-4 right-4 max-w-sm rounded-lg border border-red-500/40 bg-red-950/90 px-3 py-2 text-xs text-red-100 shadow">
+          <div className="absolute top-4 right-4 max-w-sm rounded-xl border border-red-500/40 bg-red-950/90 px-3 py-2 text-xs text-red-100 shadow">
             {pdfError}
           </div>
         )}
 
         {/* Legend Pill */}
         {showOverlayLayer && !isSideBySide && preview.items.length > 0 && (
-          <div className="hmi-panel pointer-events-none absolute left-4 top-4 flex items-center gap-3 px-3 py-1.5 text-[11px] shadow-xs">
+          <div className="hmi-panel pointer-events-none absolute left-4 top-4 flex items-center gap-3 px-3.5 py-1.5 text-[11px] font-semibold">
             <span className="flex items-center gap-1.5">
               <span
                 style={{ backgroundColor: "var(--hmi-emerald)" }}
@@ -1660,13 +1653,13 @@ export function PreviewStep({
 
         {/* Floating Selection Inspector (only in Original + Tags / Source view) */}
         {!isExperionMode && selected && selectedIndex !== null && (
-          <div className="hmi-panel absolute bottom-4 left-4 right-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3 shadow-lg">
-            <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="hmi-panel absolute bottom-4 left-4 right-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <span className="font-mono-tech text-sm font-bold">{selected.tag}</span>
               {selected.function && (
                 <span
                   style={{ backgroundColor: "var(--hmi-teal-soft)", color: "var(--hmi-teal)" }}
-                  className="font-mono-tech rounded px-2 py-0.5 font-semibold"
+                  className="font-mono-tech rounded-full px-2.5 py-0.5 font-semibold"
                 >
                   → {selected.function}
                 </span>
@@ -1674,7 +1667,7 @@ export function PreviewStep({
               {selected.unit && (
                 <span
                   style={{ backgroundColor: "var(--hmi-success-bg)", color: "var(--hmi-emerald)" }}
-                  className="font-mono-tech rounded px-2 py-0.5 font-semibold"
+                  className="font-mono-tech rounded-full px-2.5 py-0.5 font-semibold"
                 >
                   {selected.unit}
                 </span>

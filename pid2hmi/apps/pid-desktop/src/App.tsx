@@ -91,7 +91,13 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
 export function App() {
   const [nav, setNav] = useState<ActiveNav>("import");
   const [lang, setLang] = useState<Lang>("pt");
-  const [dark, setDark] = useState(true);
+  const [dark, setDark] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("pid2hmi-theme") === "dark";
+    } catch {
+      return false;
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -122,6 +128,11 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    try {
+      window.localStorage.setItem("pid2hmi-theme", dark ? "dark" : "light");
+    } catch {
+      // ignore storage restrictions
+    }
   }, [dark]);
 
   // F1 shortcut opens Help modal (matching HMI-Migration-Tool)

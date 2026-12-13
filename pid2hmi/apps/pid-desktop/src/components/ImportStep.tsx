@@ -46,13 +46,13 @@ export function ImportStep({
   const hasLoaded = quality.total > 0 || snapshot.has_experion_model || snapshot.preview.has_source_preview;
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col space-y-5 px-6 py-6">
-      {/* Exact HMI-Migration-Tool Step 1 Title & Subtitle */}
+    <div className="mx-auto flex max-w-6xl flex-col space-y-6 px-6 py-7">
+      {/* Step 1 Title & Subtitle */}
       <div>
-        <h1 className="text-[22px] font-bold tracking-tight">
+        <h1 className="text-[23px] font-extrabold tracking-tight">
           {tr(lang, "Seus P&IDs, em um só lugar", "Your P&IDs, all in one place")}
         </h1>
-        <p style={{ color: "var(--hmi-muted)" }} className="mt-1 text-[13px]">
+        <p style={{ color: "var(--hmi-muted)" }} className="mt-1 text-[13px] leading-relaxed">
           {tr(
             lang,
             "PDF vetorial ou escaneado, DXF, DWG, imagens, planilhas Excel (.xlsx), registro HMI (.csv) e modelos/catálogos (.json). Os originais são preservados.",
@@ -61,34 +61,34 @@ export function ImportStep({
         </p>
       </div>
 
-      {/* Exact HMI-Migration-Tool Horizontal Action Bar */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Tactile Soft-3D Action Bar */}
+      <div className="flex flex-wrap items-center gap-2.5">
         <button
           type="button"
           disabled={busy}
           onClick={onPickAny}
-          className="hmi-btn hmi-btn-indigo h-9 px-4 text-xs"
+          className="hmi-btn hmi-btn-indigo h-10 px-5 text-xs"
         >
           <FilePlus2 className="h-4 w-4" />
-          <span>{tr(lang, "+ Abrir P&ID / Arquivo", "+ Open P&ID / File")}</span>
+          <span>{tr(lang, "Abrir P&ID / Arquivo", "Open P&ID / File")}</span>
         </button>
 
         <button
           type="button"
           disabled={busy}
           onClick={() => void onLoadSampleDemo()}
-          className="hmi-btn hmi-btn-teal h-9 px-4 text-xs"
+          className="hmi-btn hmi-btn-teal h-10 px-5 text-xs"
         >
           <Sparkles className="h-4 w-4" />
-          <span>{tr(lang, "+ Carregar Demo (P-101A)", "+ Load Demo (P-101A)")}</span>
+          <span>{tr(lang, "Carregar Demo (P-101A)", "Load Demo (P-101A)")}</span>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate("tags")}
-          className="hmi-btn h-9 px-3.5 text-xs"
+          className="hmi-btn h-10 px-4 text-xs"
         >
-          <Database className="h-3.5 w-3.5" />
+          <Database className="h-3.5 w-3.5" style={{ color: "var(--hmi-teal)" }} />
           <span>
             {tr(lang, "Base Excel", "Excel DB")} ({snapshot.tag_db_count})
           </span>
@@ -98,7 +98,7 @@ export function ImportStep({
           type="button"
           disabled={busy || !snapshot.can_undo}
           onClick={onUndo}
-          className="hmi-btn h-9 px-3.5 text-xs"
+          className="hmi-btn h-10 px-4 text-xs"
         >
           <Undo2 className="h-3.5 w-3.5" />
           <span>{tr(lang, "Desfazer", "Undo")}</span>
@@ -107,7 +107,7 @@ export function ImportStep({
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
-          className="hmi-btn h-9 px-3.5 text-xs"
+          className={`hmi-btn h-10 px-4 text-xs ${showAdvanced ? "hmi-btn-indigo" : ""}`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           <span>{tr(lang, "Preferências", "Preferences")}</span>
@@ -115,10 +115,10 @@ export function ImportStep({
         </button>
       </div>
 
-      {/* Collapsible Import Preferences Panel */}
+      {/* Collapsible Neumorphic Preferences Drawer with Tactile Switches */}
       {showAdvanced && (
-        <div className="hmi-subtle grid grid-cols-1 gap-3 p-4 text-xs md:grid-cols-2">
-          <label className="flex cursor-pointer items-center gap-2.5">
+        <div className="hmi-panel grid grid-cols-1 gap-4 p-5 text-xs md:grid-cols-2">
+          <label className="flex cursor-pointer items-center gap-3">
             <input
               type="checkbox"
               checked={snapshot.auto_assign_on_import}
@@ -130,9 +130,9 @@ export function ImportStep({
                   snapshot.expand_registry_multiple
                 )
               }
-              className="h-4 w-4 rounded accent-[var(--hmi-teal-btn)]"
+              className="neu-switch"
             />
-            <span>
+            <span className="font-medium">
               {tr(
                 lang,
                 "Atribuir função HMI e unidade automaticamente ao importar",
@@ -141,7 +141,7 @@ export function ImportStep({
             </span>
           </label>
 
-          <label className="flex cursor-pointer items-center gap-2.5">
+          <label className="flex cursor-pointer items-center gap-3">
             <input
               type="checkbox"
               checked={snapshot.allow_isa_heuristic}
@@ -154,9 +154,9 @@ export function ImportStep({
                   snapshot.expand_registry_multiple
                 )
               }
-              className="h-4 w-4 rounded accent-[var(--hmi-teal-btn)] disabled:opacity-40"
+              className="neu-switch"
             />
-            <span>
+            <span className="font-medium">
               {tr(
                 lang,
                 "Usar heurística ISA-5.1 (PIT→PI, TIT→TI, FIT→FI, LIT→LI)",
@@ -165,7 +165,7 @@ export function ImportStep({
             </span>
           </label>
 
-          <label className="flex cursor-pointer items-center gap-2.5">
+          <label className="flex cursor-pointer items-center gap-3">
             <input
               type="checkbox"
               checked={snapshot.auto_accept_resolved}
@@ -178,9 +178,9 @@ export function ImportStep({
                   snapshot.expand_registry_multiple
                 )
               }
-              className="h-4 w-4 rounded accent-[var(--hmi-teal-btn)] disabled:opacity-40"
+              className="neu-switch"
             />
-            <span>
+            <span className="font-medium">
               {tr(
                 lang,
                 "Marcar tags resolvidos automaticamente como Prontos",
@@ -189,7 +189,7 @@ export function ImportStep({
             </span>
           </label>
 
-          <label className="flex cursor-pointer items-center gap-2.5">
+          <label className="flex cursor-pointer items-center gap-3">
             <input
               type="checkbox"
               checked={snapshot.expand_registry_multiple}
@@ -202,9 +202,9 @@ export function ImportStep({
                   e.target.checked
                 )
               }
-              className="h-4 w-4 rounded accent-[var(--hmi-teal-btn)] disabled:opacity-40"
+              className="neu-switch"
             />
-            <span>
+            <span className="font-medium">
               {tr(
                 lang,
                 "Expandir múltiplos pares função/unidade do Registro CSV",
@@ -215,9 +215,9 @@ export function ImportStep({
         </div>
       )}
 
-      {/* Main Workspace Dropzone + Active Project Card */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Dropzone */}
+      {/* Sculpted Concave Dropzone + Extruded Active Workspace Card */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Concave Neumorphic Dropzone Cradle */}
         <div
           onClick={() => !busy && onPickAny()}
           role="button"
@@ -225,25 +225,18 @@ export function ImportStep({
           onKeyDown={(e) => {
             if ((e.key === "Enter" || e.key === " ") && !busy) onPickAny();
           }}
-          style={{
-            backgroundColor: dragOver ? "var(--hmi-hover)" : "var(--hmi-panel)",
-            borderColor: dragOver ? "var(--hmi-teal)" : "var(--hmi-border)",
-          }}
-          className={`group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-8 py-12 text-center transition hover:border-[var(--hmi-teal)] ${
-            hasLoaded ? "lg:col-span-7" : "lg:col-span-12"
-          }`}
+          className={`neu-dropzone group flex cursor-pointer flex-col items-center justify-center px-8 py-14 text-center ${
+            dragOver ? "neu-dropzone-active" : ""
+          } ${hasLoaded ? "lg:col-span-7" : "lg:col-span-12"}`}
         >
           <div
-            style={{
-              backgroundColor: "var(--hmi-teal-soft)",
-              color: "var(--hmi-teal)",
-            }}
-            className="flex h-14 w-14 items-center justify-center rounded-xl transition group-hover:scale-105"
+            style={{ color: "var(--hmi-teal)" }}
+            className="neu-icon-orb flex h-16 w-16 items-center justify-center transition group-hover:scale-105"
           >
             <UploadCloud className="h-7 w-7" />
           </div>
 
-          <h2 className="mt-4 text-[15px] font-bold">
+          <h2 className="mt-5 text-[16px] font-bold tracking-tight">
             {dragOver
               ? tr(lang, "Solte para processar imediatamente", "Drop to process immediately")
               : tr(
@@ -253,7 +246,7 @@ export function ImportStep({
                 )}
           </h2>
 
-          <p style={{ color: "var(--hmi-muted)" }} className="mt-1.5 max-w-lg text-xs">
+          <p style={{ color: "var(--hmi-muted)" }} className="mt-2 max-w-lg text-xs leading-relaxed">
             {tr(
               lang,
               "Aceita PDF, DXF, DWG, imagem escaneada (PNG/JPG/TIFF/BMP/WebP), planilha Excel (.xlsx), registro HMI (.csv) e catálogo/modelo (.json). Saídas exclusivas AVEVA PI Vision em SVG, PNG e JPG.",
@@ -261,37 +254,28 @@ export function ImportStep({
             )}
           </p>
 
-          <div
-            style={{ color: "var(--hmi-muted)" }}
-            className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[11.5px]"
-          >
-            <span className="inline-flex items-center gap-1.5">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 text-[11px]">
+            <span className="neu-badge px-3 py-1 font-semibold" style={{ color: "var(--hmi-muted)" }}>
               <CheckCircle2 style={{ color: "var(--hmi-emerald)" }} className="h-3.5 w-3.5" />
               {tr(lang, "ISA-5.1 + Experion PKS", "ISA-5.1 + Experion PKS")}
             </span>
-            <span className="inline-flex items-center gap-1.5">
+            <span className="neu-badge px-3 py-1 font-semibold" style={{ color: "var(--hmi-muted)" }}>
               <CheckCircle2 style={{ color: "var(--hmi-emerald)" }} className="h-3.5 w-3.5" />
               {snapshot.catalog.units.length} {tr(lang, "unidades embutidas", "built-in units")}
             </span>
-            <span className="inline-flex items-center gap-1.5">
+            <span className="neu-badge px-3 py-1 font-semibold" style={{ color: "var(--hmi-muted)" }}>
               <CheckCircle2 style={{ color: "var(--hmi-emerald)" }} className="h-3.5 w-3.5" />
               {tr(lang, "SVG ≤ 2 MB · PNG · JPG", "SVG ≤ 2 MB · PNG · JPG")}
             </span>
           </div>
         </div>
 
-        {/* Selected Active Document Card (matching step1_select.png teal-bordered card!) */}
+        {/* Extruded Active Workspace Card */}
         {hasLoaded && (
-          <div
-            style={{
-              backgroundColor: "var(--hmi-panel)",
-              border: "2px solid var(--hmi-teal)",
-            }}
-            className="relative flex flex-col justify-between rounded-xl p-5 lg:col-span-5"
-          >
+          <div className="hmi-panel relative flex flex-col justify-between p-6 lg:col-span-5">
             <span
-              style={{ backgroundColor: "var(--hmi-teal-btn)" }}
-              className="absolute right-3.5 top-3.5 flex h-6 w-6 items-center justify-center rounded-full text-white"
+              style={{ background: "var(--hmi-teal-grad)" }}
+              className="absolute right-5 top-5 flex h-8 w-8 items-center justify-center rounded-full text-white shadow-md"
               title={tr(lang, "Projeto carregado", "Project loaded")}
             >
               <CheckCircle2 className="h-4 w-4" />
@@ -300,11 +284,11 @@ export function ImportStep({
             <div>
               <div
                 style={{ color: "var(--hmi-teal)" }}
-                className="text-[11px] font-bold uppercase tracking-wider"
+                className="text-[11px] font-extrabold uppercase tracking-wider"
               >
                 {tr(lang, "Tela ativa no workspace", "Active workspace display")}
               </div>
-              <div className="mt-1 pr-8 text-base font-bold">
+              <div className="mt-1.5 pr-10 text-base font-extrabold tracking-tight">
                 {snapshot.project.name || tr(lang, "Projeto sem nome", "Untitled project")}
               </div>
               <div style={{ color: "var(--hmi-muted)" }} className="mt-1 text-xs">
@@ -313,31 +297,31 @@ export function ImportStep({
                   : `${tr(lang, "Origem", "Source")}: ${snapshot.preview.source_kind.toUpperCase()}`}
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-2">
-                <div className="hmi-subtle p-2.5 text-center">
-                  <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-semibold uppercase">
+              <div className="mt-5 grid grid-cols-3 gap-3">
+                <div className="hmi-subtle p-3 text-center">
+                  <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
                     {tr(lang, "Total", "Total")}
                   </div>
-                  <div className="font-mono-tech mt-0.5 text-lg font-bold">{quality.total}</div>
+                  <div className="font-mono-tech mt-1 text-lg font-extrabold">{quality.total}</div>
                 </div>
-                <div className="hmi-subtle p-2.5 text-center">
-                  <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-semibold uppercase">
+                <div className="hmi-subtle p-3 text-center">
+                  <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
                     {tr(lang, "Prontos", "Ready")}
                   </div>
                   <div
                     style={{ color: "var(--hmi-emerald)" }}
-                    className="font-mono-tech mt-0.5 text-lg font-bold"
+                    className="font-mono-tech mt-1 text-lg font-extrabold"
                   >
                     {quality.accepted}
                   </div>
                 </div>
-                <div className="hmi-subtle p-2.5 text-center">
-                  <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-semibold uppercase">
+                <div className="hmi-subtle p-3 text-center">
+                  <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
                     {tr(lang, "Revisar", "Review")}
                   </div>
                   <div
                     style={{ color: quality.pending > 0 ? "var(--hmi-warning)" : "var(--hmi-teal)" }}
-                    className="font-mono-tech mt-0.5 text-lg font-bold"
+                    className="font-mono-tech mt-1 text-lg font-extrabold"
                   >
                     {quality.pending}
                   </div>
@@ -345,18 +329,18 @@ export function ImportStep({
               </div>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-2">
+            <div className="mt-6 flex flex-wrap gap-2.5">
               <button
                 type="button"
                 onClick={() => onNavigate("review")}
-                className="hmi-btn hmi-btn-indigo h-8 flex-1 px-3 text-xs"
+                className="hmi-btn hmi-btn-indigo h-9 flex-1 px-3.5 text-xs"
               >
                 {tr(lang, "2. Revisar tags", "2. Review tags")}
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate("preview")}
-                className="hmi-btn hmi-btn-violet h-8 flex-1 px-3 text-xs"
+                className="hmi-btn hmi-btn-violet h-9 flex-1 px-3.5 text-xs"
               >
                 {tr(lang, "3. Prévia 4K", "3. 4K Preview")}
               </button>

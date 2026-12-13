@@ -3,38 +3,72 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  /* HMI-Migration-Tool Exact Light Palette (src/preferences.rs) */
+  /* =========================================================================
+   * PID2HMI — Industrial Neumorphism (Soft UI) Design System
+   * Light Theme: Cool Alabaster / Clay Soft 3D with opposing directional shadows
+   * Note: Exported Experion PKS / AVEVA PI Vision 4K canvases preserve exact
+   * ASM Silver (#C0C0C0) & empty PV slots (#F2F4F6) independently of shell theme.
+   * ========================================================================= */
   :root {
-    --hmi-header-top: #0e2631;
-    --hmi-bg: #f2f6fa;
-    --hmi-panel: #ffffff;
-    --hmi-canvas: #e6edf3;
-    --hmi-subtle: #ebf2f7;
-    --hmi-inactive: #eef4f8;
-    --hmi-hover: #d2edef;
-    --hmi-active: #bae2e5;
-    --hmi-border: #cedbe5;
-    --hmi-input-bg: #fcfdff;
-    --hmi-text: #122830;
-    --hmi-muted: #586c78;
+    --hmi-header-top: #e3eaf2;
+    --hmi-bg: #e6edf5;
+    --hmi-panel: #e6edf5;
+    --hmi-canvas: #dce5ef;
+    --hmi-subtle: #e0e8f1;
+    --hmi-inactive: #e6edf5;
+    --hmi-hover: #edf2f8;
+    --hmi-active: #dae3ee;
+    --hmi-border: rgba(255, 255, 255, 0.65);
+    --hmi-divider: rgba(153, 173, 195, 0.34);
+    --hmi-input-bg: #e0e8f1;
+    --hmi-text: #162a39;
+    --hmi-muted: #556c7e;
 
-    --hmi-teal: #0b7f8a;
-    --hmi-teal-btn: #0b7f8a;
-    --hmi-teal-soft: rgba(11, 127, 138, 0.14);
-    --hmi-indigo: #3b5bdb;
-    --hmi-indigo-btn: #3b5bdb;
-    --hmi-indigo-soft: rgba(59, 91, 219, 0.14);
-    --hmi-violet: #7c3aed;
-    --hmi-violet-btn: #7c3aed;
-    --hmi-violet-soft: rgba(124, 58, 237, 0.14);
-    --hmi-emerald: #0e9f6e;
-    --hmi-emerald-btn: #0e9f6e;
-    --hmi-emerald-soft: rgba(14, 159, 110, 0.14);
-    --hmi-warning: #b45309;
+    /* Sculptural surface gradients */
+    --neu-surface-flat: #e6edf5;
+    --neu-surface-convex: linear-gradient(145deg, #eef3fa, #dce4ee);
+    --neu-surface-concave: linear-gradient(145deg, #d9e2ec, #eef3fa);
+
+    /* Dual opposing directional shadows (Light source top-left) */
+    --neu-shadow-xs: 3px 3px 6px #c6d1de, -3px -3px 6px #ffffff;
+    --neu-shadow-sm: 5px 5px 10px #c4cfdd, -5px -5px 10px #ffffff;
+    --neu-shadow-md: 8px 8px 17px #c0ccdb, -8px -8px 17px #ffffff;
+    --neu-shadow-lg: 14px 14px 28px #b9c6d6, -14px -14px 28px #ffffff;
+    --neu-inset-xs: inset 2px 2px 5px #c5d0de, inset -2px -2px 5px #ffffff;
+    --neu-inset-sm: inset 4px 4px 8px #c2cddb, inset -4px -4px 8px #ffffff;
+    --neu-inset-md: inset 6px 6px 13px #becad9, inset -6px -6px 13px #ffffff;
+    --neu-inset-lg: inset 9px 9px 18px #b9c6d6, inset -9px -9px 18px #ffffff;
+
+    /* Tactile Accents (WCAG AA compliant on #e6edf5) */
+    --hmi-teal: #097f8b;
+    --hmi-teal-btn: #0c8c99;
+    --hmi-teal-grad: linear-gradient(135deg, #16a3b0 0%, #097682 100%);
+    --hmi-teal-shadow: 5px 5px 12px rgba(9, 118, 130, 0.34), -4px -4px 10px #ffffff;
+    --hmi-teal-soft: rgba(12, 140, 153, 0.14);
+
+    --hmi-indigo: #365bd6;
+    --hmi-indigo-btn: #3b63e0;
+    --hmi-indigo-grad: linear-gradient(135deg, #567bf4 0%, #2f51c4 100%);
+    --hmi-indigo-shadow: 5px 5px 12px rgba(47, 81, 196, 0.32), -4px -4px 10px #ffffff;
+    --hmi-indigo-soft: rgba(59, 99, 224, 0.14);
+
+    --hmi-violet: #5850d6;
+    --hmi-violet-btn: #5d55dd;
+    --hmi-violet-grad: linear-gradient(135deg, #746cf0 0%, #4b43c4 100%);
+    --hmi-violet-shadow: 5px 5px 12px rgba(75, 67, 196, 0.32), -4px -4px 10px #ffffff;
+    --hmi-violet-soft: rgba(93, 85, 221, 0.14);
+
+    --hmi-emerald: #0c8f62;
+    --hmi-emerald-btn: #0f9d6e;
+    --hmi-emerald-grad: linear-gradient(135deg, #1bb884 0%, #0b8159 100%);
+    --hmi-emerald-shadow: 5px 5px 12px rgba(11, 129, 89, 0.32), -4px -4px 10px #ffffff;
+    --hmi-emerald-soft: rgba(15, 157, 110, 0.14);
+
+    --hmi-warning: #b86207;
     --hmi-warning-soft: rgba(217, 119, 6, 0.14);
-    --hmi-danger: #cd3232;
-    --hmi-danger-soft: rgba(205, 50, 50, 0.12);
-    --hmi-success-bg: #def7ec;
+    --hmi-danger: #c92f2f;
+    --hmi-danger-soft: rgba(205, 50, 50, 0.13);
+    --hmi-success-bg: rgba(15, 157, 110, 0.14);
 
     /* Compatibility aliases */
     --surface-canvas: var(--hmi-bg);
@@ -47,38 +81,67 @@
     --text-muted: var(--hmi-muted);
   }
 
-  /* HMI-Migration-Tool Exact Dark Palette (src/preferences.rs) */
+  /* =========================================================================
+   * Dark Theme: Obsidian Soft-Slate Neumorphism (no purple-on-dark clichés)
+   * ========================================================================= */
   .dark {
-    --hmi-header-top: #0c1822;
-    --hmi-bg: #0e1621;
-    --hmi-panel: #162232;
-    --hmi-canvas: #1d2b3d;
-    --hmi-subtle: #1b293b;
-    --hmi-inactive: #1f2f42;
-    --hmi-hover: #264856;
-    --hmi-active: #1a5c66;
-    --hmi-border: #374c62;
-    --hmi-input-bg: #111b28;
-    --hmi-text: #e8f1f6;
-    --hmi-muted: #9bb2c2;
+    --hmi-header-top: #1a212b;
+    --hmi-bg: #1c232d;
+    --hmi-panel: #1c232d;
+    --hmi-canvas: #151b23;
+    --hmi-subtle: #181f28;
+    --hmi-inactive: #1e2631;
+    --hmi-hover: #242e3b;
+    --hmi-active: #161c25;
+    --hmi-border: rgba(255, 255, 255, 0.055);
+    --hmi-divider: rgba(148, 175, 200, 0.14);
+    --hmi-input-bg: #171d26;
+    --hmi-text: #e6eff6;
+    --hmi-muted: #93a9bc;
 
-    --hmi-teal: #38d9c8;
-    --hmi-teal-btn: #0d7a84;
-    --hmi-teal-soft: rgba(56, 217, 200, 0.16);
-    --hmi-indigo: #748ffc;
-    --hmi-indigo-btn: #5c73e6;
-    --hmi-indigo-soft: rgba(116, 143, 252, 0.18);
-    --hmi-violet: #a78bfa;
-    --hmi-violet-btn: #8b68f0;
-    --hmi-violet-soft: rgba(167, 139, 250, 0.18);
+    --neu-surface-flat: #1c232d;
+    --neu-surface-convex: linear-gradient(145deg, #212a36, #171d26);
+    --neu-surface-concave: linear-gradient(145deg, #161c24, #212a36);
+
+    --neu-shadow-xs: 3px 3px 6px #11161d, -3px -3px 6px #27313f;
+    --neu-shadow-sm: 5px 5px 11px #10151c, -5px -5px 11px #283342;
+    --neu-shadow-md: 8px 8px 18px #0e1319, -8px -8px 18px #2a3545;
+    --neu-shadow-lg: 14px 14px 28px #0c1016, -14px -14px 28px #2c3849;
+    --neu-inset-xs: inset 2px 2px 5px #11151c, inset -2px -2px 5px #27313f;
+    --neu-inset-sm: inset 4px 4px 8px #0f141b, inset -4px -4px 8px #283342;
+    --neu-inset-md: inset 6px 6px 13px #0e1218, inset -6px -6px 13px #293545;
+    --neu-inset-lg: inset 9px 9px 18px #0c1015, inset -9px -9px 18px #2a3647;
+
+    --hmi-teal: #2dd4bf;
+    --hmi-teal-btn: #0f8b96;
+    --hmi-teal-grad: linear-gradient(135deg, #17a4b0 0%, #0b6f78 100%);
+    --hmi-teal-shadow: 5px 5px 12px #0d1218, -3px -3px 9px rgba(45, 212, 191, 0.14);
+    --hmi-teal-soft: rgba(45, 212, 191, 0.16);
+
+    --hmi-indigo: #60a5fa;
+    --hmi-indigo-btn: #356fe0;
+    --hmi-indigo-grad: linear-gradient(135deg, #4f88f7 0%, #2557c4 100%);
+    --hmi-indigo-shadow: 5px 5px 12px #0d1218, -3px -3px 9px rgba(96, 165, 250, 0.16);
+    --hmi-indigo-soft: rgba(96, 165, 250, 0.18);
+
+    /* Luminous cyan-sky on dark instead of purple-on-dark */
+    --hmi-violet: #38bdf8;
+    --hmi-violet-btn: #0284c7;
+    --hmi-violet-grad: linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%);
+    --hmi-violet-shadow: 5px 5px 12px #0d1218, -3px -3px 9px rgba(56, 189, 248, 0.16);
+    --hmi-violet-soft: rgba(56, 189, 248, 0.18);
+
     --hmi-emerald: #34d399;
-    --hmi-emerald-btn: #16986d;
+    --hmi-emerald-btn: #109468;
+    --hmi-emerald-grad: linear-gradient(135deg, #18b581 0%, #0a7853 100%);
+    --hmi-emerald-shadow: 5px 5px 12px #0d1218, -3px -3px 9px rgba(52, 211, 153, 0.16);
     --hmi-emerald-soft: rgba(52, 211, 153, 0.16);
+
     --hmi-warning: #fbbf24;
-    --hmi-warning-soft: rgba(251, 191, 36, 0.16);
+    --hmi-warning-soft: rgba(251, 191, 36, 0.15);
     --hmi-danger: #f87171;
     --hmi-danger-soft: rgba(248, 113, 113, 0.15);
-    --hmi-success-bg: #144036;
+    --hmi-success-bg: rgba(52, 211, 153, 0.14);
   }
 
   html,
@@ -89,10 +152,12 @@
     padding: 0;
     background-color: var(--hmi-bg);
     color: var(--hmi-text);
-    font-family: "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    font-family: "Plus Jakarta Sans", "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, Roboto,
+      sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
+    transition: background-color 220ms ease, color 220ms ease;
   }
 
   .font-mono-tech {
@@ -101,181 +166,459 @@
   }
 }
 
-/* Signature 2.5px 3-segment hairline below Brand Header (Teal 45% · Indigo 33% · Emerald 22%) */
+/* Subtle sculptural tricolor accent groove below Brand Header */
 .hmi-tricolor-bar {
   height: 3px;
   width: 100%;
   background: linear-gradient(
     90deg,
-    #0b7f8a 0%,
-    #0b7f8a 45%,
-    var(--hmi-indigo) 45%,
-    var(--hmi-indigo) 78%,
-    var(--hmi-emerald) 78%,
-    var(--hmi-emerald) 100%
+    var(--hmi-teal-btn) 0%,
+    var(--hmi-teal-btn) 42%,
+    var(--hmi-indigo-btn) 42%,
+    var(--hmi-indigo-btn) 76%,
+    var(--hmi-emerald-btn) 76%,
+    var(--hmi-emerald-btn) 100%
   );
+  opacity: 0.85;
 }
 
-/* HMI-Migration-Tool Surface & Control Primitives (matching src/ui_kit.rs) */
+/* =========================================================================
+ * Core Neumorphic Surface & Control Primitives
+ * ========================================================================= */
+
+/* Extruded sculptural card (convex soft 3D) */
 .hmi-panel {
-  background-color: var(--hmi-panel);
+  background: var(--neu-surface-convex);
   border: 1px solid var(--hmi-border);
-  border-radius: 12px;
+  border-radius: 18px;
+  box-shadow: var(--neu-shadow-md);
+  transition: box-shadow 180ms ease, transform 180ms ease, background 180ms ease;
 }
 
+/* Carved concave recessed tray */
 .hmi-subtle {
   background-color: var(--hmi-subtle);
   border: 1px solid var(--hmi-border);
-  border-radius: 12px;
+  border-radius: 14px;
+  box-shadow: var(--neu-inset-sm);
 }
 
+/* Carved concave input well */
 .hmi-input {
   background-color: var(--hmi-input-bg);
   border: 1px solid var(--hmi-border);
-  border-radius: 8px;
+  border-radius: 12px;
   color: var(--hmi-text);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  box-shadow: var(--neu-inset-sm);
+  transition: box-shadow 160ms ease, border-color 160ms ease, background-color 160ms ease;
 }
 
 .hmi-input::placeholder {
   color: var(--hmi-muted);
-  opacity: 0.8;
+  opacity: 0.78;
 }
 
 .hmi-input:focus {
   outline: none;
   border-color: var(--hmi-teal);
-  box-shadow: 0 0 0 2px var(--hmi-teal-soft);
+  box-shadow: var(--neu-inset-sm), 0 0 0 2.5px var(--hmi-teal-soft);
 }
 
+/* Tactile extruded Soft-3D button with physical concave press on :active */
 .hmi-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  border-radius: 8px;
+  border-radius: 12px;
   border: 1px solid var(--hmi-border);
-  background-color: var(--hmi-inactive);
+  background: var(--neu-surface-convex);
   color: var(--hmi-text);
   font-weight: 600;
-  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease,
-    color 140ms ease, transform 120ms ease;
+  box-shadow: var(--neu-shadow-xs);
+  transition: transform 130ms ease, box-shadow 150ms ease, color 150ms ease, filter 150ms ease,
+    background 150ms ease;
   cursor: pointer;
 }
 
 .hmi-btn:hover:not(:disabled) {
-  background-color: var(--hmi-hover);
-  border-color: var(--hmi-teal);
-  box-shadow: 0 0 0 2px var(--hmi-teal-soft);
+  color: var(--hmi-teal);
+  transform: translateY(-1px);
+  box-shadow: var(--neu-shadow-sm);
 }
 
 .hmi-btn:active:not(:disabled) {
-  background-color: var(--hmi-active);
+  transform: translateY(0);
+  background: var(--neu-surface-concave);
+  box-shadow: var(--neu-inset-xs);
 }
 
 .hmi-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
+/* Luminous extruded gradient action pills (inspired by Magnific Neumorphism UI kits) */
 .hmi-btn-teal {
-  background-color: var(--hmi-teal-btn);
-  border-color: var(--hmi-teal-btn);
+  background: var(--hmi-teal-grad);
+  border-color: rgba(255, 255, 255, 0.22);
   color: #ffffff;
+  box-shadow: var(--hmi-teal-shadow), inset 0 1px 1px rgba(255, 255, 255, 0.32);
 }
 
 .hmi-btn-teal:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background-color: var(--hmi-teal-btn);
-  border-color: var(--hmi-teal);
-  box-shadow: 0 0 0 2.5px var(--hmi-teal-soft);
+  color: #ffffff;
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: var(--hmi-teal-shadow), inset 0 1px 1px rgba(255, 255, 255, 0.42);
+}
+
+.hmi-btn-teal:active:not(:disabled) {
+  transform: translateY(0);
+  filter: brightness(0.96);
+  box-shadow: inset 3px 3px 7px rgba(0, 0, 0, 0.28), inset -2px -2px 5px rgba(255, 255, 255, 0.15);
 }
 
 .hmi-btn-indigo {
-  background-color: var(--hmi-indigo-btn);
-  border-color: var(--hmi-indigo-btn);
+  background: var(--hmi-indigo-grad);
+  border-color: rgba(255, 255, 255, 0.22);
   color: #ffffff;
+  box-shadow: var(--hmi-indigo-shadow), inset 0 1px 1px rgba(255, 255, 255, 0.32);
 }
 
 .hmi-btn-indigo:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background-color: var(--hmi-indigo-btn);
-  border-color: var(--hmi-indigo);
-  box-shadow: 0 0 0 2.5px var(--hmi-indigo-soft);
+  color: #ffffff;
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: var(--hmi-indigo-shadow), inset 0 1px 1px rgba(255, 255, 255, 0.42);
+}
+
+.hmi-btn-indigo:active:not(:disabled) {
+  transform: translateY(0);
+  filter: brightness(0.96);
+  box-shadow: inset 3px 3px 7px rgba(0, 0, 0, 0.28), inset -2px -2px 5px rgba(255, 255, 255, 0.15);
 }
 
 .hmi-btn-violet {
-  background-color: var(--hmi-violet-btn);
-  border-color: var(--hmi-violet-btn);
+  background: var(--hmi-violet-grad);
+  border-color: rgba(255, 255, 255, 0.22);
   color: #ffffff;
+  box-shadow: var(--hmi-violet-shadow), inset 0 1px 1px rgba(255, 255, 255, 0.32);
 }
 
 .hmi-btn-violet:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background-color: var(--hmi-violet-btn);
-  border-color: var(--hmi-violet);
-  box-shadow: 0 0 0 2.5px var(--hmi-violet-soft);
+  color: #ffffff;
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: var(--hmi-violet-shadow), inset 0 1px 1px rgba(255, 255, 255, 0.42);
+}
+
+.hmi-btn-violet:active:not(:disabled) {
+  transform: translateY(0);
+  filter: brightness(0.96);
+  box-shadow: inset 3px 3px 7px rgba(0, 0, 0, 0.28), inset -2px -2px 5px rgba(255, 255, 255, 0.15);
 }
 
 .hmi-btn-emerald {
-  background-color: var(--hmi-emerald-btn);
-  border-color: var(--hmi-emerald-btn);
+  background: var(--hmi-emerald-grad);
+  border-color: rgba(255, 255, 255, 0.22);
   color: #ffffff;
+  box-shadow: var(--hmi-emerald-shadow), inset 0 1px 1px rgba(255, 255, 255, 0.32);
 }
 
 .hmi-btn-emerald:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background-color: var(--hmi-emerald-btn);
-  border-color: var(--hmi-emerald);
-  box-shadow: 0 0 0 2.5px var(--hmi-emerald-soft);
+  color: #ffffff;
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: var(--hmi-emerald-shadow), inset 0 1px 1px rgba(255, 255, 255, 0.42);
+}
+
+.hmi-btn-emerald:active:not(:disabled) {
+  transform: translateY(0);
+  filter: brightness(0.96);
+  box-shadow: inset 3px 3px 7px rgba(0, 0, 0, 0.28), inset -2px -2px 5px rgba(255, 255, 255, 0.15);
 }
 
 .hmi-btn-danger {
-  background-color: var(--hmi-inactive);
+  background: var(--neu-surface-convex);
   border-color: var(--hmi-border);
   color: var(--hmi-danger);
+  box-shadow: var(--neu-shadow-xs);
 }
 
 .hmi-btn-danger:hover:not(:disabled) {
-  background-color: var(--hmi-danger-soft);
-  border-color: var(--hmi-danger);
-  box-shadow: 0 0 0 2px var(--hmi-danger-soft);
+  color: var(--hmi-danger);
+  background: var(--hmi-danger-soft);
+  box-shadow: var(--neu-shadow-sm);
 }
 
+.hmi-btn-danger:active:not(:disabled) {
+  box-shadow: var(--neu-inset-xs);
+}
+
+/* =========================================================================
+ * Extended Neumorphic Components (Pill Tracks, Orbs, Dropzones, Switches)
+ * ========================================================================= */
+
+/* Concave segmented control rail (for stepper, theme toggle, filters, view switcher) */
+.neu-pill-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem;
+  border-radius: 15px;
+  background-color: var(--hmi-subtle);
+  border: 1px solid var(--hmi-border);
+  box-shadow: var(--neu-inset-sm);
+}
+
+.neu-pill-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--hmi-muted);
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.neu-pill-item:hover:not(:disabled) {
+  color: var(--hmi-text);
+}
+
+.neu-pill-item-active {
+  background: var(--neu-surface-convex);
+  border-color: var(--hmi-border);
+  color: var(--hmi-text);
+  box-shadow: var(--neu-shadow-xs);
+}
+
+/* Extruded circular 3D emblem / icon button */
+.neu-icon-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--neu-surface-convex);
+  border: 1px solid var(--hmi-border);
+  box-shadow: var(--neu-shadow-sm);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.neu-icon-orb-inset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background-color: var(--hmi-subtle);
+  border: 1px solid var(--hmi-border);
+  box-shadow: var(--neu-inset-sm);
+}
+
+/* Sculpted concave dropzone cradle */
+.neu-dropzone {
+  background-color: var(--hmi-subtle);
+  border: 1.5px dashed var(--hmi-divider);
+  border-radius: 24px;
+  box-shadow: var(--neu-inset-md);
+  transition: box-shadow 200ms ease, border-color 200ms ease, background-color 200ms ease,
+    transform 180ms ease;
+}
+
+.neu-dropzone:hover {
+  border-color: var(--hmi-teal);
+  box-shadow: var(--neu-inset-lg), 0 0 0 2px var(--hmi-teal-soft);
+}
+
+.neu-dropzone-active {
+  border-color: var(--hmi-teal);
+  background-color: var(--hmi-hover);
+  box-shadow: var(--neu-inset-lg), 0 0 0 3px var(--hmi-teal-soft);
+}
+
+/* Recessed progress groove with glowing gradient fill */
+.neu-progress-track {
+  background-color: var(--hmi-subtle);
+  border-radius: 999px;
+  box-shadow: var(--neu-inset-xs);
+  overflow: hidden;
+}
+
+.neu-progress-fill {
+  background: var(--hmi-teal-grad);
+  border-radius: 999px;
+  box-shadow: 0 0 8px var(--hmi-teal-soft);
+}
+
+/* Tactile Neumorphic Toggle Switch (drop-in replacement for checkboxes) */
+.neu-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background-color: var(--hmi-subtle);
+  border: 1px solid var(--hmi-border);
+  box-shadow: var(--neu-inset-xs);
+  cursor: pointer;
+  transition: background 180ms ease, box-shadow 180ms ease;
+}
+
+.neu-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--neu-surface-convex);
+  box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.2), -1px -1px 3px rgba(255, 255, 255, 0.65);
+  transition: transform 180ms cubic-bezier(0.34, 1.4, 0.64, 1), background 180ms ease;
+}
+
+.dark .neu-switch::after {
+  box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.5), -1px -1px 3px rgba(255, 255, 255, 0.08);
+}
+
+.neu-switch:checked {
+  background: var(--hmi-teal-grad);
+  box-shadow: inset 2px 2px 5px rgba(0, 0, 0, 0.22);
+}
+
+.neu-switch:checked::after {
+  transform: translateX(16px);
+  background: #ffffff;
+}
+
+.neu-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Recessed badge pill */
+.neu-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 999px;
+  background-color: var(--hmi-subtle);
+  border: 1px solid var(--hmi-border);
+  box-shadow: var(--neu-inset-xs);
+}
+
+/* Soft header/footer dock bar */
+.neu-bar {
+  background-color: var(--hmi-bg);
+  box-shadow: 0 6px 14px -8px rgba(15, 23, 42, 0.18);
+  border-bottom: 1px solid var(--hmi-divider);
+}
+
+.dark .neu-bar {
+  box-shadow: 0 8px 18px -8px rgba(0, 0, 0, 0.55);
+}
+
+.neu-footer {
+  background-color: var(--hmi-bg);
+  box-shadow: 0 -6px 16px -8px rgba(15, 23, 42, 0.14);
+  border-top: 1px solid var(--hmi-divider);
+}
+
+.dark .neu-footer {
+  box-shadow: 0 -8px 20px -8px rgba(0, 0, 0, 0.5);
+}
+
+/* Selectable neumorphic format card */
+.neu-select-card {
+  background: var(--neu-surface-convex);
+  border: 1px solid var(--hmi-border);
+  border-radius: 16px;
+  box-shadow: var(--neu-shadow-sm);
+  transition: transform 150ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.neu-select-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--neu-shadow-md);
+}
+
+.neu-select-card-active {
+  background: var(--neu-surface-concave);
+  border: 1.5px solid var(--hmi-teal);
+  border-radius: 16px;
+  box-shadow: var(--neu-inset-sm), 0 0 0 2px var(--hmi-teal-soft);
+}
+
+/* Help tooltip orb */
 .hmi-help-tip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 700;
-  background-color: var(--hmi-subtle);
+  background: var(--neu-surface-convex);
   border: 1px solid var(--hmi-border);
+  box-shadow: var(--neu-shadow-xs);
   color: var(--hmi-teal);
   cursor: help;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: all 140ms ease;
 }
 
 .hmi-help-tip:hover {
-  background-color: var(--hmi-indigo-btn);
-  border-color: var(--hmi-indigo-btn);
+  background: var(--hmi-teal-grad);
+  border-color: transparent;
   color: #ffffff;
 }
 
-/* Custom sleek scrollbars */
-::-webkit-scrollbar {
-  width: 7px;
+/* Neumorphic range slider (backdrop opacity in PreviewStep) */
+input[type="range"].neu-range {
+  -webkit-appearance: none;
+  appearance: none;
   height: 7px;
+  border-radius: 999px;
+  background: var(--hmi-subtle);
+  box-shadow: var(--neu-inset-xs);
+  outline: none;
+}
+
+input[type="range"].neu-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--hmi-teal-grad);
+  box-shadow: var(--neu-shadow-xs);
+  border: 2px solid #ffffff;
+  cursor: pointer;
+}
+
+.dark input[type="range"].neu-range::-webkit-slider-thumb {
+  border-color: #212a36;
+}
+
+/* Custom sleek neumorphic scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 154, 174, 0.34);
+  background: rgba(128, 154, 174, 0.32);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 154, 174, 0.56);
+  background: rgba(128, 154, 174, 0.54);
 }
