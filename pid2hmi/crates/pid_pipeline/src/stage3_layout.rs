@@ -1913,13 +1913,21 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             let (dx, dy) = inst.tap_points[1];
             let left_src_x = inst.rect.min_x() + 38.0;
             let right_src_x = inst.rect.max_x() - 38.0;
-            let bend_y = inst.rect.max_y() + 38.0;
+            let both_above = uy < inst.rect.min_y() && dy < inst.rect.min_y();
+            let (src_y, bend_y) = if both_above {
+                (
+                    inst.rect.min_y(),
+                    (inst.rect.min_y() - 28.0).max(uy.max(dy)),
+                )
+            } else {
+                (inst.rect.max_y(), inst.rect.max_y() + 38.0)
+            };
             signals.push(RoutedSignal {
                 from_tag: format!("{}-UP", inst.node.tag),
                 to_tag: "UPSTREAM".to_string(),
                 is_psd: inst.node.is_psd,
                 points: route_manhattan(&[
-                    (left_src_x, inst.rect.max_y()),
+                    (left_src_x, src_y),
                     (left_src_x, bend_y),
                     (ux, bend_y),
                     (ux, uy),
@@ -1930,25 +1938,31 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 to_tag: "DOWNSTREAM".to_string(),
                 is_psd: inst.node.is_psd,
                 points: route_manhattan(&[
-                    (right_src_x, inst.rect.max_y()),
+                    (right_src_x, src_y),
                     (right_src_x, bend_y),
                     (dx, bend_y),
                     (dx, dy),
                 ]),
             });
         } else if let Some(&(tx, ty)) = inst.tap_points.first() {
-            if !inst.node.is_local_gauge && (ty - inst.rect.max_y()).abs() > 8.0 {
+            let target_above = ty < inst.rect.min_y() - 8.0;
+            let target_below = ty > inst.rect.max_y() + 8.0;
+            if !inst.node.is_local_gauge && (target_above || target_below) {
                 let start_x = inst.rect.cx();
-                let pts = if (start_x - tx).abs() < 2.0 {
-                    vec![(start_x, inst.rect.max_y()), (tx, ty)]
+                let src_y = if target_above {
+                    inst.rect.min_y()
                 } else {
-                    let bend_y = inst.rect.max_y() + 42.0;
-                    route_manhattan(&[
-                        (start_x, inst.rect.max_y()),
-                        (start_x, bend_y),
-                        (tx, bend_y),
-                        (tx, ty),
-                    ])
+                    inst.rect.max_y()
+                };
+                let pts = if (start_x - tx).abs() < 2.0 {
+                    vec![(start_x, src_y), (tx, ty)]
+                } else {
+                    let bend_y = if target_above {
+                        (inst.rect.min_y() - 32.0).max(ty)
+                    } else {
+                        inst.rect.max_y() + 42.0
+                    };
+                    route_manhattan(&[(start_x, src_y), (start_x, bend_y), (tx, bend_y), (tx, ty)])
                 };
                 signals.push(RoutedSignal {
                     from_tag: inst.node.tag.clone(),
@@ -1961,21 +1975,33 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
 
         if let Some(target) = &inst.node.linked_to {
             if let Some(&(fx, fy)) = fe_pos_by_tag.get(target) {
-                let bus_y = if inst.node.is_psd {
-                    inst.rect.max_y() + 56.0
+                let target_above = fy < inst.rect.min_y();
+                let pts = if target_above {
+                    let bus_y = (inst.rect.min_y() - 28.0).max(fy + 22.0);
+                    route_manhattan(&[
+                        (inst.rect.cx(), inst.rect.min_y()),
+                        (inst.rect.cx(), bus_y),
+                        (fx, bus_y),
+                        (fx, fy + 16.0),
+                    ])
                 } else {
-                    inst.rect.max_y() + 34.0
+                    let bus_y = if inst.node.is_psd {
+                        inst.rect.max_y() + 56.0
+                    } else {
+                        inst.rect.max_y() + 34.0
+                    };
+                    route_manhattan(&[
+                        (inst.rect.cx(), inst.rect.max_y()),
+                        (inst.rect.cx(), bus_y),
+                        (fx, bus_y),
+                        (fx, fy - 14.0),
+                    ])
                 };
                 signals.push(RoutedSignal {
                     from_tag: inst.node.tag.clone(),
                     to_tag: target.clone(),
                     is_psd: inst.node.is_psd,
-                    points: route_manhattan(&[
-                        (inst.rect.cx(), inst.rect.max_y()),
-                        (inst.rect.cx(), bus_y),
-                        (fx, bus_y),
-                        (fx, fy - 14.0),
-                    ]),
+                    points: pts,
                 });
             } else if let Some(&nav_r) = nav_rect_by_tag.get(target) {
                 let bus_y = nav_r.max_y() - 18.0;

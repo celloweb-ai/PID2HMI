@@ -48,10 +48,11 @@ const NON_INSTRUMENT_ABBREVS: &[&str] = &[
     "OIL", "MOD", "DWG", "FIG", "TAB", "SEC", "POS", "TAG", "END", "ALL", "ANY", "FOR", "NOT",
     "AND", "THE", "PER", "VIA", "OUT", "SET", "RUN", "OFF", "USE", "SEE", "NEW", "OLD", "NOM",
     "CAP", "MAT", "CSO", "CSC", "VFD", "VSD", "DOL", "LCP", "RTJ", "NPT", "FLG", "PSIG", "BARG",
-    "DEGC", "DEGF", "SCFM", "ACFM", "ANSI", "ASME", "ISO", "NOTE", "SPEC", "LINE", "PIPE", "SKID",
-    "PUMP", "TANK", "VENT", "FROM", "AREA", "UNIT", "SIZE", "FLOW", "TEMP", "HIGH", "OPEN", "TRIP",
-    "STOP", "LINK", "PART", "TYPE", "DATA", "MAIN", "SEAL", "LUBE", "FIRE", "FUEL", "HOLD", "DONE",
-    "AUTO", "HAND", "CLASS", "STAGE", "TRAIN",
+    "DEGC", "DEGF", "SCFM", "ACFM", "ANSI", "ASME", "ISO", "NOTE", "NOTES", "SPEC", "LINE", "PIPE",
+    "SKID", "PUMP", "TANK", "VENT", "FROM", "AREA", "UNIT", "SIZE", "FLOW", "TEMP", "HIGH", "OPEN",
+    "TRIP", "STOP", "LINK", "PART", "TYPE", "DATA", "MAIN", "SEAL", "LUBE", "FIRE", "FUEL", "HOLD",
+    "DONE", "AUTO", "HAND", "CLASS", "STAGE", "TRAIN", "ALLOY", "WATER", "VALVE", "SPARE", "QUILL",
+    "ICSS", "HPV", "LPD", "RS", "PL", "DRAIN", "FLARE", "STEAM", "COND", "NOZZ", "BLIND", "CONN",
 ];
 
 /// Prefixos industriais amplamente usados em P&IDs (ISA-5.1 + segurança/válvulas/equipamentos).
@@ -96,7 +97,9 @@ const KNOWN_INDUSTRIAL_PREFIXES: &[&str] = &[
     "DT", "DIT", "DI", "DIC", "DS", "DA", "GT", "GIT", "GI", "MT", "MIT", "MI",
     // Equipamentos de processo (códigos 1-3 letras padrão P&ID: bombas, compressores, vasos, trocadores)
     "P", "K", "C", "E", "V", "D", "T", "R", "F", "M", "PMP", "CMP", "HX", "VES", "KOD", "HEX",
-    "SEP", "SCR", "FLR", "FLT", "STR",
+    "SEP", "SCR", "FLR", "FLT", "STR", "PBE", "PBA", "PBB", "PBC", "PBD", "PBG", "KBA", "KBB",
+    "KBC", "KBE", "HBG", "HPL", "HBE", "HBC", "HBA", "HCA", "MBD", "MBK", "MBS", "MBA", "MBV",
+    "MBF", "ZZZ",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -308,6 +311,236 @@ fn strip_wrapper_punct(s: &str) -> &str {
     })
 }
 
+/// Detecta sufixos estruturais de especificação de tubulação ou redução dimensional que nunca são
+/// números de malha ISA-5.1:
+/// - Reduções / dimensões (`16X12-300`, `18X12`, `12X08`, `20X16-20`);
+/// - Classes de tubulação / isolamento com 3+ segmentos onde um segmento intermediário inicia por
+///   letra + dígito (`03-A5DN-2RNX`, `01-A2N-2RBC`, `01-B5DN-2RBX`, `01-A2-2RBC`).
+fn is_piping_spec_or_reducer_suffix(suffix: &str) -> bool {
+    let segments: Vec<&str> = suffix.split('-').collect();
+    // Qualquer segmento com `<dígito>X<dígito>` (ex.: `16X12`, `12X08`, `20X16`)
+    for seg in &segments {
+        let bytes = seg.as_bytes();
+        for i in 1..bytes.len().saturating_sub(1) {
+            if bytes[i] == b'X' && bytes[i - 1].is_ascii_digit() && bytes[i + 1].is_ascii_digit() {
+                return true;
+            }
+        }
+    }
+    // Especificação de linha com 3+ segmentos e classe de tubulação no meio (`03-A5DN-2RNX`, `01-A2-2RBC`)
+    if segments.len() >= 3 {
+        let mid = segments[1].as_bytes();
+        let tail = segments[2].as_bytes();
+        let mid_is_pipe_class = mid.len() >= 2
+            && mid[0].is_ascii_uppercase()
+            && mid[1].is_ascii_digit()
+            && mid.len() <= 6;
+        let tail_is_insul_or_spec = tail.len() >= 3
+            && tail[0].is_ascii_digit()
+            && tail[1..].iter().any(|b| b.is_ascii_uppercase());
+        if mid_is_pipe_class && tail_is_insul_or_spec {
+            return true;
+        }
+    }
+    false
+}
+
+/// Códigos curtos de alarme, nota ou especificação frequentemente posicionados ao lado de bolhas
+/// em PDFs AutoCAD SHX que nunca devem ser fundidos ao corpo da tag em `merge_fragmented_words`.
+fn is_glued_alarm_or_note_token(token: &str) -> bool {
+    let upper = strip_wrapper_punct(token).to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "PAL"
+            | "PAH"
+            | "PALL"
+            | "PAHH"
+            | "TAL"
+            | "TAH"
+            | "TALL"
+            | "TAHH"
+            | "LAL"
+            | "LAH"
+            | "LALL"
+            | "LAHH"
+            | "FAL"
+            | "FAH"
+            | "FALL"
+            | "FAHH"
+            | "AAL"
+            | "AAH"
+            | "AALL"
+            | "AAHH"
+            | "VAL"
+            | "VAH"
+            | "VALL"
+            | "VAHH"
+            | "SAL"
+            | "SAH"
+            | "SALL"
+            | "SAHH"
+            | "ZAL"
+            | "ZAH"
+            | "ZALL"
+            | "ZAHH"
+            | "XAL"
+            | "XAH"
+            | "XALL"
+            | "XAHH"
+            | "PSD"
+            | "ESD"
+            | "NOTE"
+            | "NOTES"
+            | "VC1"
+            | "VC2"
+            | "VC3"
+            | "VC4"
+            | "BARG"
+            | "PSIG"
+    )
+}
+
+/// Separa sufixos de alarme, nota ou especificação colados sem espaço ao final de uma tag SHX
+/// (ex.: `TIC-1103-05TAL` -> `TIC-1103-05` + alarme `L`; `FI-1211-11BFALL` -> `FI-1211-11B` + `LL`;
+/// `PSV-1161-07ANOTE` -> `PSV-1161-07A`; `SDV-1103-23VC2` -> `SDV-1103-23`;
+/// `HPL-1196B-20BARG16` -> `HPL-1196B`; `HPL-1440D-1025X` -> `HPL-1440D`).
+///
+/// Política de segurança (SEG-P01): mesmo que o sufixo colado contenha `PSD`, `ESD`, `HH` ou `LL`,
+/// esta função NUNCA confirma classificação de segurança PSD/ESD — apenas limpa o identificador e
+/// registra eventuais códigos de alarme como `AlarmLimit::Configured` (`"X"`).
+pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::AlarmLimits>) {
+    let mut clean = tag.trim().to_ascii_uppercase();
+    let mut limits = pid_tags::AlarmLimits::default();
+    let mut has_alarm = false;
+
+    // 1. Remove segmento final de pressão/dimensão acoplado por hífen a tag de equipamento
+    //    (ex.: `HPL-1196B-20BARG16` -> `HPL-1196B`, `HPL-1440D-1025X` -> `HPL-1440D`).
+    if let Some((head, tail)) = clean.rsplit_once('-') {
+        if head.contains('-') {
+            let tail_is_pressure_rating = tail.contains("BARG") || tail.contains("PSIG");
+            let tail_is_dim_x = tail.len() >= 4
+                && tail.ends_with('X')
+                && tail[..tail.len() - 1].bytes().all(|b| b.is_ascii_digit());
+            let head_ends_with_train_letter = head.rsplit_once('-').is_some_and(|(_, seg)| {
+                let b = seg.as_bytes();
+                b.len() >= 4
+                    && b[0].is_ascii_digit()
+                    && b[b.len() - 1].is_ascii_uppercase()
+                    && b[b.len() - 2].is_ascii_digit()
+            });
+            let tail_is_rating_number =
+                head_ends_with_train_letter && (tail_is_pressure_rating || tail_is_dim_x);
+            if tail_is_pressure_rating || tail_is_dim_x || tail_is_rating_number {
+                clean = head.to_string();
+            }
+        }
+    }
+
+    // 2. Remove sufixos colados sem espaço no segmento final (ordem do mais longo ao mais curto).
+    const GLUED_ALARMS: &[(&str, &str)] = &[
+        ("PALL", "LL"),
+        ("PAHH", "HH"),
+        ("TALL", "LL"),
+        ("TAHH", "HH"),
+        ("LALL", "LL"),
+        ("LAHH", "HH"),
+        ("FALL", "LL"),
+        ("FAHH", "HH"),
+        ("AALL", "LL"),
+        ("AAHH", "HH"),
+        ("VALL", "LL"),
+        ("VAHH", "HH"),
+        ("SALL", "LL"),
+        ("SAHH", "HH"),
+        ("ZALL", "LL"),
+        ("ZAHH", "HH"),
+        ("XALL", "LL"),
+        ("XAHH", "HH"),
+        ("PAL", "L"),
+        ("PAH", "H"),
+        ("TAL", "L"),
+        ("TAH", "H"),
+        ("LAL", "L"),
+        ("LAH", "H"),
+        ("FAL", "L"),
+        ("FAH", "H"),
+        ("AAL", "L"),
+        ("AAH", "H"),
+        ("VAL", "L"),
+        ("VAH", "H"),
+        ("SAL", "L"),
+        ("SAH", "H"),
+        ("ZAL", "L"),
+        ("ZAH", "H"),
+        ("XAL", "L"),
+        ("XAH", "H"),
+    ];
+    const GLUED_NOTES: &[&str] = &["NOTES", "NOTE", "PSD", "ESD", "VC1", "VC2", "VC3", "VC4"];
+
+    let valid_remaining_tail = |rem: &str| -> bool {
+        let bytes = rem.as_bytes();
+        let lead_digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+        if lead_digits < 2 {
+            return false;
+        }
+        let rest = &bytes[lead_digits..];
+        rest.is_empty()
+            || (rest.len() == 1 && rest[0].is_ascii_uppercase())
+            || (rest.len() == 2 && rest[0].is_ascii_uppercase() && rest[1].is_ascii_digit())
+    };
+
+    if let Some((head, initial_tail)) = clean.rsplit_once('-') {
+        let mut cur_tail = initial_tail;
+        let mut pending_levels: Vec<&'static str> = Vec::new();
+        let mut peeled_any = false;
+        for _ in 0..4 {
+            let mut peeled = false;
+            for &note in GLUED_NOTES {
+                if let Some(rem) = cur_tail.strip_suffix(note) {
+                    if rem.bytes().take_while(|b| b.is_ascii_digit()).count() >= 2 {
+                        cur_tail = rem;
+                        peeled = true;
+                        peeled_any = true;
+                        break;
+                    }
+                }
+            }
+            if peeled {
+                continue;
+            }
+            for &(code, level) in GLUED_ALARMS {
+                if let Some(rem) = cur_tail.strip_suffix(code) {
+                    if rem.bytes().take_while(|b| b.is_ascii_digit()).count() >= 2 {
+                        cur_tail = rem;
+                        pending_levels.push(level);
+                        peeled = true;
+                        peeled_any = true;
+                        break;
+                    }
+                }
+            }
+            if !peeled {
+                break;
+            }
+        }
+        if peeled_any && valid_remaining_tail(cur_tail) {
+            clean = format!("{head}-{cur_tail}");
+            for level in pending_levels {
+                match level {
+                    "LL" => limits.ll = Some(pid_tags::AlarmLimit::Configured),
+                    "L" => limits.l = Some(pid_tags::AlarmLimit::Configured),
+                    "H" => limits.h = Some(pid_tags::AlarmLimit::Configured),
+                    "HH" => limits.hh = Some(pid_tags::AlarmLimit::Configured),
+                    _ => {}
+                }
+                has_alarm = true;
+            }
+        }
+    }
+
+    (clean, has_alarm.then_some(limits))
+}
+
 /// Normaliza sufixos industriais estendidos que complementam `pid_isa::parse_tag`:
 /// - `PI-1211-05`, `FV-1211-11A`, `LS-1150A1-01` (padrão `pid_isa`)
 /// - `PI-1211AB`, `XV-1211-01AB` (sufixo com 2 letras)
@@ -315,6 +548,9 @@ fn strip_wrapper_punct(s: &str) -> &str {
 /// - `F-101A/B`, `PSV-101A/B`, `P-101A/B`, `PI-101/102` (trem paralelo com `/`)
 fn is_valid_extended_suffix(suffix: &str) -> bool {
     if suffix.is_empty() || suffix.len() > 32 {
+        return false;
+    }
+    if is_piping_spec_or_reducer_suffix(suffix) {
         return false;
     }
     if !suffix.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
@@ -358,6 +594,9 @@ fn is_valid_extended_suffix(suffix: &str) -> bool {
 fn canonical(s: &str) -> Option<String> {
     let upper = s.trim().to_ascii_uppercase();
     if let Ok(t) = pid_isa::parse_tag(&upper) {
+        if is_piping_spec_or_reducer_suffix(&t.suffix) {
+            return None;
+        }
         return Some(t.full_code());
     }
     let normalized = pid_isa::normalize_tag_text(&upper);
@@ -528,7 +767,7 @@ pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
             .bytes()
             .take_while(|b| b.is_ascii_digit())
             .count();
-        if leading_digits < 3 {
+        if leading_digits < 3 || is_piping_spec_or_reducer_suffix(&parsed.suffix) {
             return None;
         }
         return Some((parsed.full_code(), false));
@@ -536,13 +775,18 @@ pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
 
     if let Ok(parsed) = pid_isa::parse_tag(&upper) {
         let letters = parsed.function_letters();
-        if NON_INSTRUMENT_ABBREVS.contains(&letters.as_str()) {
+        // Prefixos de 1 letra (`S-6`, `S-1211-01`, `A-1`, `N-1`) só são aceitos quando pertencem
+        // explicitamente aos prefixos de equipamentos conhecidos (`P`, `K`, `C`, `E`, `V`, `D`, `T`, `R`, `F`, `M`).
+        if NON_INSTRUMENT_ABBREVS.contains(&letters.as_str())
+            || (letters.len() == 1 && !KNOWN_INDUSTRIAL_PREFIXES.contains(&letters.as_str()))
+            || is_piping_spec_or_reducer_suffix(&parsed.suffix)
+        {
             return None;
         }
         return Some((parsed.full_code(), false));
     }
 
-    // Fallback para formatos industriais estendidos (`SPS-121103A/B`, `PI-1211-05-A`, `PI-1211AB`).
+    // Fallback para formatos industriais estendidos (`SPS-121103A/B`, `PI-1211-05-A`, `PI-1211AB`, `HPL-1196A`).
     let (prefix, suffix) = normalized.split_once('-')?;
     if NON_INSTRUMENT_ABBREVS.contains(&prefix) || !is_valid_single_prefix(prefix) {
         return None;
@@ -553,14 +797,38 @@ pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
     None
 }
 
+fn merge_alarm_limits(
+    target: &mut Option<pid_tags::AlarmLimits>,
+    incoming: Option<pid_tags::AlarmLimits>,
+) {
+    let Some(inc) = incoming else {
+        return;
+    };
+    let dst = target.get_or_insert_with(pid_tags::AlarmLimits::default);
+    if dst.ll.is_none() && inc.ll.is_some() {
+        dst.ll = inc.ll;
+    }
+    if dst.l.is_none() && inc.l.is_some() {
+        dst.l = inc.l;
+    }
+    if dst.h.is_none() && inc.h.is_some() {
+        dst.h = inc.h;
+    }
+    if dst.hh.is_none() && inc.hh.is_some() {
+        dst.hh = inc.hh;
+    }
+}
+
 fn emit(
     p: &mut Project,
     seen: &mut HashMap<String, usize>,
     tag: String,
     s: PdfSource,
 ) -> Result<(), String> {
+    let (tag, stripped_alarms) = strip_glued_tag_suffix(&tag);
     if let Some(&i) = seen.get(&tag) {
         p.instruments[i].pdf_sources.push(s);
+        merge_alarm_limits(&mut p.instruments[i].alarms, stripped_alarms);
     } else {
         if p.instruments.len() >= MAX_CANDIDATES {
             return Err(format!(
@@ -573,7 +841,7 @@ fn emit(
             function: String::new(),
             unit: String::new(),
             description: String::new(),
-            alarms: None,
+            alarms: stripped_alarms,
             assignment_source: String::new(),
             decision: crate::domain::ReviewDecision::Pending,
             layer: format!("PDF page {} — pt, top-left", s.page),
@@ -1012,7 +1280,8 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
                 // adjacentes (`1211-05` + `1211-15`), nem duas tags completas, nem dois prefixos
                 // distintos cuja junção não seja um prefixo válido (`PI` + `TI` ≠ `PITI`).
                 let distinct_complete_tokens = !joiner_punct
-                    && ((prev.text.contains('-') && w.text.contains('-'))
+                    && (is_glued_alarm_or_note_token(&w.text)
+                        || (prev.text.contains('-') && w.text.contains('-'))
                         || (numeric(&prev.text) && numeric(&w.text))
                         || (whole_word_tag(&prev.text).is_some()
                             && whole_word_tag(&w.text).is_some())
@@ -2413,6 +2682,112 @@ mod tests {
                 "wrapped callout word '{}' must not produce a giant vertical highlight box (h={:.2})",
                 w.text,
                 w.h()
+            );
+        }
+    }
+
+    #[test]
+    fn strips_glued_alarms_notes_and_rejects_piping_materials_specs_and_single_letter_noise() {
+        let p = extract_project_from_pages(
+            "synthetic_shx_cleanup.pdf",
+            vec![page(vec![
+                // Valid tags with glued SHX alarm/note/rating suffixes
+                word_box("TIC-2010-05TAL", 10.0, 20.0, 90.0, 28.0),
+                word_box("FI-2010-11BFALL", 110.0, 20.0, 195.0, 28.0),
+                word_box("PAHH-2010-05PALPSD", 210.0, 20.0, 310.0, 28.0),
+                word_box("PSV-2010-07ANOTE", 330.0, 20.0, 420.0, 28.0),
+                word_box("SDV-2010-23VC2", 440.0, 20.0, 520.0, 28.0),
+                word_box("HPL-2090B-20BARG16", 10.0, 50.0, 120.0, 58.0),
+                word_box("HPL-2090D-1025X", 140.0, 50.0, 230.0, 58.0),
+                word_box("MBK-2050", 250.0, 50.0, 305.0, 58.0),
+                word_box("HBG-2020A", 325.0, 50.0, 385.0, 58.0),
+                // Adjacent SHX alarm token next to clean tag must NOT merge
+                word_box("PI-2010-10", 10.0, 80.0, 62.0, 88.0),
+                word_box("PAL", 63.0, 80.0, 80.0, 88.0),
+                // Piping materials, reducers, piping specs, and single-letter non-equipment markers
+                word_box("ALLOY-625", 10.0, 120.0, 65.0, 128.0),
+                word_box("WATER-2032-25", 80.0, 120.0, 155.0, 128.0),
+                word_box("VALVE-06R08", 170.0, 120.0, 235.0, 128.0),
+                word_box("SPARE-03N15", 250.0, 120.0, 315.0, 128.0),
+                word_box("QUILL-201004", 330.0, 120.0, 405.0, 128.0),
+                word_box("RS-16X12-300", 10.0, 150.0, 80.0, 158.0),
+                word_box("HPV-01-A2N-2RBC", 95.0, 150.0, 190.0, 158.0),
+                word_box("LPD-01-A2U-2RBC", 205.0, 150.0, 300.0, 158.0),
+                word_box("PIT-03-A5DN-2RNX", 315.0, 150.0, 415.0, 158.0),
+                word_box("S-6", 430.0, 150.0, 448.0, 158.0),
+                word_box("S-2010-01", 460.0, 150.0, 515.0, 158.0),
+            ])],
+        )
+        .expect("synthetic SHX cleanup must succeed");
+
+        let tags: Vec<&str> = p.instruments.iter().map(|i| i.tag.as_str()).collect();
+        for expected in [
+            "TIC-2010-05",
+            "FI-2010-11B",
+            "PAHH-2010-05",
+            "PSV-2010-07A",
+            "SDV-2010-23",
+            "HPL-2090B",
+            "HPL-2090D",
+            "MBK-2050",
+            "HBG-2020A",
+            "PI-2010-10",
+        ] {
+            assert!(
+                tags.contains(&expected),
+                "missing cleaned tag {expected} in {tags:?}"
+            );
+        }
+        // Stripped alarm codes are preserved structurally without confirming PSD (SEG-P01)
+        let fi = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "FI-2010-11B")
+            .unwrap();
+        assert_eq!(
+            fi.alarms.as_ref().and_then(|a| a.ll.clone()),
+            Some(pid_tags::AlarmLimit::Configured)
+        );
+        let tic = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "TIC-2010-05")
+            .unwrap();
+        assert_eq!(
+            tic.alarms.as_ref().and_then(|a| a.l.clone()),
+            Some(pid_tags::AlarmLimit::Configured)
+        );
+        let pahh = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "PAHH-2010-05")
+            .unwrap();
+        assert!(
+            !pahh.safety.is_confirmed_shutdown(),
+            "SEG-P01: glued PSD suffix must NEVER auto-confirm shutdown classification"
+        );
+
+        for forbidden in [
+            "ALLOY-625",
+            "WATER-2032-25",
+            "VALVE-06R08",
+            "SPARE-03N15",
+            "QUILL-201004",
+            "RS-16X12-300",
+            "HPV-01-A2N-2RBC",
+            "LPD-01-A2U-2RBC",
+            "PIT-03-A5DN-2RNX",
+            "S-6",
+            "S-2010-01",
+            "TIC-2010-05TAL",
+            "FI-2010-11BFALL",
+            "PI-2010-10PAL",
+            "PSV-2010-07ANOTE",
+            "SDV-2010-23VC2",
+        ] {
+            assert!(
+                !tags.contains(&forbidden),
+                "forbidden noise/glued tag {forbidden} leaked into {tags:?}"
             );
         }
     }

@@ -1220,19 +1220,25 @@ pub fn extract_isa_parts(tag: &str) -> (Option<String>, String, String) {
 }
 
 fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind> {
-    if matches!(prefix, "PBE" | "P" | "PMP" | "PU")
-        || (prefix.len() <= 3 && desc_up.contains("PUMP"))
+    if matches!(
+        prefix,
+        "PBE" | "P" | "PMP" | "PU" | "PBA" | "PBB" | "PBC" | "PBD" | "PBG"
+    ) || (prefix.len() <= 3 && desc_up.contains("PUMP"))
     {
         return Some(EquipmentKind::CentrifugalPump);
     }
-    if matches!(prefix, "K" | "C" | "CMP" | "COMP" | "GB")
-        || desc_up.contains("COMPRESSOR")
+    if matches!(
+        prefix,
+        "K" | "C" | "CMP" | "COMP" | "GB" | "KBA" | "KBB" | "KBC" | "KBE"
+    ) || desc_up.contains("COMPRESSOR")
         || desc_up.contains("BLOWER")
     {
         return Some(EquipmentKind::Compressor);
     }
-    if matches!(prefix, "E" | "HX" | "HE" | "EX" | "AC")
-        || desc_up.contains("EXCHANGER")
+    if matches!(
+        prefix,
+        "E" | "HX" | "HE" | "EX" | "AC" | "HBG" | "HPL" | "HBE" | "HBC" | "HBA" | "HCA"
+    ) || desc_up.contains("EXCHANGER")
         || desc_up.contains("COOLER")
         || desc_up.contains("HEATER")
     {
@@ -1246,7 +1252,19 @@ fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind>
     }
     if matches!(
         prefix,
-        "V" | "D" | "T" | "TK" | "VES" | "SEP" | "DRUM" | "ZZZ"
+        "V" | "D"
+            | "T"
+            | "TK"
+            | "VES"
+            | "SEP"
+            | "DRUM"
+            | "ZZZ"
+            | "MBD"
+            | "MBK"
+            | "MBS"
+            | "MBA"
+            | "MBV"
+            | "MBF"
     ) || desc_up.contains("VESSEL")
         || desc_up.contains("SEPARATOR")
         || desc_up.contains("DRUM")
@@ -1935,10 +1953,16 @@ pub fn model_from_simple_instruments(
         }
     }
 
-    // Promote first non-filter equipment as primary; synthesize a neutral process unit only if none detected
+    // Promote first major process equipment (pump/compressor/exchanger/vessel/tank) as primary,
+    // falling back to Generic, then DuplexFilter; synthesize neutral process unit only if none detected.
     if let Some(prim_idx) = detected_equipment
         .iter()
-        .position(|e| e.kind != EquipmentKind::DuplexFilter)
+        .position(|e| !matches!(e.kind, EquipmentKind::DuplexFilter | EquipmentKind::Generic))
+        .or_else(|| {
+            detected_equipment
+                .iter()
+                .position(|e| e.kind != EquipmentKind::DuplexFilter)
+        })
         .or_else(|| (!detected_equipment.is_empty()).then_some(0))
     {
         detected_equipment[prim_idx].is_primary = true;
