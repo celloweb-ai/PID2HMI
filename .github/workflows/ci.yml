@@ -95,8 +95,12 @@ jobs:
       - name: Audit root workspace (pid2hmi)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          arguments: --manifest-path pid2hmi/Cargo.toml --config deny.toml check bans licenses sources
+          manifest-path: pid2hmi/Cargo.toml
+          command: check
+          command-arguments: --config deny.toml bans licenses sources
       - name: Audit desktop workspace (pid-desktop)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          arguments: --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --config deny.toml check bans licenses sources
+          manifest-path: pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml
+          command: check
+          command-arguments: --config deny.toml bans licenses sources
