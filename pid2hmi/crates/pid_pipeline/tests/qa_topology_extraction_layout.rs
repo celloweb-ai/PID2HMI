@@ -516,6 +516,8 @@ async fn ext_01_partial_tile_failure_identifies_incomplete_region() {
         model: "mock-vlm".into(),
         timeout_secs: 10,
         require_complete_tiles: false,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
 
     let (model, audit) = extract_from_ingest_with_vlm(&ingest, &cfg, "FALLBACK")
@@ -562,6 +564,8 @@ async fn ext_02_single_tile_success_is_not_presented_as_complete() {
         model: "mock-vlm".into(),
         timeout_secs: 10,
         require_complete_tiles: false,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
 
     let (model, audit) = extract_from_ingest_with_vlm(&ingest, &cfg, "FALLBACK")
@@ -586,6 +590,8 @@ async fn ext_03_all_tiles_fail_returns_controlled_error_without_valid_output() {
         model: "mock-vlm".into(),
         timeout_secs: 10,
         require_complete_tiles: false,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
 
     let res = extract_from_ingest_with_vlm(&ingest, &cfg, "FALLBACK").await;
@@ -621,6 +627,8 @@ async fn ext_04_invalid_json_or_empty_vlm_response_returns_controlled_error() {
         model: "mock-vlm".into(),
         timeout_secs: 10,
         require_complete_tiles: false,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
 
     let res = extract_from_ingest_with_vlm(&ingest, &cfg, "FALLBACK").await;
@@ -664,6 +672,8 @@ async fn ext_05_tile_completion_order_variation_yields_deterministic_result() {
         model: "mock-vlm".into(),
         timeout_secs: 10,
         require_complete_tiles: true,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
     let cfg_b = VlmConfig {
         endpoint_url: srv_b.endpoint_url.clone(),
@@ -671,6 +681,8 @@ async fn ext_05_tile_completion_order_variation_yields_deterministic_result() {
         model: "mock-vlm".into(),
         timeout_secs: 10,
         require_complete_tiles: true,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
 
     let (model_a, audit_a) = extract_from_ingest_with_vlm(&ingest, &cfg_a, "FALLBACK")
@@ -707,6 +719,8 @@ async fn ext_06_require_complete_tiles_blocks_partial_extraction() {
         model: "mock-vlm".into(),
         timeout_secs: 10,
         require_complete_tiles: true,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
 
     let res = extract_from_ingest_with_vlm(&ingest, &cfg, "FALLBACK").await;
@@ -774,6 +788,8 @@ async fn seg_05_seg_06_debug_and_errors_redact_api_keys_and_sensitive_bodies() {
         model: "mock-model".into(),
         timeout_secs: 10,
         require_complete_tiles: false,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
     let dbg = format!("{cfg:?}");
     assert!(
@@ -805,6 +821,8 @@ async fn seg_05_seg_06_debug_and_errors_redact_api_keys_and_sensitive_bodies() {
         model: "mock".into(),
         timeout_secs: 10,
         require_complete_tiles: false,
+        max_retries: 0,
+        initial_backoff_ms: 10,
     };
     let err = extract_from_ingest_with_vlm(&ingest, &cfg_local, "FALLBACK")
         .await
@@ -1961,4 +1979,109 @@ fn dual_train_symbols_multi_chip_recycle_zone_and_pipe_labels_regression() {
         .flow_elements
         .iter()
         .any(|f| f.element_type == "VENTURI"));
+}
+
+#[test]
+fn p1_design_constants_font_alignment_and_unified_layout_finalization() {
+    // P1 #2 & #3: SVG FONT_STACK starts with the exact PRIMARY_FONT_FAMILY used by resvg/usvg.
+    assert_eq!(pid_pipeline::PRIMARY_FONT_FAMILY, "DejaVu Sans");
+    assert!(
+        pid_pipeline::FONT_STACK.starts_with(pid_pipeline::PRIMARY_FONT_FAMILY),
+        "FONT_STACK ({}) must lead with PRIMARY_FONT_FAMILY ({})",
+        pid_pipeline::FONT_STACK,
+        pid_pipeline::PRIMARY_FONT_FAMILY
+    );
+    assert_eq!(
+        pid_pipeline::stage5_svg::FONT_STACK,
+        pid_pipeline::FONT_STACK
+    );
+    assert_eq!(
+        pid_pipeline::stage3_layout::CANVAS_W,
+        pid_pipeline::design_constants::CANVAS_W
+    );
+    assert_eq!(
+        pid_pipeline::stage3_layout::ROUTE_CLEARANCE_PX,
+        pid_pipeline::design_constants::ROUTE_CLEARANCE_PX
+    );
+
+    // P1 #1: Canonical flat-lane layout also runs unified finalize_layout_plan (detecting T-junctions/hops).
+    let model = pid_pipeline::sample_process_pump_model();
+    assert!(model.process_graph.is_none());
+    let plan = compute_layout(&model);
+    assert!(
+        !plan.junction_dots.is_empty(),
+        "Unified finalize_layout_plan must populate real T-junction dots on flat-lane layouts too"
+    );
+    let rendered = render_experion_4k_svg(&plan).expect("render SVG");
+    assert!(
+        rendered.svg.contains("DejaVu Sans"),
+        "Rendered SVG must declare DejaVu Sans to match resvg rasterizer"
+    );
+}
+
+#[tokio::test]
+async fn p2_vlm_retry_recovers_from_transient_429_503_and_never_retries_401() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let m08 = load_json_fixture("process/M08_partial_tiles.json");
+    let tile0_json = m08["tiles"]["tile_0_left"].clone();
+
+    // 1. Transient 429 then 503 then 200 -> recovers cleanly on 3rd attempt
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_srv = attempts.clone();
+    let tile_ok = tile0_json.clone();
+    let server = spawn_local_mock_vlm(3, move |_req, _idx| {
+        let n = attempts_srv.fetch_add(1, Ordering::SeqCst);
+        match n {
+            0 => (429, r#"{"error":"rate_limited"}"#.to_string(), 0),
+            1 => (503, r#"{"error":"service_unavailable"}"#.to_string(), 0),
+            _ => (200, wrap_openai_chat_content(&tile_ok), 0),
+        }
+    });
+
+    let ingest = synthetic_ingest_with_tiles(&[TileKind::TileTopLeft]);
+    let cfg = VlmConfig {
+        endpoint_url: server.endpoint_url.clone(),
+        api_key: "sk-retry-secret-999".into(),
+        model: "mock-vlm".into(),
+        timeout_secs: 10,
+        require_complete_tiles: true,
+        max_retries: 3,
+        initial_backoff_ms: 15,
+    };
+    let (_model, audit) = extract_from_ingest_with_vlm(&ingest, &cfg, "RETRY")
+        .await
+        .expect("VLM extraction must recover after transient 429 + 503");
+    assert!(audit.is_complete);
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+    // 2. Non-retryable 401 fails immediately after 1 attempt without leaking API key
+    let auth_attempts = Arc::new(AtomicUsize::new(0));
+    let auth_srv = auth_attempts.clone();
+    let server_401 = spawn_local_mock_vlm(1, move |_req, _idx| {
+        auth_srv.fetch_add(1, Ordering::SeqCst);
+        (
+            401,
+            r#"{"error":"invalid api key sk-retry-secret-999"}"#.to_string(),
+            0,
+        )
+    });
+    let cfg_401 = VlmConfig {
+        endpoint_url: server_401.endpoint_url.clone(),
+        ..cfg
+    };
+    let err = extract_from_ingest_with_vlm(&ingest, &cfg_401, "AUTH")
+        .await
+        .expect_err("HTTP 401 must fail immediately without retry");
+    let msg = err.to_string();
+    assert_eq!(
+        auth_attempts.load(Ordering::SeqCst),
+        1,
+        "HTTP 401 must NOT be retried"
+    );
+    assert!(
+        !msg.contains("sk-retry-secret-999"),
+        "API key must never leak in retry/auth error: {msg}"
+    );
 }

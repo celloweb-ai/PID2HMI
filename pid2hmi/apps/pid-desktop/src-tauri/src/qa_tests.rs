@@ -919,6 +919,7 @@ fn seg_02_seg_03_vlm_consent_required_before_transmission_and_cancel_blocks() {
         model: "gpt-4o".into(),
         timeout_secs: 60,
         require_complete_tiles: true,
+        ..Default::default()
     };
 
     // SEG-03: Without explicit consent, VLM transmission is strictly blocked

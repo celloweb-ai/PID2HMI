@@ -48,6 +48,27 @@ pub struct VlmConfig {
     /// When `true`, abort extraction with `ExtractError::IncompleteExtraction` if any tile fails.
     #[serde(default)]
     pub require_complete_tiles: bool,
+    /// Maximum number of retry attempts on transient HTTP (`408`/`429`/`500`/`502`/`503`/`504`)
+    /// or transport errors (capped at 5; default 3).
+    #[serde(default = "default_max_retries")]
+    pub max_retries: u32,
+    /// Initial exponential backoff delay in milliseconds before the first retry (default 500 ms).
+    #[serde(default = "default_initial_backoff_ms")]
+    pub initial_backoff_ms: u64,
+}
+
+impl Default for VlmConfig {
+    fn default() -> Self {
+        Self {
+            endpoint_url: String::new(),
+            api_key: String::new(),
+            model: String::new(),
+            timeout_secs: default_timeout_secs(),
+            require_complete_tiles: false,
+            max_retries: default_max_retries(),
+            initial_backoff_ms: default_initial_backoff_ms(),
+        }
+    }
 }
 
 impl fmt::Debug for VlmConfig {
@@ -58,12 +79,22 @@ impl fmt::Debug for VlmConfig {
             .field("model", &self.model)
             .field("timeout_secs", &self.timeout_secs)
             .field("require_complete_tiles", &self.require_complete_tiles)
+            .field("max_retries", &self.max_retries)
+            .field("initial_backoff_ms", &self.initial_backoff_ms)
             .finish()
     }
 }
 
 fn default_timeout_secs() -> u64 {
     90
+}
+
+fn default_max_retries() -> u32 {
+    3
+}
+
+fn default_initial_backoff_ms() -> u64 {
+    500
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -249,7 +280,30 @@ CRITICAL NOISE FILTERING RULES — EXPLICITLY DISCARD:
 Preserve all process equipment, valves (XV, MOV, SOV, FV, PV, LV, PSV, NRV, HV), instruments (PI, TI, FI, LI, PDI, VI, FIC, etc. with units & alarm codes), flow elements (FE), off-page connectors with sheet references, main/aux/drain pipe line numbers, and explicitly drawn control/interlock signals."#
 }
 
-/// Extracts a partial `HmiModel` from a single rendered tile via an OpenAI-compatible VLM endpoint.
+fn is_retryable_status(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
+}
+
+fn compute_retry_delay(
+    attempt: u32,
+    initial_backoff_ms: u64,
+    retry_after_secs: Option<u64>,
+) -> std::time::Duration {
+    const MAX_BACKOFF_MS: u64 = 30_000;
+    let base_ms = initial_backoff_ms.clamp(5, MAX_BACKOFF_MS);
+    let exp_ms = base_ms
+        .saturating_mul(1u64.checked_shl(attempt.min(10)).unwrap_or(1024))
+        .min(MAX_BACKOFF_MS);
+    let chosen_ms = match retry_after_secs {
+        Some(secs) => secs.saturating_mul(1000).clamp(base_ms, MAX_BACKOFF_MS),
+        None => exp_ms,
+    };
+    std::time::Duration::from_millis(chosen_ms)
+}
+
+/// Extracts a partial `HmiModel` from a single rendered tile via an OpenAI-compatible VLM endpoint,
+/// retrying transient HTTP (`408`/`429`/`500`/`502`/`503`/`504`) and network errors with
+/// exponential backoff (honoring `Retry-After` headers when supplied).
 async fn extract_single_tile(
     client: reqwest::Client,
     cfg: VlmConfig,
@@ -286,23 +340,53 @@ async fn extract_single_tile(
         ]
     });
 
-    let resp = client
-        .post(&cfg.endpoint_url)
-        .bearer_auth(&cfg.api_key)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| ExtractError::Http(sanitize_error_text(&e.to_string(), &cfg.api_key)))?;
+    let max_retries = cfg.max_retries.min(5);
+    let mut attempt: u32 = 0;
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        // Do NOT embed raw response body (may echo credentials, headers, or confidential fragments)
-        let _body_len = resp.text().await.map(|b| b.len()).unwrap_or(0);
-        return Err(ExtractError::Http(format!(
-            "HTTP {status} from {} (response body omitted for security)",
-            sanitize_url_for_log(&cfg.endpoint_url)
-        )));
-    }
+    let resp = loop {
+        match client
+            .post(&cfg.endpoint_url)
+            .bearer_auth(&cfg.api_key)
+            .json(&payload)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => break resp,
+            Ok(resp) => {
+                let status = resp.status();
+                let retry_after = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok());
+                // Do NOT embed raw response body (may echo credentials, headers, or confidential fragments)
+                let _body_len = resp.text().await.map(|b| b.len()).unwrap_or(0);
+                if is_retryable_status(status) && attempt < max_retries {
+                    let delay = compute_retry_delay(attempt, cfg.initial_backoff_ms, retry_after);
+                    tokio::time::sleep(delay).await;
+                    attempt += 1;
+                    continue;
+                }
+                return Err(ExtractError::Http(format!(
+                    "HTTP {status} from {} after {} attempt(s) (response body omitted for security)",
+                    sanitize_url_for_log(&cfg.endpoint_url),
+                    attempt + 1
+                )));
+            }
+            Err(e) => {
+                if attempt < max_retries && (e.is_timeout() || e.is_connect() || e.is_request()) {
+                    let delay = compute_retry_delay(attempt, cfg.initial_backoff_ms, None);
+                    tokio::time::sleep(delay).await;
+                    attempt += 1;
+                    continue;
+                }
+                return Err(ExtractError::Http(sanitize_error_text(
+                    &e.to_string(),
+                    &cfg.api_key,
+                )));
+            }
+        }
+    };
 
     let raw: serde_json::Value = resp.json().await.map_err(|e| {
         ExtractError::InvalidJson(sanitize_error_text(&e.to_string(), &cfg.api_key))
