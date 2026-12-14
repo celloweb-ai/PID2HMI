@@ -435,11 +435,6 @@ fn is_glued_alarm_or_note_token(token: &str) -> bool {
 /// esta função NUNCA confirma classificação de segurança PSD/ESD — apenas limpa o identificador,
 /// registra eventuais códigos de alarme como `AlarmLimit::Configured` (`"X"`) e retorna sugestão
 /// pendente (`Option<SafetyFunction>`) para revisão humana explícita.
-pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::AlarmLimits>) {
-    let (clean, alarms, _) = strip_glued_tag_suffix_with_safety(tag);
-    (clean, alarms)
-}
-
 pub(crate) fn strip_glued_tag_suffix_with_safety(
     tag: &str,
 ) -> (
@@ -582,15 +577,13 @@ pub(crate) fn strip_glued_tag_suffix_with_safety(
                     if rem.bytes().take_while(|b| b.is_ascii_digit()).count() >= 2 {
                         match note {
                             "ESD" => glued_safety = Some(pid_pipeline::SafetyFunction::Esd),
-                            "PSD" | "SIS" => {
-                                if glued_safety != Some(pid_pipeline::SafetyFunction::Esd) {
-                                    glued_safety = Some(pid_pipeline::SafetyFunction::Psd);
-                                }
+                            "PSD" | "SIS"
+                                if glued_safety != Some(pid_pipeline::SafetyFunction::Esd) =>
+                            {
+                                glued_safety = Some(pid_pipeline::SafetyFunction::Psd);
                             }
-                            "FGS" => {
-                                if glued_safety.is_none() {
-                                    glued_safety = Some(pid_pipeline::SafetyFunction::Fgs);
-                                }
+                            "FGS" if glued_safety.is_none() => {
+                                glued_safety = Some(pid_pipeline::SafetyFunction::Fgs);
                             }
                             _ => {}
                         }
@@ -3030,7 +3023,7 @@ fn attach_nearby_pdf_alarms_and_safety(
                 continue;
             }
             if let Some(req_var) = callout.var_filter {
-                if letters.chars().next() != Some(req_var) {
+                if !letters.starts_with(req_var) {
                     continue;
                 }
             }
