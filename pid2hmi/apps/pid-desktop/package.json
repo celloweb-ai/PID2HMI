@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "windows:signing:init": "node ../../../scripts/windows/run-ps.mjs Initialize-LocalSigning.ps1",
+    "windows:build:signed-local": "node ../../../scripts/windows/run-ps.mjs Build-LocalSigned.ps1",
+    "windows:signing:verify": "node ../../../scripts/windows/run-ps.mjs Test-LocalSignatures.ps1",
+    "windows:signing:remove": "node ../../../scripts/windows/run-ps.mjs Remove-LocalSigning.ps1"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",

@@ -1,6 +1,15 @@
 # Local Windows release build artifacts (published via GitHub Releases, never committed to git)
 /Releases/
 
+# Local Windows test signing secrets, temporary overrides, and local signed outputs
+*.pfx
+*.p12
+*.local-signing.json
+tauri.local-signing.conf.json
+*.signing-password
+*.signing-pass.txt
+/pid2hmi/apps/pid-desktop/dist-local-signed/
+
 # Local IDE / OS noise
 .DS_Store
 Thumbs.db

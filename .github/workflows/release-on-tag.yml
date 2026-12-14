@@ -150,6 +150,75 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $out) "SHA256SUMS.txt"), ($lines -join "`n") + "`n", [System.Text.Encoding]::ASCII)
           Get-Content "$out/SHA256SUMS.txt"
 
+      - name: Validar isolamento de assinatura pública (rejeitar certificado local de teste)
+        shell: pwsh
+        working-directory: pid2hmi/apps/pid-desktop
+        env:
+          PID2HMI_LOCAL_TEST_THUMBPRINT: ${{ vars.PID2HMI_LOCAL_TEST_THUMBPRINT || '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dist = "dist-installers"
+          $targets = @()
+          $targets += @(Get-ChildItem -Path $dist -File | Where-Object { $_.Extension -in '.exe', '.msi' } | ForEach-Object { [pscustomobject]@{ Label = $_.Name; Path = $_.FullName } })
+
+          $portableZip = Get-ChildItem -Path $dist -Filter '*-portable.zip' -File | Select-Object -First 1
+          $extractTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("pid2hmi-relguard-" + [guid]::NewGuid().ToString('N'))
+          try {
+            if ($null -ne $portableZip) {
+              New-Item -ItemType Directory -Path $extractTmp -Force | Out-Null
+              Expand-Archive -LiteralPath $portableZip.FullName -DestinationPath $extractTmp -Force
+              Get-ChildItem -LiteralPath $extractTmp -Recurse -Filter '*.exe' -File | ForEach-Object {
+                $targets += [pscustomobject]@{ Label = "$($portableZip.Name)/$($_.Name)"; Path = $_.FullName }
+              }
+            }
+
+            if ($targets.Count -eq 0) {
+              throw "Nenhum artefato executável ou instalador encontrado para inspeção de assinatura em '$dist'."
+            }
+
+            $blockedThumb = ($env:PID2HMI_LOCAL_TEST_THUMBPRINT -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+            $unsignedCount = 0
+            $signedCount = 0
+
+            foreach ($item in $targets) {
+              $sig = Get-AuthenticodeSignature -FilePath $item.Path
+              if ($sig.Status -eq 'NotSigned' -or $null -eq $sig.SignerCertificate) {
+                $unsignedCount++
+                Write-Host "[INFO] $($item.Label): sem assinatura Authenticode pública (Status=$($sig.Status))."
+                continue
+              }
+
+              $signedCount++
+              $cert = $sig.SignerCertificate
+              $thumb = ($cert.Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+              $subject = [string]$cert.Subject
+              $issuer = [string]$cert.Issuer
+              $friendly = [string]$cert.FriendlyName
+
+              if (-not [string]::IsNullOrWhiteSpace($blockedThumb) -and $thumb -eq $blockedThumb) {
+                throw "BLOQUEADO: artefato '$($item.Label)' assinado com o thumbprint de teste local configurado ($thumb). Releases públicas nunca podem usar certificado local de teste."
+              }
+              if ($subject -match 'PID2HMI\s*-\s*Testes\s+Locais' -or $subject -match 'Assinatura\s+de\s+Teste' -or $friendly -match 'Assinatura\s+de\s+Teste') {
+                throw "BLOQUEADO: artefato '$($item.Label)' assinado com certificado identificado como teste local ('$subject')."
+              }
+              if (-not [string]::IsNullOrWhiteSpace($subject) -and $subject -eq $issuer) {
+                throw "BLOQUEADO: artefato '$($item.Label)' assinado com certificado autoassinado ('$subject'). Releases públicas não aceitam certificados autoassinados."
+              }
+
+              Write-Host "[INFO] $($item.Label): assinado por '$subject' (thumbprint=$thumb, Status=$($sig.Status)). Observação: subject distinto de teste não garante por si só reputação pública no SmartScreen."
+            }
+
+            if ($unsignedCount -eq $targets.Count) {
+              Write-Host "[AVISO] Release pública sem assinatura Authenticode configurada ($unsignedCount/$($targets.Count) artefatos não assinados). Publicando sem assinatura pública conforme estado atual do repositório."
+            } elseif ($signedCount -gt 0 -and $unsignedCount -gt 0) {
+              throw "Inconsistência detectada: $signedCount artefato(s) assinado(s) e $unsignedCount sem assinatura na mesma release."
+            }
+          } finally {
+            if (Test-Path -LiteralPath $extractTmp) {
+              Remove-Item -LiteralPath $extractTmp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       - name: Verificar checksums e publicar GitHub Release diretamente
         shell: bash
         env:

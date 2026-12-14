@@ -77,6 +77,7 @@ Ao receber o push da tag `vX.Y.Z`, o workflow **Release on Tag (Tauri v2)** exec
 3. Compila instaladores Tauri v2 (`npx tauri build --bundles nsis,msi`).
 4. Empacota `PID2HMI_<version>_x64-portable.zip` (com `PID2HMI.exe`, `LICENSE.txt` e `README-PORTABLE.txt`) e gera `SHA256SUMS.txt` (LF Unix).
 5. Valida todos os checksums via `sha256sum -c` e publica diretamente o **GitHub Release** com os 4 artefatos (`.exe`, `.msi`, `-portable.zip`, `SHA256SUMS.txt`) **sem depender da cota de Actions Artifacts**.
+6. Valida o isolamento de assinatura pública (rejeitando qualquer certificado autoassinado ou certificado local de teste antes de publicar; caso não haja assinatura pública configurada, registra a ausência de assinatura de forma honesta). Para testes locais de assinatura Authenticode no Windows, consulte [`docs/WINDOWS_LOCAL_SIGNING.md`](WINDOWS_LOCAL_SIGNING.md) — fluxo estritamente local, jamais usado em releases públicas.
 
 > **Republicação manual de tag existente:** caso precise reconstruir uma tag já publicada, execute *Actions → Release on Tag (Tauri v2) → Run workflow* informando a tag (ex.: `v0.13.0`).
 
