@@ -251,6 +251,38 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 - **Instalador WiX `.msi` nativo em runner Windows MSVC:** depende da disponibilidade de minutos/runners `windows-latest` no GitHub Actions.
 - **AVEVA PI Vision (`PIV-01`–`PIV-06`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
 
+---
+
+## 9. Revisão `v0.15.2` — Segurança de Processo (`ESD`/`PSD`/`FGS` em Válvulas e Sinais) & Setpoints `LL`/`L`/`H`/`HH`
+
+- **Commit base:** `b3af2f7` (merge do PR #38 `feat/experion-esd-psd-valves-and-alarm-setpoints` sobre `v0.15.1` `72774bc`)
+- **Escopo:**
+  - Badges confirmados `ESD`/`PSD`/`FGS` (e combinações como `ESD/PSD`) em **válvulas de segurança**, alocados no Stage 3 (`safety_badge_rect` incorporado à `actuator_rect` para proteção contra colisões no Stage 4), renderizados no Stage 5 (`data-safety-badge`, `data-safety-status`) e reconciliados pelo QA Gate bloqueante (`nav_packages` + `instruments` + `valves`), sem nunca renderizar sugestões heurísticas não confirmadas.
+  - Diferenciação visual ISA-101/ASM neutra entre `ESD` (`#4E3E40`/`#352B2D`, linha traço-ponto `#3D2F31` `14,4,4,4`), `PSD` (`#6A5A5A`/`#463C3C`, linha `#5A4B4B` `10,5`), `FGS` (`#535E66`, linha `#4B5860` `6,4`) e BPCS normal (`#555F69`, `#4A525A` `10,7`) via `SignalSafetyKind` em ambos os motores de layout (`stage3_layout.rs` e `stage3_topology_layout.rs`), preservando zero cores vivas de alarme no fundo estático.
+  - Exibição dos setpoints numéricos estruturados `LL`/`L`/`H`/`HH` no rodapé dos cards Experion 4K (`PALL:1.5/PAL:3/PAH:12/PAHH:15`, com fallback automático compacto `LL:1.5/L:3/H:12/HH:15` em cards estreitos e atributo `data-alarm-limits`), preservando siglas puras quando configurados sem setpoint numérico, além de sugestões heurísticas não-confirmantes em `project_from_tag_records` (`domain.rs`).
+  - Higiene do repositório: `.gitignore` raiz para `/Releases/` e correção de `clippy::needless_range_loop` em `crates/pid-ocr/src/postprocess.rs`.
+- **Ambiente de execução:** Windows x64 (`stable-x86_64-pc-windows-gnu` com `-C link-self-contained=yes` + NSIS 3.13 / Node + Vite 6.4.6; sem instância AVEVA PI Vision).
+- **Nota de preservação histórica:** As Seções 1–8 acima permanecem inalteradas em seus respectivos commits históricos.
+
+### 9.1. Comandos Executados no Ciclo `v0.15.2`
+
+| # | Comando | Exit Code | Resultado Real |
+| --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | **218 passed, 0 failed, 1 ignored** (inclui novo `seg_p05_valve_badges_esd_psd_visual_distinction_and_numeric_alarm_setpoints` e `neu_01_to_neu_04`) |
+| 4 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Formatação conforme |
+| 5 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | 0 warnings, 0 erros |
+| 6 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | **61 passed, 0 failed, 1 ignored** (inclui `seg_p02`, `alm_p01_and_exp_p01`, `exp_01_to_exp_08`) |
+| 7 | `npm --prefix pid2hmi/apps/pid-desktop run build` (`tsc -b && vite build`) | `0` | Build TypeScript + Vite concluído (1651 módulos, 8.71s) |
+| 8 | `npx tauri build --bundles nsis -- --locked` (`-C link-self-contained=yes`) | `0` | Instalador NSIS `PID2HMI_0.15.2_x64-setup.exe` (22.76 MiB) + `PID2HMI_0.15.2_x64-portable.zip` (34.57 MiB) compilados (0 DLLs externas MinGW) |
+
+### 9.2. Escopo Não Executado (`v0.15.2`)
+
+- **Instalador WiX `.msi` nativo em runner Windows MSVC:** depende da disponibilidade de minutos/runners `windows-latest` no GitHub Actions.
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+
+
 
 
 

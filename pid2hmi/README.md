@@ -34,7 +34,7 @@ O PID2HMI extrai tags e elementos de P&IDs em **DXF/DWG**, **PDF** (vetorial, an
 
 | App | Stack | Versão |
 |---|---|---|
-| `apps/pid-desktop` | Tauri v2 + React 19 + TypeScript + Tailwind + `pdfjs-dist` + `Windows.Media.Ocr` / `oar-ocr` / Tesseract | `0.15.1` |
+| `apps/pid-desktop` | Tauri v2 + React 19 + TypeScript + Tailwind + `pdfjs-dist` + `Windows.Media.Ocr` / `oar-ocr` / Tesseract | `0.15.2` |
 
 Detalhes de cada módulo em [MODULES.md](MODULES.md). Modelos prontos para importação em [`../templates/`](../templates/README.md).
 
