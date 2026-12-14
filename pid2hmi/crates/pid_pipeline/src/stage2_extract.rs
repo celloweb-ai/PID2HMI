@@ -1230,11 +1230,42 @@ mod ssrf_tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf);
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut expected_total: Option<usize> = None;
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if expected_total.is_none() {
+                        if let Some(pos) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let hdr = String::from_utf8_lossy(&req[..pos]);
+                            let content_len = hdr
+                                .lines()
+                                .find_map(|l| {
+                                    let (k, v) = l.split_once(':')?;
+                                    if k.trim().eq_ignore_ascii_case("content-length") {
+                                        v.trim().parse::<usize>().ok()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(0);
+                            expected_total = Some(pos + 4 + content_len);
+                        }
+                    }
+                    if let Some(tot) = expected_total {
+                        if req.len() >= tot {
+                            break;
+                        }
+                    }
+                }
                 let resp = "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Both);
             }
         });
 

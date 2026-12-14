@@ -3,6 +3,7 @@ name = "pid-tags"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+publish = false
 description = "Banco de dados modular de tags, importacao/exportacao Excel (.xlsx), validacao de limites de alarme e ponte para geracao de telas HMI normalizadas"
 
 [dependencies]
