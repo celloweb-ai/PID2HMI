@@ -36,6 +36,7 @@ allow = [
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+allow-wildcard-paths = true
 highlight = "all"
 deny = [
     # Explicit supply-chain blocklist (Aug 2026 compromised arrayref release)

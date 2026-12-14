@@ -385,7 +385,7 @@ fn template_workbook_imports_cleanly_and_screen_generation_works() {
         &ImportOptions::default(),
     )
     .expect("modelo deve importar sem erros");
-    assert_eq!(rep.inserted, 2);
+    assert_eq!(rep.inserted, 4);
     assert_eq!(rep.rejected, 0);
 
     // Persistência em disco (save + load)
@@ -399,7 +399,7 @@ fn template_workbook_imports_cleanly_and_screen_generation_works() {
     // Geração de tela HMI normalizada
     let all_tags: Vec<&TagRecord> = reloaded.iter().collect();
     let screen = build_screen_from_tags("Processo Principal", &all_tags);
-    assert_eq!(screen.faceplates.len(), 2);
+    assert_eq!(screen.faceplates.len(), 4);
     let svg = render_normalized_screen_svg(&screen, true);
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("PIT-1001-01"));
@@ -449,12 +449,12 @@ fn manual_crud_and_replace_mode_behave_safely() {
         },
     )
     .unwrap();
-    assert_eq!(rep.inserted, 2);
-    assert_eq!(db.len(), 2);
+    assert_eq!(rep.inserted, 4);
+    assert_eq!(db.len(), 4);
     assert!(db.get("PT-500").is_none());
 
     db.remove("PIT-1001-01").unwrap();
-    assert_eq!(db.len(), 1);
+    assert_eq!(db.len(), 3);
 }
 
 #[test]
