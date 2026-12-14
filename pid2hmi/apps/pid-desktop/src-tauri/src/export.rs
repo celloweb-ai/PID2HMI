@@ -984,7 +984,14 @@ mod tests {
         assert_eq!(archive.len(), 6);
         let mut names = Vec::new();
         for i in 0..archive.len() {
-            names.push(archive.by_index(i).expect("entry").name().to_string());
+            names.push(
+                archive
+                    .by_index(i)
+                    .expect("entry")
+                    .name()
+                    .expect("zip entry name")
+                    .into_owned(),
+            );
         }
         assert!(names.iter().any(|n| n.ends_with("_Experion_4K.svg")));
         assert!(names.iter().any(|n| n.ends_with("_Experion_4K.png")));

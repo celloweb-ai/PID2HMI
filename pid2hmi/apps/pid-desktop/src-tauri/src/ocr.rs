@@ -254,8 +254,24 @@ fn recognize_single_pass_tesseract(img: &DynamicImage) -> Result<Vec<(String, [f
         "pid2hmi_ocr_{}_{stamp}_{seq}.png",
         std::process::id()
     ));
-    img.save(&tmp_path)
-        .map_err(|e| format!("Falha ao gravar tile temporário OCR: {e}"))?;
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let file = opts
+            .open(&tmp_path)
+            .map_err(|e| format!("Falha ao criar tile temporário OCR seguro: {e}"))?;
+        let mut writer = std::io::BufWriter::new(file);
+        if let Err(e) = img.write_to(&mut writer, image::ImageFormat::Png) {
+            drop(writer);
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Falha ao gravar tile temporário OCR: {e}"));
+        }
+    }
 
     let output = std::process::Command::new("tesseract")
         .arg(&tmp_path)
@@ -395,6 +411,13 @@ fn recognize_image_words_raw(
     Ok((out, engine))
 }
 
+/// Limite máximo de páginas aceitas em `ocr_pdf_tiles` (alinhado ao `MAX_PAGES` de `pdf.rs`).
+pub const MAX_OCR_PDF_PAGES: usize = 100;
+/// Limite máximo de bytes Base64 por tile PNG enviado via IPC (`16 MiB`).
+pub const MAX_TILE_BASE64_BYTES: usize = 16 * 1024 * 1024;
+/// Limite máximo acumulado de bytes Base64 em um lote OCR (`128 MiB`).
+pub const MAX_TOTAL_OCR_BATCH_BYTES: usize = 128 * 1024 * 1024;
+
 /// Executa OCR nativo sobre tiles PNG renderizados de um PDF (`pdfjs-dist`),
 /// reprojeta cada palavra para coordenadas da página PDF e extrai tags ISA-5.1 + bolhas.
 pub fn ocr_pdf_tiles(
@@ -406,6 +429,53 @@ pub fn ocr_pdf_tiles(
     }
     if tiles.len() > 160 {
         return Err("Limite máximo de 160 tiles por execução OCR excedido.".to_string());
+    }
+
+    let mut total_batch_bytes = 0usize;
+    for tile in &tiles {
+        if tile.page < 1 || tile.page > MAX_OCR_PDF_PAGES {
+            return Err(format!(
+                "Número de página inválido no tile OCR ({}): permitido entre 1 e {MAX_OCR_PDF_PAGES}.",
+                tile.page
+            ));
+        }
+        if !tile.page_width.is_finite()
+            || !tile.page_height.is_finite()
+            || tile.page_width <= 0.0
+            || tile.page_height <= 0.0
+            || !tile.rect_pt.iter().all(|v| v.is_finite())
+        {
+            return Err(format!(
+                "Dimensões ou retângulo não finitos no tile OCR da página {}.",
+                tile.page
+            ));
+        }
+        let clean_len = tile
+            .png_base64
+            .split_once(',')
+            .map(|(_, rhs)| rhs)
+            .unwrap_or(&tile.png_base64)
+            .trim()
+            .len();
+        if clean_len == 0 {
+            return Err(format!(
+                "Payload PNG Base64 vazio no tile OCR da página {}.",
+                tile.page
+            ));
+        }
+        if clean_len > MAX_TILE_BASE64_BYTES {
+            return Err(format!(
+                "Tile OCR da página {} excede o limite de {} bytes Base64 ({} bytes).",
+                tile.page, MAX_TILE_BASE64_BYTES, clean_len
+            ));
+        }
+        total_batch_bytes = total_batch_bytes.saturating_add(clean_len);
+        if total_batch_bytes > MAX_TOTAL_OCR_BATCH_BYTES {
+            return Err(format!(
+                "Lote OCR excede o limite total de {} bytes Base64.",
+                MAX_TOTAL_OCR_BATCH_BYTES
+            ));
+        }
     }
 
     let mut pages_map: BTreeMap<usize, (f64, f64, Vec<Word>)> = BTreeMap::new();
@@ -438,7 +508,7 @@ pub fn ocr_pdf_tiles(
             })
             .collect();
 
-        let entry = pages_map.entry(tile.page.max(1)).or_insert_with(|| {
+        let entry = pages_map.entry(tile.page).or_insert_with(|| {
             (
                 tile.page_width.max(1.0),
                 tile.page_height.max(1.0),
@@ -701,5 +771,48 @@ mod tests {
             assert!(x0 < x1 && x1 <= w);
             assert!(y0 < y1 && y1 <= h);
         }
+    }
+
+    #[test]
+    fn ocr_pdf_tiles_rejects_huge_page_number_without_oom() {
+        let tile = PdfOcrTileInput {
+            page: 10_000_000,
+            page_width: 842.0,
+            page_height: 595.0,
+            rect_pt: [0.0, 0.0, 842.0, 595.0],
+            png_base64: "AAAA".to_string(),
+        };
+        let err = ocr_pdf_tiles("huge.pdf", vec![tile])
+            .expect_err("page number above MAX_OCR_PDF_PAGES must be rejected");
+        assert!(err.contains("100") || err.contains("página inválido"));
+    }
+
+    #[test]
+    fn ocr_pdf_tiles_rejects_oversized_base64_payload() {
+        let oversized = "A".repeat(MAX_TILE_BASE64_BYTES + 16);
+        let tile = PdfOcrTileInput {
+            page: 1,
+            page_width: 842.0,
+            page_height: 595.0,
+            rect_pt: [0.0, 0.0, 842.0, 595.0],
+            png_base64: oversized,
+        };
+        let err = ocr_pdf_tiles("oversized.pdf", vec![tile])
+            .expect_err("base64 payload above MAX_TILE_BASE64_BYTES must be rejected");
+        assert!(err.contains("excede o limite"));
+    }
+
+    #[test]
+    fn ocr_pdf_tiles_rejects_non_finite_geometry() {
+        let tile = PdfOcrTileInput {
+            page: 1,
+            page_width: f64::NAN,
+            page_height: 595.0,
+            rect_pt: [0.0, 0.0, 842.0, 595.0],
+            png_base64: "AAAA".to_string(),
+        };
+        let err = ocr_pdf_tiles("nan.pdf", vec![tile])
+            .expect_err("non-finite dimensions must be rejected");
+        assert!(err.contains("não finitos"));
     }
 }

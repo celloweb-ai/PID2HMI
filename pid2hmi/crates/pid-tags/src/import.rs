@@ -14,8 +14,61 @@ use std::path::Path;
 
 /// Limite de segurança de bytes para leitura de planilhas `.xlsx` (64 MB).
 pub const MAX_XLSX_BYTES: usize = 64 * 1024 * 1024;
+/// Limite de segurança de bytes descompactados somados dentro do container ZIP `.xlsx` (256 MB).
+pub const MAX_XLSX_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+/// Limite de segurança de entradas dentro do container ZIP `.xlsx`.
+pub const MAX_XLSX_ENTRIES: usize = 2_000;
 /// Limite de segurança de linhas processadas por planilha.
 pub const MAX_XLSX_ROWS: usize = 100_000;
+
+/// Valida limites anti-zip-bomb no container ZIP de um `.xlsx` lendo os bytes efetivamente
+/// descompactados com `Read::take`, sem confiar apenas nos cabeçalhos de tamanho do ZIP.
+fn validate_xlsx_zip_limits_with(
+    bytes: &[u8],
+    max_uncompressed_bytes: u64,
+    max_entries: usize,
+) -> Result<()> {
+    use std::io::Read;
+
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| TagDbError::ExcelRead(format!("container ZIP .xlsx inválido: {e}")))?;
+    if archive.len() > max_entries {
+        return Err(TagDbError::ExcelRead(format!(
+            "planilha .xlsx contém {} entradas no ZIP (limite máximo: {max_entries})",
+            archive.len()
+        )));
+    }
+
+    let mut total_uncompressed: u64 = 0;
+    let mut buf = [0u8; 8192];
+    for idx in 0..archive.len() {
+        let entry = archive
+            .by_index(idx)
+            .map_err(|e| TagDbError::ExcelRead(format!("entrada ZIP #{idx} inválida: {e}")))?;
+        let remaining = max_uncompressed_bytes.saturating_sub(total_uncompressed);
+        let mut limited = entry.take(remaining.saturating_add(1));
+        loop {
+            let n = limited.read(&mut buf).map_err(|e| {
+                TagDbError::ExcelRead(format!("falha ao descompactar entrada ZIP #{idx}: {e}"))
+            })?;
+            if n == 0 {
+                break;
+            }
+            total_uncompressed = total_uncompressed.saturating_add(n as u64);
+            if total_uncompressed > max_uncompressed_bytes {
+                return Err(TagDbError::ExcelRead(format!(
+                    "planilha .xlsx rejeitada: conteúdo descompactado excede o limite de {} MB (proteção anti-zip-bomb)",
+                    max_uncompressed_bytes / (1024 * 1024)
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_xlsx_zip_limits(bytes: &[u8]) -> Result<()> {
+    validate_xlsx_zip_limits_with(bytes, MAX_XLSX_UNCOMPRESSED_BYTES, MAX_XLSX_ENTRIES)
+}
 
 /// Prévia estrutural de uma planilha Excel antes da importação definitiva.
 #[derive(Debug, Clone)]
@@ -83,6 +136,7 @@ pub fn inspect_xlsx_bytes(bytes: &[u8], preferred_sheet: Option<&str>) -> Result
             MAX_XLSX_BYTES / (1024 * 1024)
         )));
     }
+    validate_xlsx_zip_limits(bytes)?;
     let mut workbook: Xlsx<Cursor<&[u8]>> =
         Xlsx::new(Cursor::new(bytes)).map_err(|e| TagDbError::ExcelRead(e.to_string()))?;
     let sheet_names = workbook.sheet_names();
@@ -166,6 +220,7 @@ pub fn import_xlsx_bytes(
             MAX_XLSX_BYTES / (1024 * 1024)
         )));
     }
+    validate_xlsx_zip_limits(bytes)?;
     let mut workbook: Xlsx<Cursor<&[u8]>> =
         Xlsx::new(Cursor::new(bytes)).map_err(|e| TagDbError::ExcelRead(e.to_string()))?;
     let sheet_names = workbook.sheet_names();
@@ -613,5 +668,64 @@ fn parse_alarm_data(cell: &Data) -> std::result::Result<Option<AlarmLimit>, Stri
         Data::DateTime(_) | Data::DateTimeIso(_) | Data::DurationIso(_) => {
             Err("célula de alarme contém data/hora em vez de número ou 'X'".to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod zip_security_tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    #[test]
+    fn rejects_synthetic_zip_bomb_exceeding_uncompressed_limit() {
+        let mut cursor = Cursor::new(Vec::<u8>::new());
+        {
+            let mut zw = ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zw.start_file("xl/worksheets/sheet1.xml", opts)
+                .expect("start zip entry");
+            // 1 MiB of zeros compresses down to ~1 KiB
+            let chunk = vec![0u8; 64 * 1024];
+            for _ in 0..16 {
+                zw.write_all(&chunk).expect("write zeros");
+            }
+            zw.finish().expect("finish zip");
+        }
+        let zip_bytes = cursor.into_inner();
+        assert!(
+            zip_bytes.len() < 16 * 1024,
+            "compressed bomb should be tiny, got {} bytes",
+            zip_bytes.len()
+        );
+
+        let err = validate_xlsx_zip_limits_with(&zip_bytes, 64 * 1024, MAX_XLSX_ENTRIES)
+            .expect_err("zip bomb exceeding uncompressed limit must be rejected");
+        assert!(
+            err.to_string().contains("zip-bomb") || err.to_string().contains("excede o limite"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn rejects_xlsx_zip_exceeding_max_entries_limit() {
+        let mut cursor = Cursor::new(Vec::<u8>::new());
+        {
+            let mut zw = ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            for i in 0..=MAX_XLSX_ENTRIES {
+                zw.start_file(format!("e{i}.xml"), opts)
+                    .expect("start entry");
+            }
+            zw.finish().expect("finish zip");
+        }
+        let zip_bytes = cursor.into_inner();
+        let err = inspect_xlsx_bytes(&zip_bytes, None)
+            .expect_err("archive exceeding MAX_XLSX_ENTRIES must be rejected");
+        assert!(
+            err.to_string().contains("entradas no ZIP"),
+            "unexpected error: {err}"
+        );
     }
 }

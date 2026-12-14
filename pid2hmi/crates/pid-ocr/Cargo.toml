@@ -3,6 +3,7 @@ name = "pid-ocr"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+publish = false
 description = "OCR para P&IDs escaneados com oar-ocr (Apache-2.0), PP-OCRv5 e PP-LCNet_x1_0_textline_ori (tags 90/270 graus)"
 
 [features]

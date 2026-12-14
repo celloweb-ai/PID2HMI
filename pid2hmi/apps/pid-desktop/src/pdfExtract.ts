@@ -154,11 +154,15 @@ export async function extractPdfJsPages(
         ) {
           continue;
         }
-        const vr = viewport.convertToViewportRectangle(annot.rect);
-        const ax0 = Math.max(0, Math.min(vr[0], vr[2]));
-        const ax1 = Math.min(pageW, Math.max(vr[0], vr[2]));
-        const ay0 = Math.max(0, Math.min(vr[1], vr[3]));
-        const ay1 = Math.min(pageH, Math.max(vr[1], vr[3]));
+        const [m0, m1, m2, m3, m4, m5] = viewport.transform;
+        const p0x = m0 * annot.rect[0] + m2 * annot.rect[1] + m4;
+        const p0y = m1 * annot.rect[0] + m3 * annot.rect[1] + m5;
+        const p1x = m0 * annot.rect[2] + m2 * annot.rect[3] + m4;
+        const p1y = m1 * annot.rect[2] + m3 * annot.rect[3] + m5;
+        const ax0 = Math.max(0, Math.min(p0x, p1x));
+        const ax1 = Math.min(pageW, Math.max(p0x, p1x));
+        const ay0 = Math.max(0, Math.min(p0y, p1y));
+        const ay1 = Math.min(pageH, Math.max(p0y, p1y));
         const lines = text
           .split(/\r?\n/)
           .map((l) => l.trim())

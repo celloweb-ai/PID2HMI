@@ -15,9 +15,13 @@ const MAX_TOOLTIP_WIDTH_PX = 320;
 function readTooltipText(el: HTMLElement): string | null {
   const nativeTitle = el.getAttribute("title");
   if (nativeTitle && nativeTitle.trim().length > 0) {
+    const trimmed = nativeTitle.trim();
     el.setAttribute("data-tooltip", nativeTitle);
+    if (!el.hasAttribute("aria-label")) {
+      el.setAttribute("aria-label", trimmed);
+    }
     el.removeAttribute("title");
-    return nativeTitle.trim();
+    return trimmed;
   }
   const stored = el.getAttribute("data-tooltip");
   if (stored && stored.trim().length > 0) {
@@ -108,14 +112,38 @@ export function GlobalTooltipLayer() {
       }
     };
 
-    // Use mousemove with elementFromPoint fallback so even disabled buttons show tooltips reliably
-    const onPointerMove = (e: PointerEvent) => {
+    // Throttle pointermove via requestAnimationFrame and restrict elementsFromPoint
+    // to avoid hit-testing overhead during canvas/SVG pan & zoom operations.
+    let rafId: number | null = null;
+    let pendingEvent: PointerEvent | null = null;
+
+    const processPointerMove = () => {
+      rafId = null;
+      const e = pendingEvent;
+      pendingEvent = null;
+      if (!e) return;
+
+      // Skip hit-testing while dragging/panning with a mouse button pressed
+      if (e.buttons !== 0) {
+        if (activeElRef.current !== null) hide();
+        return;
+      }
+
       let found = findTooltipTarget(e.target);
-      if (!found) {
-        const els = document.elementsFromPoint(e.clientX, e.clientY);
-        for (const candidate of els) {
-          found = findTooltipTarget(candidate);
-          if (found) break;
+      if (!found && e.target instanceof Element) {
+        // Only run elementsFromPoint when the pointer is not over a large canvas/SVG pan surface
+        // and might be hovering over a disabled button/control that swallows direct pointer events.
+        const tag = e.target.tagName.toLowerCase();
+        const isPanSurface =
+          tag === "canvas" ||
+          tag === "svg" ||
+          e.target.closest("svg") !== null;
+        if (!isPanSurface && e.target.querySelector(":disabled") !== null) {
+          const els = document.elementsFromPoint(e.clientX, e.clientY);
+          for (const candidate of els) {
+            found = findTooltipTarget(candidate);
+            if (found) break;
+          }
         }
       }
       if (!found) {
@@ -126,6 +154,13 @@ export function GlobalTooltipLayer() {
         return;
       }
       scheduleShow(found.el, found.text, false);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      pendingEvent = e;
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(processPointerMove);
+      }
     };
 
     const onFocusIn = (e: FocusEvent) => {
@@ -147,10 +182,14 @@ export function GlobalTooltipLayer() {
         if (m.type === "attributes" && m.attributeName === "title" && m.target instanceof HTMLElement) {
           const val = m.target.getAttribute("title");
           if (val && val.trim().length > 0) {
+            const trimmed = val.trim();
             m.target.setAttribute("data-tooltip", val);
+            if (!m.target.hasAttribute("aria-label")) {
+              m.target.setAttribute("aria-label", trimmed);
+            }
             m.target.removeAttribute("title");
             if (activeElRef.current === m.target) {
-              setTip(computePosition(m.target, val.trim()));
+              setTip(computePosition(m.target, trimmed));
             }
           }
         }
@@ -173,6 +212,11 @@ export function GlobalTooltipLayer() {
 
     return () => {
       clearTimer();
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      pendingEvent = null;
       observer.disconnect();
       document.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerdown", hide, true);

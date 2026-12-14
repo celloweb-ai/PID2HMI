@@ -80,6 +80,11 @@ Ao receber o push da tag `vX.Y.Z`, o workflow **Release on Tag (Tauri v2)** exec
 
 > **Republicação manual de tag existente:** caso precise reconstruir uma tag já publicada, execute *Actions → Release on Tag (Tauri v2) → Run workflow* informando a tag (ex.: `v0.13.0`).
 
+### Status de Assinatura Digital Authenticode (Windows)
+- **Releases públicas atuais (`release-on-tag.yml`):** os binários e instaladores Windows (`.exe`, `.msi`, `PID2HMI.exe` no ZIP portátil) são distribuídos **sem assinatura Authenticode pública** (sem certificado EV/OV ou Azure Trusted Signing configurado no CI), destinados à revisão de engenharia em ambientes controlados.
+- **Integridade verificável:** todo release inclui `SHA256SUMS.txt` validado no CI (`sha256sum -c`) e passa previamente por `cargo deny check`, `cargo audit` e `npm audit --audit-level=high`.
+- **Requisito para distribuição externa / produção:** antes de qualquer distribuição corporativa a terceiros, configure um certificado Authenticode emitido por CA pública confiável (ou Trusted Signing) em segredos protegidos do CI, com *timestamp* RFC 3161 (`/tr ... /td SHA256`). Nunca utilize certificados autoassinados em releases públicas.
+
 ---
 
 ## 5. Validação Pós-Publicação

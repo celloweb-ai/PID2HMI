@@ -428,10 +428,14 @@ export function ToolsView({
                   key={sym.id}
                   className="hmi-panel flex flex-col items-center p-4 text-center"
                 >
-                  <div
-                    className="hmi-subtle flex h-24 w-24 items-center justify-center p-2"
-                    dangerouslySetInnerHTML={{ __html: sym.svg }}
-                  />
+                  <div className="hmi-subtle flex h-24 w-24 items-center justify-center p-2">
+                    <img
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(sym.svg)}`}
+                      alt={lang === "pt" ? sym.name_pt : sym.name_en}
+                      draggable={false}
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
                   <div className="mt-3 text-xs font-bold">
                     {lang === "pt" ? sym.name_pt : sym.name_en}
                   </div>

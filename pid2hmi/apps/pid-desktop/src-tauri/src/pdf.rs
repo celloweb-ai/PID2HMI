@@ -1940,7 +1940,9 @@ pub fn extract_titleblock_title(pages: &[ExtractedPage]) -> Option<String> {
             if grp.len() >= 3 {
                 continue;
             }
-            let last = *grp.last().unwrap();
+            let Some(&last) = grp.last() else {
+                continue;
+            };
             let v_gap = seg.y_mid - last.y_mid;
             let max_v_gap = (last.height.max(seg.height) * 2.6).clamp(14.0, ph * 0.045);
             let h_overlap = seg.x0 <= last.x1 + pw * 0.04 && seg.x1 >= last.x0 - pw * 0.04;

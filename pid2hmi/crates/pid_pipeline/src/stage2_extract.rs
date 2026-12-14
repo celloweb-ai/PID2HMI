@@ -113,9 +113,49 @@ pub struct ExtractionAudit {
     pub topology_warnings: Vec<String>,
 }
 
+/// Checks whether an IPv6 address is IPv4-mapped (`::ffff:a.b.c.d`) and extracts the IPv4 address.
+fn ipv6_to_mapped_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let seg = v6.segments();
+    if seg[0..5] == [0, 0, 0, 0, 0] && seg[5] == 0xffff {
+        let oct = v6.octets();
+        Some(std::net::Ipv4Addr::new(oct[12], oct[13], oct[14], oct[15]))
+    } else {
+        None
+    }
+}
+
+fn reject_disallowed_ipv4(v4: std::net::Ipv4Addr) -> Result<(), ExtractError> {
+    if v4.is_loopback() {
+        return Ok(());
+    }
+    if v4.is_link_local() {
+        return Err(ExtractError::EndpointPolicy(
+            "acesso a endereço link-local / metadados de nuvem bloqueado".to_string(),
+        ));
+    }
+    if v4.is_unspecified() || v4.is_broadcast() || v4.is_multicast() {
+        return Err(ExtractError::EndpointPolicy(
+            "endereço IP reservado (unspecified/broadcast/multicast) bloqueado".to_string(),
+        ));
+    }
+    let oct = v4.octets();
+    let is_cgnat = oct[0] == 100 && (oct[1] & 0xc0) == 64;
+    if v4.is_private() || is_cgnat {
+        return Err(ExtractError::EndpointPolicy(
+            "acesso a faixa IP privada (RFC 1918 / CGNAT) bloqueado para endpoint VLM".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Validates a VLM endpoint URL against transport and SSRF guardrails:
-/// - Must use `https://` for remote endpoints (`http://` allowed only for loopback localhost/127.0.0.1/[::1]).
-/// - Rejects cloud metadata hosts (`169.254.169.254`, `metadata.google.internal`) and invalid schemes.
+/// - Parses strictly via `reqwest::Url::parse`.
+/// - Must use `https://` for remote endpoints (`http://` allowed exclusively for literal loopback
+///   `localhost`, `127.0.0.1`, or `::1`).
+/// - Rejects embedded credentials (`user:pass@host`).
+/// - Rejects cloud metadata hosts (`169.254.169.254`, `metadata.google.internal`, `metadata.goog`),
+///   link-local (`169.254.0.0/16`, `fe80::/10`), unspecified (`0.0.0.0`, `::`), multicast, broadcast,
+///   IPv4-mapped IPv6 (`::ffff:...`), RFC 1918 private ranges, and IPv6 ULA (`fc00::/7`).
 pub fn validate_vlm_endpoint(endpoint_url: &str) -> Result<(), ExtractError> {
     let trimmed = endpoint_url.trim();
     if trimmed.is_empty() {
@@ -123,49 +163,81 @@ pub fn validate_vlm_endpoint(endpoint_url: &str) -> Result<(), ExtractError> {
             "endpoint_url vazio".to_string(),
         ));
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let (is_https, rest) = if let Some(r) = lower.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = lower.strip_prefix("http://") {
-        (false, r)
-    } else {
+    let url = reqwest::Url::parse(trimmed)
+        .map_err(|_| ExtractError::EndpointPolicy("endpoint_url inválido".to_string()))?;
+
+    let is_https = match url.scheme() {
+        "https" => true,
+        "http" => false,
+        _ => {
+            return Err(ExtractError::EndpointPolicy(
+                "apenas esquemas https:// (ou http:// em localhost) são permitidos".to_string(),
+            ));
+        }
+    };
+
+    if !url.username().is_empty() || url.password().is_some() {
         return Err(ExtractError::EndpointPolicy(
-            "apenas esquemas https:// (ou http:// em localhost) são permitidos".to_string(),
+            "credenciais embutidas na URL do endpoint VLM não são permitidas".to_string(),
         ));
-    };
+    }
 
-    let authority = rest.split('/').next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if host_port.starts_with('[') {
-        host_port
-            .split(']')
-            .next()
-            .unwrap_or("")
-            .trim_start_matches('[')
-    } else {
-        host_port.split(':').next().unwrap_or("")
-    };
-
-    if host.is_empty() {
+    let raw_host = url
+        .host_str()
+        .ok_or_else(|| ExtractError::EndpointPolicy("host ausente no endpoint VLM".to_string()))?;
+    let host_clean = raw_host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if host_clean.is_empty() {
         return Err(ExtractError::EndpointPolicy(
             "host ausente no endpoint VLM".to_string(),
         ));
     }
 
-    if host == "169.254.169.254"
-        || host == "metadata.google.internal"
-        || host == "metadata.goog"
-        || host.starts_with("169.254.")
+    if host_clean == "169.254.169.254"
+        || host_clean == "metadata.google.internal"
+        || host_clean == "metadata.goog"
+        || host_clean.ends_with(".metadata.google.internal")
+        || host_clean.starts_with("169.254.")
     {
         return Err(ExtractError::EndpointPolicy(
             "acesso a endereço de metadados de nuvem bloqueado".to_string(),
         ));
     }
 
-    let is_loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
-    if !is_https && !is_loopback {
+    if let Ok(ip) = host_clean.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => reject_disallowed_ipv4(v4)?,
+            std::net::IpAddr::V6(v6) => {
+                if let Some(mapped_v4) = ipv6_to_mapped_v4(v6) {
+                    reject_disallowed_ipv4(mapped_v4)?;
+                    if !is_https {
+                        return Err(ExtractError::EndpointPolicy(
+                            "http:// permitido apenas para loopback literal (localhost/127.0.0.1/::1)"
+                                .to_string(),
+                        ));
+                    }
+                } else if !v6.is_loopback() {
+                    let seg0 = v6.segments()[0];
+                    let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                    let is_ula = (seg0 & 0xfe00) == 0xfc00;
+                    if v6.is_unspecified() || v6.is_multicast() || is_link_local || is_ula {
+                        return Err(ExtractError::EndpointPolicy(
+                            "endereço IPv6 reservado/link-local/privado bloqueado para endpoint VLM"
+                                .to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    let is_literal_loopback =
+        host_clean == "localhost" || host_clean == "127.0.0.1" || host_clean == "::1";
+    if !is_https && !is_literal_loopback {
         return Err(ExtractError::EndpointPolicy(
-            "endpoint remoto exige HTTPS (http:// permitido apenas para localhost/127.0.0.1)"
+            "endpoint remoto exige HTTPS (http:// permitido apenas para localhost/127.0.0.1/::1)"
                 .to_string(),
         ));
     }
@@ -424,6 +496,18 @@ fn strip_markdown_fences(s: &str) -> &str {
     }
 }
 
+/// Builds the hardened VLM HTTP client with redirects disabled to prevent 3xx SSRF bypasses.
+fn build_vlm_http_client(
+    timeout_secs: u64,
+    api_key: &str,
+) -> Result<reqwest::Client, ExtractError> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs.max(5)))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| ExtractError::Http(sanitize_error_text(&e.to_string(), api_key)))
+}
+
 /// Runs parallel VLM extraction across all tiles via `tokio::task::JoinSet`, then reconciles,
 /// deduplicates deterministically, detects conflicts, and validates topology.
 pub async fn extract_from_ingest_with_vlm(
@@ -450,10 +534,7 @@ pub async fn extract_from_ingest_with_vlm(
         return Ok((model, audit));
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(cfg.timeout_secs.max(5)))
-        .build()
-        .map_err(|e| ExtractError::Http(sanitize_error_text(&e.to_string(), &cfg.api_key)))?;
+    let client = build_vlm_http_client(cfg.timeout_secs, &cfg.api_key)?;
 
     let hints_summary = format!(
         "doc={:?}, rev={:?}, module={:?}, sample_tags={:?}",
@@ -1099,4 +1180,136 @@ pub fn extract_offline_from_ingest(
         ],
     };
     (model, audit)
+}
+
+#[cfg(test)]
+mod ssrf_tests {
+    use super::*;
+    use crate::stage1_ingest::{RenderedTile, TileKind, VectorMetadataHints};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn validate_vlm_endpoint_blocks_credentials_ipv4_mapped_unspecified_and_rfc1918() {
+        // Allowed
+        assert!(validate_vlm_endpoint("https://api.openai.com/v1/chat/completions").is_ok());
+        assert!(validate_vlm_endpoint("http://localhost:11434/v1/chat/completions").is_ok());
+        assert!(validate_vlm_endpoint("http://127.0.0.1:8080/v1/chat/completions").is_ok());
+        assert!(validate_vlm_endpoint("http://[::1]:8080/v1/chat/completions").is_ok());
+
+        // Embedded credentials
+        assert!(validate_vlm_endpoint("https://user:pass@api.openai.com/v1/chat").is_err());
+        assert!(validate_vlm_endpoint("http://admin@127.0.0.1:8080/v1/chat").is_err());
+
+        // IPv4-mapped IPv6 metadata & private ranges
+        assert!(
+            validate_vlm_endpoint("https://[::ffff:169.254.169.254]/latest/meta-data/").is_err()
+        );
+        assert!(validate_vlm_endpoint("https://[::ffff:10.0.0.1]/v1").is_err());
+        assert!(validate_vlm_endpoint("http://[::ffff:127.0.0.1]:8080/v1").is_err());
+
+        // Unspecified / link-local / multicast / broadcast
+        assert!(validate_vlm_endpoint("https://0.0.0.0/v1").is_err());
+        assert!(validate_vlm_endpoint("http://0.0.0.0:8080/v1").is_err());
+        assert!(validate_vlm_endpoint("https://[::]/v1").is_err());
+        assert!(validate_vlm_endpoint("https://[fe80::1]/v1").is_err());
+        assert!(validate_vlm_endpoint("https://255.255.255.255/v1").is_err());
+        assert!(validate_vlm_endpoint("https://224.0.0.1/v1").is_err());
+
+        // RFC 1918 private & IPv6 ULA
+        assert!(validate_vlm_endpoint("https://10.0.0.1/v1").is_err());
+        assert!(validate_vlm_endpoint("https://172.16.0.5/v1").is_err());
+        assert!(validate_vlm_endpoint("https://192.168.1.10/v1").is_err());
+        assert!(validate_vlm_endpoint("https://[fc00::1]/v1").is_err());
+        assert!(validate_vlm_endpoint("https://[fd12:3456::1]/v1").is_err());
+    }
+
+    #[tokio::test]
+    async fn vlm_client_blocks_302_redirect_ssrf_attempt() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback mock");
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut expected_total: Option<usize> = None;
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if expected_total.is_none() {
+                        if let Some(pos) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let hdr = String::from_utf8_lossy(&req[..pos]);
+                            let content_len = hdr
+                                .lines()
+                                .find_map(|l| {
+                                    let (k, v) = l.split_once(':')?;
+                                    if k.trim().eq_ignore_ascii_case("content-length") {
+                                        v.trim().parse::<usize>().ok()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(0);
+                            expected_total = Some(pos + 4 + content_len);
+                        }
+                    }
+                    if let Some(tot) = expected_total {
+                        if req.len() >= tot {
+                            break;
+                        }
+                    }
+                }
+                let resp = "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        });
+
+        let ingest = IngestResult {
+            page_width_pt: 842.0,
+            page_height_pt: 595.0,
+            master_width_px: 64,
+            master_height_px: 64,
+            used_pdfium: false,
+            diagnostic: String::new(),
+            cleaned_text: String::new(),
+            hints: VectorMetadataHints::default(),
+            tiles: vec![RenderedTile {
+                kind: TileKind::TileHeader,
+                width_px: 64,
+                height_px: 64,
+                normalized_bounds: TileKind::TileHeader.normalized_bounds(),
+                png_bytes: vec![0x89, 0x50, 0x4E, 0x47],
+                saved_path: None,
+            }],
+        };
+
+        let cfg = VlmConfig {
+            endpoint_url: format!("http://127.0.0.1:{port}/v1/chat/completions"),
+            api_key: "sk-test-secret-key".to_string(),
+            model: "test-model".to_string(),
+            timeout_secs: 5,
+            require_complete_tiles: true,
+            max_retries: 0,
+            initial_backoff_ms: 10,
+        };
+
+        let err = extract_from_ingest_with_vlm(&ingest, &cfg, "Test")
+            .await
+            .expect_err("302 redirect must fail without being followed");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("302"),
+            "expected HTTP 302 error proving redirect was not followed, got: {msg}"
+        );
+        assert!(
+            !msg.contains("sk-test-secret-key"),
+            "API key must never leak in error message"
+        );
+        let _ = server.join();
+    }
 }

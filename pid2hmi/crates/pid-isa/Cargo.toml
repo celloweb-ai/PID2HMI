@@ -3,6 +3,7 @@ name = "pid-isa"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+publish = false
 
 [dependencies]
 regex = { workspace = true }

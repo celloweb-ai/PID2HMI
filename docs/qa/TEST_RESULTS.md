@@ -282,6 +282,39 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 - **Instalador WiX `.msi` nativo em runner Windows MSVC:** depende da disponibilidade de minutos/runners `windows-latest` no GitHub Actions.
 - **AVEVA PI Vision (`PIV-01`–`PIV-06`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
 
+---
+
+## 10. Auditoria Técnica Completa `v0.15.4` — 22 Achados (`P2H-A1..A3`, `P2H-M1..M7`, `P2H-B1..B12`)
+
+- **Commit base auditado:** `b4461d25d154b384b8bf5e684d70246516a1e65e` (`v0.15.4`)
+- **Branch de execução:** `fix/audit-v0.15.4` (commit verificado `639325b90076d1cbbe6e579c7e64d3995f6a9fe1`)
+- **Escopo:** Remediação integral dos 22 achados técnicos de segurança, integridade, robustez e supply chain em 3 fases (`P2H-A1..A3`, `P2H-M1..M7`, `P2H-B1..B12`), além da eliminação das vulnerabilidades de supply chain descobertas pelos novos gates (`pdfjs-dist` `GHSA-hq66-cqwq-w95j` → `6.5.438` e `zip 2.6.1` `RUSTSEC-2026-0367/0368/0369/0429/0545/0548` → `9.9.0`).
+- **Ambiente de execução:**
+  - Local (Windows x64): `cargo fmt --check`, `cargo clippy --locked` (`pid2hmi`), `npm audit --audit-level=high` e `npm run build` (testes binários locais do workspace Rust enfrentam restrição `0xc0000005` do sandbox local e foram executados integralmente nos runners GitHub Actions Linux + Windows MSVC).
+  - GitHub Actions CI (`#49373452166` e `#49373461160`): `ubuntu-latest` + `windows-latest` MSVC com `--locked`, `cargo-deny`, `cargo-audit`, `npm audit` e geração completa de instaladores Tauri v2 (NSIS `.exe`, WiX `.msi`, `-portable.zip`, `SHA256SUMS.txt`).
+- **Nota de preservação histórica:** As Seções 1–9 acima permanecem inalteradas em seus respectivos ciclos históricos.
+
+### 10.1. Comandos Executados no Ciclo de Auditoria `v0.15.4`
+
+| # | Comando | Exit Code | Ambiente / Evidência | Resultado Real |
+| --- | --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Local + CI `#49373452166` (Linux & Windows) | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | Local + CI `#49373452166` (Linux & Windows) | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | CI `#49373452166` (Linux & Windows MSVC) | **229 passed, 0 failed, 1 ignored** (`external_xlsx_import_export_reimport_roundtrip`, requer `PID2HMI_TEST_TAGS_XLSX`); inclui `ssrf_tests::*`, `atomic_save_roundtrip_*`, `zip_security_tests::*`, `csv_escape_neutralizes_formula_injection_*`, `tag_length_limit_counts_unicode_chars_*`, `sha256_matches_fips_180_4_vector`, `extract_title_hint_handles_unicode_portuguese_accented_prefix`, `neu_01_to_neu_04` |
+| 4 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Local + CI `#49373461160` (Linux) | Formatação conforme |
+| 5 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | CI `#49373461160` (Linux & Windows MSVC) | 0 warnings, 0 erros |
+| 6 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | CI `#49373461160` (Linux & Windows MSVC) | **70 passed, 0 failed, 1 ignored** (`pdf::tests::local_reference_pdf`); inclui `ocr_pdf_tiles_rejects_huge_page_number_without_oom`, `ocr_pdf_tiles_rejects_oversized_base64_payload`, `ocr_pdf_tiles_rejects_non_finite_geometry`, `load_session_rejects_future_schema_corrupted_json_and_unc_paths` |
+| 7 | `npm --prefix pid2hmi/apps/pid-desktop run build` (`tsc -b && vite build`) | `0` | Local + CI `#49373461160` (Linux & Windows) | Build concluído (1652 módulos, `pdfjs-dist 6.5.438`) |
+| 8 | `cargo deny --locked --config deny.toml check bans licenses sources` (ambos workspaces) | `0` | CI `#49373452166` + `#49373461160` | 0 erros (`wildcards = "deny"`, `allow-wildcard-paths = true`) |
+| 9 | `cargo audit --file pid2hmi/Cargo.lock` + `src-tauri/Cargo.lock` | `0` | CI `#49373452166` + `#49373461160` | **0 vulnerabilidades** (após migração `zip 2.6.1` → `9.9.0`) |
+| 10 | `npm --prefix pid2hmi/apps/pid-desktop audit --audit-level=high` | `0` | Local + CI `#49373452166` + `#49373461160` | **0 vulnerabilidades** (após migração `pdfjs-dist 5.7.284` → `6.5.438`) |
+
+### 10.2. Escopo Não Executado (`v0.15.4` Auditoria)
+
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+- **Teste interativo de CSP em janela WebView2 Windows ao vivo:** a política CSP foi ativada em `tauri.conf.json` com diretivas compatíveis com Vite, Tailwind, worker local de `pdfjs-dist` (`worker-src 'self' blob:`), `wasm-unsafe-eval`, `data:`/`blob:` e `ipc:`; recomenda-se conferência visual rápida na abertura do binário Windows gerado.
+
+
 
 
 

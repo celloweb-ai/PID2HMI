@@ -77,7 +77,7 @@ pub fn validate_tag_record(record: &TagRecord, config: &ValidationConfig) -> Res
             "campo Tag é obrigatório".to_string(),
         ));
     }
-    if tag.len() > 128 {
+    if tag.chars().count() > 128 {
         return Err(TagDbError::Validation(format!(
             "tag '{tag}' excede o limite de 128 caracteres"
         )));
@@ -102,4 +102,40 @@ pub fn validate_tag_record(record: &TagRecord, config: &ValidationConfig) -> Res
 
     validate_alarm_consistency(&record.alarms)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AlarmLimits, TagStatus};
+
+    #[test]
+    fn tag_length_limit_counts_unicode_chars_not_utf8_bytes() {
+        let accented_128: String = "Ã".repeat(128);
+        assert!(accented_128.len() > 128, "UTF-8 byte length exceeds 128");
+        let rec_ok = TagRecord::new(
+            accented_128,
+            "Tag acentuado no limite exato",
+            "barg",
+            AlarmLimits::default(),
+            "test",
+            TagStatus::Active,
+        );
+        validate_tag_record(&rec_ok, &ValidationConfig::default())
+            .expect("128 Unicode characters must be accepted");
+
+        let accented_129: String = "Ã".repeat(129);
+        let rec_too_long = TagRecord::new(
+            accented_129,
+            "Tag acima do limite",
+            "barg",
+            AlarmLimits::default(),
+            "test",
+            TagStatus::Active,
+        );
+        assert!(
+            validate_tag_record(&rec_too_long, &ValidationConfig::default()).is_err(),
+            "129 Unicode characters must be rejected"
+        );
+    }
 }
