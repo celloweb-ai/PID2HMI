@@ -1758,7 +1758,7 @@ async fn bulk_set_safety(
 /// renderizações posteriores (ou merges de OCR) sobrescrevam as conexões de processo para
 /// `Unassigned` e movam os instrumentos para a zona auxiliar sem ligação à linha.
 fn sync_materialized_attachments_to_project(project: &mut Project, model: &pid_pipeline::HmiModel) {
-    let by_tag: HashMap<String, pid_pipeline::AttachmentRef> = model
+    let by_tag: std::collections::HashMap<String, pid_pipeline::AttachmentRef> = model
         .instruments
         .iter()
         .filter(|n| !matches!(n.attached_to, pid_pipeline::AttachmentRef::Unassigned))
