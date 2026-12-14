@@ -220,7 +220,7 @@ export function PreviewStep({
   useEffect(() => {
     if (sourcePreview.kind !== "pdf_document") {
       setPdfDoc((prev) => {
-        if (prev) void prev.destroy();
+        if (prev) void prev.cleanup();
         return null;
       });
       setPdfPageDims(null);
@@ -238,11 +238,11 @@ export function PreviewStep({
     loadingTask.promise
       .then((doc) => {
         if (cancelled) {
-          void doc.destroy();
+          void doc.cleanup();
           return;
         }
         setPdfDoc((prev) => {
-          if (prev) void prev.destroy();
+          if (prev) void prev.cleanup();
           return doc;
         });
         setPdfPage(1);

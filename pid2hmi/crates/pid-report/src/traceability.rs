@@ -20,11 +20,32 @@ pub struct TraceabilityMatrix {
     pub entries: Vec<TraceEntry>,
 }
 
-fn csv_escape(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
+/// Escapa e neutraliza uma célula CSV contra CSV/Formula Injection (OWASP).
+///
+/// Células iniciadas por `=`, `+`, `-`, `@`, `\t` ou `\r` recebem prefixo `'`
+/// (exceto números negativos puros válidos, como `-12.50`), e valores contendo
+/// `,`, `"`, `\n` ou `\r` são envolvidos em aspas duplas com escape `""`.
+pub fn csv_escape(value: &str) -> String {
+    let trimmed = value.trim_start();
+    let is_pure_negative_number = trimmed.starts_with('-')
+        && trimmed.len() > 1
+        && trimmed.parse::<f64>().is_ok_and(f64::is_finite);
+    let starts_dangerous = value
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '\t' | '\r'))
+        && !is_pure_negative_number;
+
+    let safe = if starts_dangerous {
+        format!("'{value}")
     } else {
         value.to_string()
+    };
+
+    if safe.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe
     }
 }
 
@@ -91,6 +112,11 @@ impl TraceabilityMatrix {
         }
         out
     }
+
+    /// Exporta a matriz de rastreabilidade em CSV UTF-8 com BOM (`\u{FEFF}`) para Excel pt-BR.
+    pub fn to_csv_with_bom(&self) -> String {
+        format!("\u{FEFF}{}", self.to_csv())
+    }
 }
 
 #[cfg(test)]
@@ -126,5 +152,40 @@ mod tests {
         let summary = report.to_summary_text("FPSO", &matrix);
         assert!(summary.contains("Cobertura (%)   : 100.00%"));
         assert!(summary.contains("S26"));
+    }
+
+    #[test]
+    fn csv_escape_neutralizes_formula_injection_and_preserves_negative_numbers() {
+        let mut matrix = TraceabilityMatrix::new();
+        matrix.entries.push(TraceEntry {
+            tag: "=HYPERLINK(\"http://evil\")".into(),
+            symbol: "+SUM(A1:A2)".into(),
+            target: "pivision".into(),
+            layer: "@cmd|' /C calc'!A0".into(),
+            confidence: 0.85,
+            decision: "Pendente".into(),
+            origin: "-42.5".into(),
+        });
+
+        let csv = matrix.to_csv();
+        assert!(
+            csv.contains("\"'=HYPERLINK(\"\"http://evil\"\")\""),
+            "formula tag must be neutralized with leading single quote: {csv}"
+        );
+        assert!(
+            csv.contains("'+SUM(A1:A2)"),
+            "leading + formula must be neutralized: {csv}"
+        );
+        assert!(
+            csv.contains("'@cmd|' /C calc'!A0"),
+            "leading @ formula must be neutralized: {csv}"
+        );
+        assert!(
+            csv.contains(",-42.5\n"),
+            "pure negative finite number must remain unprefixed: {csv}"
+        );
+
+        let bom_csv = matrix.to_csv_with_bom();
+        assert!(bom_csv.starts_with('\u{FEFF}'));
     }
 }

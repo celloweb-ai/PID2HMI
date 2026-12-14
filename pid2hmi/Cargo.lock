@@ -2991,7 +2991,6 @@ version = "0.1.0"
 dependencies = [
  "acadrust",
  "kurbo",
- "memmap2",
  "thiserror",
 ]
 
@@ -3074,6 +3073,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "zip 2.6.1",
 ]
 
 [[package]]

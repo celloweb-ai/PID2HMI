@@ -103,6 +103,20 @@ pub struct Project {
 
 /// Versão do esquema do arquivo de sessão persistida (`session_project.json`).
 pub const SESSION_SCHEMA_VERSION: u32 = 1;
+/// Limite máximo de tamanho do arquivo de sessão persistida (`64 MiB`).
+pub const MAX_SESSION_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Retorna `true` se o caminho apontar para compartilhamento UNC (`\\servidor\...`, `//...`)
+/// ou namespace de dispositivo Windows (`\\.\...`, `\\?\UNC\...`).
+pub fn is_unc_or_device_path(path: &std::path::Path) -> bool {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return true;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    upper.starts_with(r"\\?\UNC\") || upper.starts_with(r"\\.\")
+}
 
 /// Estado persistido da sessão ativa do PID2HMI Desktop (P2 #5).
 /// Armazena projeto, modelo sinótico, registro, catálogo e preferências de atribuição
@@ -153,18 +167,51 @@ pub fn save_session_to_path(
         .map_err(|e| format!("Falha ao gravar sessão atomicamente: {e}"))
 }
 
-/// Carrega a sessão persistida de `path`, retornando `None` se o arquivo não existir,
-/// estiver corrompido ou não contiver trabalho ativo.
-pub fn load_session_from_path(path: &std::path::Path) -> Option<PersistedSession> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let session: PersistedSession = serde_json::from_str(&raw).ok()?;
+/// Carrega a sessão persistida de `path`, distinguindo arquivo inexistente/vazio (`Ok(None)`)
+/// de arquivo corrompido, acima do limite de tamanho ou com `schema_version` incompatível (`Err`).
+pub fn load_session_result_from_path(
+    path: &std::path::Path,
+) -> Result<Option<PersistedSession>, String> {
+    if is_unc_or_device_path(path) {
+        return Err("Caminho UNC ou de dispositivo não é permitido para arquivo de sessão.".into());
+    }
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Falha ao inspecionar arquivo de sessão: {e}")),
+    };
+    if !meta.is_file() {
+        return Err("Caminho da sessão não é um arquivo regular.".into());
+    }
+    if meta.len() > MAX_SESSION_BYTES {
+        return Err(format!(
+            "Arquivo de sessão excede o limite de {} MB.",
+            MAX_SESSION_BYTES / (1024 * 1024)
+        ));
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("Falha ao ler arquivo de sessão: {e}"))?;
+    let session: PersistedSession = serde_json::from_str(&raw)
+        .map_err(|e| format!("Arquivo de sessão JSON corrompido: {e}"))?;
+    if session.schema_version > SESSION_SCHEMA_VERSION {
+        return Err(format!(
+            "Versão de esquema da sessão ({}) é mais recente que a suportada ({SESSION_SCHEMA_VERSION}).",
+            session.schema_version
+        ));
+    }
     if session.project.instruments.is_empty()
         && session.experion_model.is_none()
         && session.registry.is_empty()
     {
-        return None;
+        return Ok(None);
     }
-    Some(session)
+    Ok(Some(session))
+}
+
+/// Carrega a sessão persistida de `path`, retornando `None` se o arquivo não existir,
+/// estiver corrompido ou não contiver trabalho ativo.
+pub fn load_session_from_path(path: &std::path::Path) -> Option<PersistedSession> {
+    load_session_result_from_path(path).ok().flatten()
 }
 
 /// Remove o arquivo de sessão persistida em `path` (idempotente se já ausente).
@@ -1974,5 +2021,54 @@ mod tests {
         assert_eq!(infer_isa_default_unit("ST-101", &cat), None);
         assert_eq!(infer_isa_default_unit("ZGT-2510C", &cat), None);
         assert_eq!(infer_isa_default_unit("PAHH-1150A1-01", &cat), None);
+    }
+
+    #[test]
+    fn load_session_rejects_future_schema_corrupted_json_and_unc_paths() {
+        let dir = std::env::temp_dir().join(format!("pid2hmi_session_m2_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        // 1. Future schema version rejected
+        let future_path = dir.join("future_session.json");
+        let future_session = PersistedSession {
+            schema_version: SESSION_SCHEMA_VERSION + 9,
+            project: Project {
+                name: "FUTURE".into(),
+                instruments: vec![blank_inst("PIT-101")],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        save_session_to_path(&future_path, &future_session).expect("write future session");
+        let err = load_session_result_from_path(&future_path)
+            .expect_err("future schema_version must be rejected");
+        assert!(err.contains("mais recente") || err.contains("esquema"));
+
+        // 2. Corrupted JSON explicitly reported as Err (not silently None)
+        let bad_path = dir.join("corrupted_session.json");
+        std::fs::write(&bad_path, "{ not valid json").expect("write bad json");
+        let err = load_session_result_from_path(&bad_path)
+            .expect_err("corrupted JSON must return explicit error");
+        assert!(err.contains("corrompido"));
+
+        // 3. UNC and device paths detected without network I/O
+        assert!(is_unc_or_device_path(std::path::Path::new(
+            r"\\evil-server\share\pid.pdf"
+        )));
+        assert!(is_unc_or_device_path(std::path::Path::new(
+            "//evil-server/share/pid.pdf"
+        )));
+        assert!(is_unc_or_device_path(std::path::Path::new(
+            r"\\.\PhysicalDrive0"
+        )));
+        assert!(is_unc_or_device_path(std::path::Path::new(
+            r"\\?\UNC\server\share\file.pdf"
+        )));
+        assert!(!is_unc_or_device_path(std::path::Path::new(
+            r"C:\Projects\demo.pdf"
+        )));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

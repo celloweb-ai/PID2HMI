@@ -4,4 +4,4 @@ pub mod report;
 pub mod traceability;
 
 pub use report::ConferenceReport;
-pub use traceability::TraceabilityMatrix;
+pub use traceability::{csv_escape, TraceabilityMatrix};

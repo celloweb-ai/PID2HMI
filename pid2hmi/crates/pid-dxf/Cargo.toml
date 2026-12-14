@@ -7,5 +7,4 @@ license = "MIT"
 [dependencies]
 acadrust = "0.6.9"
 kurbo = { workspace = true }
-memmap2 = "0.9"
 thiserror = { workspace = true }

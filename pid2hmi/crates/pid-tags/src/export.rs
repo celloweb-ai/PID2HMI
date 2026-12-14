@@ -23,8 +23,7 @@ pub const EXPORT_STANDARD_HEADERS: &[&str] = &[
 /// Exporta toda a base de tags para um arquivo `.xlsx` compatível com edição externa e reimportação.
 pub fn export_xlsx(db: &TagDatabase, path: &Path) -> Result<()> {
     let bytes = export_xlsx_bytes(db)?;
-    std::fs::write(path, bytes)?;
-    Ok(())
+    crate::storage::write_file_atomic(path, &bytes)
 }
 
 /// Gera os bytes `.xlsx` da base completa preservando todas as colunas adicionais.
@@ -175,8 +174,7 @@ pub fn export_xlsx_bytes(db: &TagDatabase) -> Result<Vec<u8>> {
 /// Gera o modelo padrão de planilha `.xlsx` para download no caminho informado.
 pub fn generate_template_xlsx(path: &Path) -> Result<()> {
     let bytes = generate_template_xlsx_bytes()?;
-    std::fs::write(path, bytes)?;
-    Ok(())
+    crate::storage::write_file_atomic(path, &bytes)
 }
 
 /// Gera os bytes `.xlsx` do modelo padrão contendo:

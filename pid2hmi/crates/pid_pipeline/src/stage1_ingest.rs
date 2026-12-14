@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 pub const DEFAULT_MIN_MASTER_WIDTH_PX: u32 = 5600;
+/// Limite máximo explícito de pixels na rasterização PDFium ou abertura de imagens raster (48 MP).
+pub const MAX_INGEST_PIXELS: u64 = 48_000_000;
 
 #[derive(Debug, Error)]
 pub enum IngestError {
@@ -259,33 +261,34 @@ fn extract_title_hint_from_text(cleaned: &str) -> Option<String> {
         .filter(|l| !l.is_empty())
         .collect();
     for (idx, line) in lines.iter().enumerate() {
-        let up = line.to_ascii_uppercase();
-        for prefix in [
-            "DRAWING TITLE:",
-            "DOCUMENT TITLE:",
-            "DWG TITLE:",
-            "TITLE:",
-            "TÍTULO:",
-            "TITULO:",
-        ] {
-            if let Some(rest) = up.strip_prefix(prefix) {
-                let raw_rest = line[line.len() - rest.len()..].trim();
-                if raw_rest.len() >= 6 {
+        let up = line.to_uppercase();
+        if let Some((head, tail)) = line.split_once(':') {
+            let head_up = head.trim().to_uppercase();
+            if matches!(
+                head_up.as_str(),
+                "DRAWING TITLE" | "DOCUMENT TITLE" | "DWG TITLE" | "TITLE" | "TÍTULO" | "TITULO"
+            ) {
+                let raw_rest = tail.trim();
+                if raw_rest.chars().count() >= 6 {
                     return Some(raw_rest.to_string());
                 }
                 if let Some(next) = lines.get(idx + 1) {
-                    if next.len() >= 6 && next.chars().filter(|c| c.is_alphabetic()).count() >= 4 {
+                    if next.chars().count() >= 6
+                        && next.chars().filter(|c| c.is_alphabetic()).count() >= 4
+                    {
                         return Some((*next).to_string());
                     }
                 }
             }
         }
         if matches!(
-            up.trim_end_matches(':'),
+            up.trim_end_matches(':').trim(),
             "DRAWING TITLE" | "DOCUMENT TITLE" | "DWG TITLE" | "TITLE" | "TÍTULO" | "TITULO"
         ) {
             if let Some(next) = lines.get(idx + 1) {
-                if next.len() >= 6 && next.chars().filter(|c| c.is_alphabetic()).count() >= 4 {
+                if next.chars().count() >= 6
+                    && next.chars().filter(|c| c.is_alphabetic()).count() >= 4
+                {
                     return Some((*next).to_string());
                 }
             }
@@ -392,8 +395,21 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
         ext.as_str(),
         "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp"
     ) {
+        let (dim_w, dim_h) =
+            image::image_dimensions(path).map_err(|e| IngestError::ReadFailed(e.to_string()))?;
+        let total_px = u64::from(dim_w).saturating_mul(u64::from(dim_h));
+        if total_px > MAX_INGEST_PIXELS {
+            return Err(IngestError::ReadFailed(format!(
+                "Raster image dimensions {dim_w}x{dim_h} ({total_px} px) exceed maximum allowed budget ({MAX_INGEST_PIXELS} px)"
+            )));
+        }
         let img = image::open(path).map_err(|e| IngestError::ReadFailed(e.to_string()))?;
         let (w, h) = img.dimensions();
+        if u64::from(w).saturating_mul(u64::from(h)) > MAX_INGEST_PIXELS {
+            return Err(IngestError::ReadFailed(format!(
+                "Decoded raster image {w}x{h} exceeds maximum allowed budget ({MAX_INGEST_PIXELS} px)"
+            )));
+        }
         let tiles = slice_image_into_tiles(&img, save_dir.as_deref())?;
         return Ok(IngestResult {
             page_width_pt: w as f32,
@@ -426,10 +442,13 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
         let h_pt = page.height().value.max(1.0);
         const MAX_MASTER_HEIGHT_PX: f32 = 12_000.0;
         let max_scale_h = MAX_MASTER_HEIGHT_PX / h_pt;
+        let max_scale_pixels =
+            ((MAX_INGEST_PIXELS as f64) / (f64::from(w_pt) * f64::from(h_pt))).sqrt() as f32;
         let scale = (cfg.min_master_width_px as f32 / w_pt)
             .max(1.0)
-            .min(max_scale_h.max(1.0));
-        let target_w = ((w_pt * scale).round() as i32).max(1024);
+            .min(max_scale_h.max(1.0))
+            .min(max_scale_pixels.max(0.25));
+        let target_w = ((w_pt * scale).round() as i32).max(512);
 
         let raw_text = page.text().map(|t| t.all()).unwrap_or_default();
         let (cleaned_text, mut hints) = parse_vector_text_hints(&raw_text);
@@ -464,6 +483,11 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
             .as_image()
             .map_err(|e| IngestError::ReadFailed(e.to_string()))?;
         let (mw, mh) = master.dimensions();
+        if u64::from(mw).saturating_mul(u64::from(mh)) > MAX_INGEST_PIXELS {
+            return Err(IngestError::ReadFailed(format!(
+                "PDFium rasterized dimensions {mw}x{mh} exceed maximum allowed budget ({MAX_INGEST_PIXELS} px)"
+            )));
+        }
         let tiles = slice_image_into_tiles(&master, save_dir.as_deref())?;
 
         return Ok(IngestResult {
@@ -499,4 +523,28 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
         hints,
         tiles: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_title_hint_handles_unicode_portuguese_accented_prefix() {
+        let (_, hints) = parse_vector_text_hints("Título: Bomba de Processo\nREV 0A");
+        assert_eq!(hints.title.as_deref(), Some("Bomba de Processo"));
+
+        let (_, hints_lower) = parse_vector_text_hints("título: Sistema de Água Produzida");
+        assert_eq!(
+            hints_lower.title.as_deref(),
+            Some("Sistema de Água Produzida")
+        );
+
+        let (_, hints_next_line) =
+            parse_vector_text_hints("Título:\nCompressor de Gás Combustível");
+        assert_eq!(
+            hints_next_line.title.as_deref(),
+            Some("Compressor de Gás Combustível")
+        );
+    }
 }

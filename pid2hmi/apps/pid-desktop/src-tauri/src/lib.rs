@@ -304,27 +304,45 @@ impl BackendState {
             ],
         };
 
-        if let Some(restored) = domain::load_session_from_path(&session_path) {
-            let tag_count = restored.project.instruments.len();
-            state.project = restored.project;
-            state.experion_model = restored.experion_model;
-            state.registry = restored.registry;
-            if restored.catalog.validate().is_ok() {
-                state.catalog = restored.catalog;
+        match domain::load_session_result_from_path(&session_path) {
+            Ok(Some(restored)) => {
+                let tag_count = restored.project.instruments.len();
+                state.project = restored.project;
+                state.experion_model = restored.experion_model;
+                state.registry = restored.registry;
+                if restored.catalog.validate().is_ok() {
+                    state.catalog = restored.catalog;
+                }
+                state.auto_assign_on_import = restored.auto_assign_on_import;
+                state.allow_isa_heuristic = restored.allow_isa_heuristic;
+                state.auto_accept_resolved = restored.auto_accept_resolved;
+                state.expand_registry_multiple = restored.expand_registry_multiple;
+                let mut unc_blocked = false;
+                state.last_source_path = restored.last_source_path.map(PathBuf::from).filter(|p| {
+                    if domain::is_unc_or_device_path(p) {
+                        unc_blocked = true;
+                        false
+                    } else {
+                        p.is_file()
+                    }
+                });
+                if unc_blocked {
+                    state.log(
+                        "ATENÇÃO: caminho de origem UNC/dispositivo na sessão restaurada foi ignorado por segurança.",
+                    );
+                }
+                state.session_restored = true;
+                state.has_unsaved_changes = false;
+                state.log(format!(
+                    "Sessão anterior restaurada automaticamente ({tag_count} tags)."
+                ));
             }
-            state.auto_assign_on_import = restored.auto_assign_on_import;
-            state.allow_isa_heuristic = restored.allow_isa_heuristic;
-            state.auto_accept_resolved = restored.auto_accept_resolved;
-            state.expand_registry_multiple = restored.expand_registry_multiple;
-            state.last_source_path = restored
-                .last_source_path
-                .map(PathBuf::from)
-                .filter(|p| p.exists());
-            state.session_restored = true;
-            state.has_unsaved_changes = false;
-            state.log(format!(
-                "Sessão anterior restaurada automaticamente ({tag_count} tags)."
-            ));
+            Ok(None) => {}
+            Err(err) => {
+                state.log(format!(
+                    "ATENÇÃO: não foi possível restaurar a sessão anterior ({err}). Iniciando sessão limpa."
+                ));
+            }
         }
         state
     }
@@ -350,7 +368,11 @@ impl BackendState {
     fn mark_dirty_and_autosave(&mut self) {
         self.has_unsaved_changes = true;
         let session = self.to_persisted_session();
-        let _ = domain::save_session_to_path(&self.session_path, &session);
+        if let Err(err) = domain::save_session_to_path(&self.session_path, &session) {
+            self.log(format!(
+                "ATENÇÃO: falha ao salvar sessão automaticamente: {err}"
+            ));
+        }
     }
 
     fn mark_clean_and_save(&mut self) -> Result<(), String> {
@@ -913,10 +935,54 @@ async fn import_xlsx_smart_inner(
     Ok(SmartImportResult::XlsxNeedsMapping { inspect: dto })
 }
 
+/// Valida um caminho local antes de iniciar qualquer importação (`import_any_path_inner` /
+/// `import_dropped_file`): bloqueia caminhos UNC/dispositivo, exige arquivo regular existente
+/// e verifica o teto de tamanho compatível com a extensão antes de disparar o worker.
+pub(crate) fn validate_local_import_path(path: &std::path::Path) -> Result<(), String> {
+    if domain::is_unc_or_device_path(path) {
+        return Err(
+            "Caminhos de rede UNC (\\\\servidor\\...) ou dispositivos Windows não são permitidos na importação local. Copie o arquivo para um disco local."
+                .into(),
+        );
+    }
+    let meta = std::fs::metadata(path).map_err(|e| {
+        format!(
+            "Não foi possível acessar o arquivo '{}': {e}",
+            path.display()
+        )
+    })?;
+    if !meta.is_file() {
+        return Err(format!(
+            "O caminho informado '{}' não é um arquivo regular.",
+            path.display()
+        ));
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let max_bytes: u64 = match ext.as_str() {
+        "pdf" => pdf::max_pdf_bytes(),
+        "xlsx" => pid_tags::import::MAX_XLSX_BYTES as u64,
+        "csv" | "json" => domain::DEFAULT_MAX_TEXT_BYTES,
+        _ => 64 * 1024 * 1024,
+    };
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "Arquivo '.{ext}' excede o limite de segurança de {} MB ({} bytes).",
+            max_bytes / (1024 * 1024),
+            meta.len()
+        ));
+    }
+    Ok(())
+}
+
 async fn import_any_path_inner(
     path: PathBuf,
     state: &tauri::State<'_, ManagedState>,
 ) -> Result<SmartImportResult, String> {
+    validate_local_import_path(&path)?;
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -1727,7 +1793,12 @@ async fn export_project(
     let result = export::export_via_dialog(project, target, accepted_only, experion_model).await?;
     if let Some(summary) = &result {
         let mut s = state.0.write().await;
-        let _ = s.mark_clean_and_save();
+        if let Err(err) = s.mark_clean_and_save() {
+            s.has_unsaved_changes = true;
+            s.log(format!(
+                "ATENÇÃO: exportação concluída, mas houve falha ao salvar sessão automaticamente: {err}"
+            ));
+        }
         s.log(format!("Exportado: {summary}"));
     }
     Ok(result)
@@ -1960,8 +2031,7 @@ async fn export_experion_pipeline_zip(
         let _ = app_for_events.emit("pid2hmi://pipeline-progress", &p);
     };
 
-    let output = if use_vlm_on_source {
-        let src = source_path.expect("checked exists");
+    let output = if let (true, Some(src)) = (use_vlm_on_source, source_path) {
         let ingest_cfg = pid_pipeline::IngestConfig {
             pdfium_dir: pdfium_dir
                 .filter(|d| !d.trim().is_empty())
@@ -2007,7 +2077,12 @@ async fn export_experion_pipeline_zip(
             s.project = synced_project;
             s.experion_model = Some(output.model);
         }
-        let _ = s.mark_clean_and_save();
+        if let Err(err) = s.mark_clean_and_save() {
+            s.has_unsaved_changes = true;
+            s.log(format!(
+                "ATENÇÃO: pacote Experion 4K exportado, mas houve falha ao salvar sessão automaticamente: {err}"
+            ));
+        }
         s.log(format!("Pipeline Experion 4K exportado: {summary}"));
     }
     Ok(Some(summary))
@@ -2380,13 +2455,41 @@ async fn augment_pdf_from_words(
         });
     }
 
+    if pages.len() > ocr::MAX_OCR_PDF_PAGES {
+        return Err(format!(
+            "Limite máximo de {} páginas excedido em augment_pdf_from_words ({}).",
+            ocr::MAX_OCR_PDF_PAGES,
+            pages.len()
+        ));
+    }
+    for p in &pages {
+        if p.page < 1 || p.page > ocr::MAX_OCR_PDF_PAGES {
+            return Err(format!(
+                "Número de página inválido ({}): permitido entre 1 e {}.",
+                p.page,
+                ocr::MAX_OCR_PDF_PAGES
+            ));
+        }
+        if !p.width.is_finite() || !p.height.is_finite() || p.width <= 0.0 || p.height <= 0.0 {
+            return Err(format!(
+                "Dimensões não finitas ou inválidas na página {}.",
+                p.page
+            ));
+        }
+    }
+
     let label_clone = label.clone();
     let incoming = tokio::task::spawn_blocking(move || {
-        let max_page = pages.iter().map(|p| p.page.max(1)).max().unwrap_or(1);
+        let max_page = pages
+            .iter()
+            .map(|p| p.page)
+            .max()
+            .unwrap_or(1)
+            .min(ocr::MAX_OCR_PDF_PAGES);
         let mut by_page: std::collections::BTreeMap<usize, ExternalPdfPageInput> =
             std::collections::BTreeMap::new();
         for p in pages {
-            by_page.insert(p.page.max(1), p);
+            by_page.insert(p.page, p);
         }
         let mut extracted_pages = Vec::with_capacity(max_page);
         for pg in 1..=max_page {

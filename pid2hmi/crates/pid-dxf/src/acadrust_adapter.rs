@@ -1,5 +1,5 @@
 //! Adaptador industrial DXF (ASCII/Binário) e DWG usando `acadrust 0.6.9` (MPL-2.0)
-//! como dependência não modificada, com leitura via `memmap2` e resolução de `BLOCKS`/`INSERT`/`ATTRIB`.
+//! como dependência não modificada, com leitura segura em memória (`std::fs::read`) e resolução de `BLOCKS`/`INSERT`/`ATTRIB`.
 
 use crate::drawing::Drawing;
 use crate::entity::DxfEntity;
@@ -9,12 +9,13 @@ use crate::Result;
 use acadrust::{CadDocument, DwgReader, DxfReader, DxfReaderConfiguration, EntityType};
 use kurbo::{Arc as KurboArc, BezPath, PathEl, Point, Shape, Vec2};
 use std::collections::HashSet;
-use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
 
 const MAX_BLOCK_DEPTH: usize = 8;
 const CURVE_FLATTEN_TOLERANCE: f64 = 0.25;
+/// Limite máximo seguro de tamanho para leitura de arquivos CAD em memória (100 MB).
+const MAX_CAD_FILE_BYTES: u64 = 100 * 1024 * 1024;
 const DWG_MAGIC_PREFIX: &[u8; 4] = b"AC10";
 const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF";
 
@@ -30,33 +31,25 @@ pub fn is_binary_dxf_bytes(bytes: &[u8]) -> bool {
     bytes.starts_with(BINARY_DXF_SENTINEL)
 }
 
-/// Lê um arquivo CAD (`.dxf` ASCII/Binário ou `.dwg`) do disco usando `memmap2` para
-/// suportar P&IDs industriais grandes com baixo consumo de memória.
+/// Lê um arquivo CAD (`.dxf` ASCII/Binário ou `.dwg`) do disco com `std::fs::read`
+/// dentro do limite seguro de tamanho (`MAX_CAD_FILE_BYTES`), evitando `unsafe` / `mmap` (`SIGBUS`).
 pub fn parse_cad_file(path: &Path) -> Result<Drawing> {
-    let file = File::open(path).map_err(|e| DxfError::ReadError(e.to_string()))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| DxfError::ReadError(e.to_string()))?;
+    let meta = std::fs::metadata(path).map_err(|e| DxfError::ReadError(e.to_string()))?;
     if meta.len() == 0 {
         return Ok(Drawing::new());
     }
-
-    // SAFETY: O mapeamento somente-leitura (`Mmap::map`) assume que o arquivo não é truncado
-    // concorrentemente durante a leitura; é o padrão industrial do `memmap2` para parsers CAD.
-    let mmap = unsafe { memmap2::Mmap::map(&file) }
-        .map_err(|e| DxfError::ReadError(format!("falha ao mapear arquivo CAD via mmap: {e}")))?;
-    let bytes: &[u8] = &mmap;
-
-    if is_dwg_bytes(bytes) {
-        let mut reader = DwgReader::from_mmap(path)
-            .map_err(|e| DxfError::ReadError(format!("falha ao abrir DWG: {e}")))?;
-        let doc = reader
-            .read()
-            .map_err(|e| DxfError::ReadError(format!("falha ao ler DWG: {e}")))?;
-        return Ok(convert_document(&doc));
+    if meta.len() > MAX_CAD_FILE_BYTES {
+        return Err(DxfError::ReadError(format!(
+            "arquivo CAD excede o limite de segurança de {} MB ({} bytes)",
+            MAX_CAD_FILE_BYTES / (1024 * 1024),
+            meta.len()
+        )));
     }
 
-    parse_cad_bytes(bytes)
+    let bytes = std::fs::read(path)
+        .map_err(|e| DxfError::ReadError(format!("falha ao ler arquivo CAD: {e}")))?;
+
+    parse_cad_bytes(&bytes)
 }
 
 /// Lê um desenho DXF (ASCII ou Binário) ou DWG a partir de bytes em memória.

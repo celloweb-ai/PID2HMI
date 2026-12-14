@@ -96,7 +96,7 @@ fn main() -> Result<()> {
                 .count();
             let report = pid_report::ConferenceReport::new(total, mapped);
             if output.to_ascii_lowercase().ends_with(".csv") {
-                let mut csv = String::from("tag,symbol,layer,x,y,decision\n");
+                let mut csv = String::from("\u{FEFF}tag,symbol,layer,x,y,decision\n");
                 for inst in &modelo.instruments {
                     let dec = inst
                         .decision
@@ -105,12 +105,12 @@ fn main() -> Result<()> {
                         .unwrap_or_else(|| "Pending".to_string());
                     csv.push_str(&format!(
                         "{},{},{},{:.2},{:.2},{}\n",
-                        inst.full_code(),
-                        inst.symbol,
-                        inst.layer,
+                        pid_report::csv_escape(&inst.full_code()),
+                        pid_report::csv_escape(&inst.symbol),
+                        pid_report::csv_escape(&inst.layer),
                         inst.x,
                         inst.y,
-                        dec
+                        pid_report::csv_escape(&dec)
                     ));
                 }
                 std::fs::write(&output, csv)?;

@@ -720,7 +720,9 @@ fn simplify_manhattan(raw: &[(f64, f64)]) -> Vec<(f64, f64)> {
     }
     let mut out = vec![dedup[0]];
     for i in 1..(dedup.len() - 1) {
-        let prev = *out.last().unwrap();
+        let Some(&prev) = out.last() else {
+            continue;
+        };
         let cur = dedup[i];
         let next = dedup[i + 1];
         let same_x = (prev.0 - cur.0).abs() < 0.5 && (cur.0 - next.0).abs() < 0.5;
@@ -729,7 +731,9 @@ fn simplify_manhattan(raw: &[(f64, f64)]) -> Vec<(f64, f64)> {
             out.push(cur);
         }
     }
-    out.push(*dedup.last().unwrap());
+    if let Some(&last) = dedup.last() {
+        out.push(last);
+    }
     out
 }
 
@@ -876,7 +880,9 @@ fn reroute_colliding_signals(plan: &mut LayoutPlan) -> usize {
         }
 
         let start = sig.points[0];
-        let end = *sig.points.last().unwrap();
+        let Some(&end) = sig.points.last() else {
+            continue;
+        };
         let mid_y = (start.1 + end.1) * 0.5;
         let mid_x = (start.0 + end.0) * 0.5;
 

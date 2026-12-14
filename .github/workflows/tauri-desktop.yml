@@ -32,32 +32,42 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: pid2hmi/apps/pid-desktop/package-lock.json
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: cargo-deny,cargo-audit
 
       - name: Install Linux Tauri v2 system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev pkg-config
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: pid2hmi/apps/pid-desktop/src-tauri
 
-      - name: Build React + Tailwind frontend
+      - name: Build React + Tailwind frontend & npm audit
         working-directory: pid2hmi/apps/pid-desktop
         run: |
           npm ci
+          npm audit --audit-level=high
           npm run build
+
+      - name: Supply-chain audit (cargo-deny + cargo-audit)
+        run: |
+          cargo deny --locked --config deny.toml --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml check bans licenses sources
+          cargo audit --file pid2hmi/apps/pid-desktop/src-tauri/Cargo.lock
 
       - name: Check Rust formatting
         working-directory: pid2hmi/apps/pid-desktop/src-tauri
@@ -76,19 +86,19 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: pid2hmi/apps/pid-desktop/package-lock.json
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: pid2hmi/apps/pid-desktop/src-tauri
 
@@ -193,7 +203,7 @@ jobs:
       - name: Upload Windows Tauri installers & portable bundle (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pid2hmi-tauri-windows-x64-installers
           path: pid2hmi/apps/pid-desktop/dist-installers/*
@@ -203,7 +213,7 @@ jobs:
       - name: Upload Windows Tauri portable ZIP artifact (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pid2hmi-tauri-windows-x64-portable
           path: |
