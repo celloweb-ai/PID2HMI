@@ -67,6 +67,11 @@ export function ImportStep({
           type="button"
           disabled={busy}
           onClick={onPickAny}
+          title={tr(
+            lang,
+            "Selecionar um P&ID (PDF, DXF, DWG, imagem), planilha Excel (.xlsx), registro CSV ou catálogo JSON",
+            "Select a P&ID (PDF, DXF, DWG, image), Excel sheet (.xlsx), CSV registry, or JSON catalog"
+          )}
           className="hmi-btn hmi-btn-indigo h-10 px-5 text-xs"
         >
           <FilePlus2 className="h-4 w-4" />
@@ -77,6 +82,11 @@ export function ImportStep({
           type="button"
           disabled={busy}
           onClick={() => void onLoadSampleDemo()}
+          title={tr(
+            lang,
+            "Carregar projeto de exemplo completo (bomba P-101A) com topologia e alarmes configurados",
+            "Load complete sample project (pump P-101A) with configured topology and alarms"
+          )}
           className="hmi-btn hmi-btn-teal h-10 px-5 text-xs"
         >
           <Sparkles className="h-4 w-4" />
@@ -86,6 +96,11 @@ export function ImportStep({
         <button
           type="button"
           onClick={() => onNavigate("tags")}
+          title={tr(
+            lang,
+            "Abrir a Base Excel de tags para importar planilhas, baixar modelo padrão ou enriquecer o P&ID",
+            "Open the Excel Tag Database to import spreadsheets, download the standard template, or enrich the P&ID"
+          )}
           className="hmi-btn h-10 px-4 text-xs"
         >
           <Database className="h-3.5 w-3.5" style={{ color: "var(--hmi-teal)" }} />
@@ -98,6 +113,11 @@ export function ImportStep({
           type="button"
           disabled={busy || !snapshot.can_undo}
           onClick={onUndo}
+          title={tr(
+            lang,
+            "Desfazer a última operação realizada no projeto atual",
+            "Undo the last operation performed on the current project"
+          )}
           className="hmi-btn h-10 px-4 text-xs"
         >
           <Undo2 className="h-3.5 w-3.5" />
@@ -107,6 +127,11 @@ export function ImportStep({
         <button
           type="button"
           onClick={() => setShowAdvanced((v) => !v)}
+          title={tr(
+            lang,
+            "Exibir ou ocultar preferências automáticas de importação e atribuição ISA-5.1",
+            "Show or hide automatic import and ISA-5.1 assignment preferences"
+          )}
           className={`hmi-btn h-10 px-4 text-xs ${showAdvanced ? "hmi-btn-indigo" : ""}`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -118,7 +143,14 @@ export function ImportStep({
       {/* Collapsible Neumorphic Preferences Drawer with Tactile Switches */}
       {showAdvanced && (
         <div className="hmi-panel grid grid-cols-1 gap-4 p-5 text-xs md:grid-cols-2">
-          <label className="flex cursor-pointer items-center gap-3">
+          <label
+            className="flex cursor-pointer items-center gap-3"
+            title={tr(
+              lang,
+              "Aplica automaticamente a Base Excel, o Registro CSV e regras ISA-5.1 logo após abrir um P&ID",
+              "Automatically applies the Excel DB, CSV Registry, and ISA-5.1 rules right after opening a P&ID"
+            )}
+          >
             <input
               type="checkbox"
               checked={snapshot.auto_assign_on_import}
@@ -141,7 +173,14 @@ export function ImportStep({
             </span>
           </label>
 
-          <label className="flex cursor-pointer items-center gap-3">
+          <label
+            className="flex cursor-pointer items-center gap-3"
+            title={tr(
+              lang,
+              "Deduz a função HMI padrão (ex.: PIT→PI, TIT→TI) quando o tag não constar na Base Excel ou Registro CSV",
+              "Infers default HMI function (e.g. PIT→PI, TIT→TI) when the tag is not found in the Excel DB or CSV Registry"
+            )}
+          >
             <input
               type="checkbox"
               checked={snapshot.allow_isa_heuristic}
@@ -165,7 +204,14 @@ export function ImportStep({
             </span>
           </label>
 
-          <label className="flex cursor-pointer items-center gap-3">
+          <label
+            className="flex cursor-pointer items-center gap-3"
+            title={tr(
+              lang,
+              "Aprova automaticamente tags que tiverem função e unidade resolvidas sem conflitos durante a importação",
+              "Automatically approves tags whose function and unit resolve cleanly without conflicts during import"
+            )}
+          >
             <input
               type="checkbox"
               checked={snapshot.auto_accept_resolved}
@@ -189,7 +235,14 @@ export function ImportStep({
             </span>
           </label>
 
-          <label className="flex cursor-pointer items-center gap-3">
+          <label
+            className="flex cursor-pointer items-center gap-3"
+            title={tr(
+              lang,
+              "Quando um tag possui mais de um par função/unidade no Registro CSV, gera uma entrada para cada combinação",
+              "When a tag has multiple function/unit pairs in the CSV Registry, creates an entry for each combination"
+            )}
+          >
             <input
               type="checkbox"
               checked={snapshot.expand_registry_multiple}
@@ -222,6 +275,11 @@ export function ImportStep({
           onClick={() => !busy && onPickAny()}
           role="button"
           tabIndex={0}
+          title={tr(
+            lang,
+            "Clique para escolher um arquivo ou arraste e solte um P&ID / planilha Excel nesta área",
+            "Click to browse for a file or drag and drop a P&ID / Excel workbook onto this area"
+          )}
           onKeyDown={(e) => {
             if ((e.key === "Enter" || e.key === " ") && !busy) onPickAny();
           }}
@@ -333,6 +391,7 @@ export function ImportStep({
               <button
                 type="button"
                 onClick={() => onNavigate("review")}
+                title={tr(lang, "Ir para a Etapa 2 para revisar tags, unidades, segurança e vínculos", "Go to Step 2 to review tags, units, safety, and attachments")}
                 className="hmi-btn hmi-btn-indigo h-9 flex-1 px-3.5 text-xs"
               >
                 {tr(lang, "2. Revisar tags", "2. Review tags")}
@@ -340,6 +399,7 @@ export function ImportStep({
               <button
                 type="button"
                 onClick={() => onNavigate("preview")}
+                title={tr(lang, "Ir para a Etapa 3 para inspecionar a prévia 4K Experion PKS e o QA Gate", "Go to Step 3 to inspect the 4K Experion PKS preview and QA Gate")}
                 className="hmi-btn hmi-btn-violet h-9 flex-1 px-3.5 text-xs"
               >
                 {tr(lang, "3. Prévia 4K", "3. 4K Preview")}

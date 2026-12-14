@@ -1046,10 +1046,15 @@ pub fn extract_offline_from_ingest(
         .hints
         .detected_tags
         .iter()
-        .map(|t| SimpleInstrumentInput {
-            tag: t.clone(),
-            layer: "PDF_VECTOR".to_string(),
-            ..Default::default()
+        .map(|t| {
+            let coords = ingest.hints.detected_tag_coords.get(t).copied();
+            SimpleInstrumentInput {
+                tag: t.clone(),
+                layer: "PDF_VECTOR".to_string(),
+                x_norm: coords.map(|(x, _)| x),
+                y_norm: coords.map(|(_, y)| y),
+                ..Default::default()
+            }
         })
         .collect();
 

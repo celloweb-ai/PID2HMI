@@ -2464,6 +2464,11 @@ async fn ocr_pdf_tiles(
     ))
 }
 
+#[tauri::command]
+fn force_exit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 /// Inicia a aplicação desktop Tauri v2.
 pub fn run() {
     let result = tauri::Builder::default()
@@ -2505,6 +2510,7 @@ pub fn run() {
             generate_screen_from_tags,
             augment_pdf_from_words,
             ocr_pdf_tiles,
+            force_exit_app,
         ])
         .run(tauri::generate_context!());
 

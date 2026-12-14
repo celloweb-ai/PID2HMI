@@ -127,7 +127,7 @@ export function StepperHeader({
                 style={{ color: "var(--hmi-teal)" }}
                 className="neu-badge font-mono-tech px-2 py-0.5 text-[10px] font-bold"
               >
-                v0.15.2
+                v0.15.3
               </span>
             </div>
             <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[11.5px] font-medium">
@@ -148,6 +148,11 @@ export function StepperHeader({
             onChange={(e) => onRenameProject(e.target.value)}
             placeholder={tr(lang, "Nome da tela / projeto…", "Display / project name…")}
             aria-label={tr(lang, "Nome do projeto", "Project name")}
+            title={tr(
+              lang,
+              "Editar o nome da tela / projeto usado no cabeçalho do display e nos arquivos exportados",
+              "Edit the display / project name used in the display header and exported filenames"
+            )}
             className="hmi-input h-8 w-48 px-3 text-xs font-medium"
           />
 
@@ -197,7 +202,14 @@ export function StepperHeader({
             </div>
           )}
 
-          <div className="neu-badge px-3 py-1 text-[11px]">
+          <div
+            className="neu-badge px-3 py-1 text-[11px]"
+            title={tr(
+              lang,
+              "Motor local em Rust ativo: todo processamento roda offline na sua máquina (VLM é estritamente opcional)",
+              "Local Rust engine active: all processing runs offline on your machine (VLM is strictly optional)"
+            )}
+          >
             <span
               style={{
                 backgroundColor: "var(--hmi-emerald)",
@@ -311,6 +323,7 @@ export function StepperHeader({
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label={tr(lang, "Idioma da interface", "Interface language")}
+            title={tr(lang, "Alternar idioma da interface entre Português (pt-BR) e Inglês (en-US)", "Switch interface language between Portuguese (pt-BR) and English (en-US)")}
             value={lang}
             onChange={(e) => onSetLang(e.target.value as Lang)}
             className="hmi-input h-[36px] cursor-pointer px-2.5 pr-6 text-[12px] font-semibold"
@@ -327,6 +340,7 @@ export function StepperHeader({
             <button
               type="button"
               onClick={() => onSetDark(false)}
+              title={tr(lang, "Ativar tema Claro da interface", "Enable Light interface theme")}
               className={`h-[28px] px-2.5 text-[12px] ${
                 !dark ? "neu-pill-item neu-pill-item-active" : "neu-pill-item"
               }`}
@@ -338,6 +352,7 @@ export function StepperHeader({
             <button
               type="button"
               onClick={() => onSetDark(true)}
+              title={tr(lang, "Ativar tema Escuro da interface", "Enable Dark interface theme")}
               className={`h-[28px] px-2.5 text-[12px] ${
                 dark ? "neu-pill-item neu-pill-item-active" : "neu-pill-item"
               }`}

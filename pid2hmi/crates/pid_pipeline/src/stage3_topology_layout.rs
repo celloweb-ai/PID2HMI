@@ -2016,13 +2016,53 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         } else if let Some(ir) = to_inst {
             // Process sensor / flow element / conductivity cell → Instrument faceplate
             let inst_above = ir.max_y() < fy;
+            let pick_clear_corr_y = |base_y: f64, dir: f64| -> f64 {
+                let x_min = fx.min(ir.cx()) - 4.0;
+                let x_max = fx.max(ir.cx()) + 4.0;
+                let seg_w = (x_max - x_min).max(8.0);
+                for k in 0..8 {
+                    let cand = (base_y + dir * (k as f64) * 18.0).clamp(132.0, 2100.0);
+                    let h_rect = Rect::new(x_min, cand - 5.0, seg_w, 10.0);
+                    let hits_inst = instruments.iter().any(|inst| {
+                        inst.node.tag != from_tag
+                            && inst.node.tag != to_tag
+                            && inst.rect.expanded(-4.0).intersection_area(&h_rect) > 1.0
+                    });
+                    let hits_eq = equipment.iter().any(|eq| {
+                        eq.node.tag != from_tag
+                            && eq.node.tag != to_tag
+                            && eq.body_rect.expanded(-4.0).intersection_area(&h_rect) > 1.0
+                    });
+                    let hits_valve = valves.iter().any(|v| {
+                        v.node.tag != from_tag
+                            && v.node.tag != to_tag
+                            && v.body_rect.expanded(-4.0).intersection_area(&h_rect) > 1.0
+                    });
+                    if !hits_inst && !hits_eq && !hits_valve {
+                        return cand;
+                    }
+                }
+                base_y
+            };
             if inst_above {
-                let corr_y = ir.max_y() + ROUTE_CLEARANCE_PX + ((s_idx % 4) as f64) * 10.0;
+                let base_corr_y = ir.max_y() + ROUTE_CLEARANCE_PX + ((s_idx % 4) as f64) * 10.0;
+                let corr_y = pick_clear_corr_y(base_corr_y, 1.0);
+                let v_min_y = corr_y.min(fy - 24.0);
+                let v_max_y = corr_y.max(fy - 24.0);
+                let v_rect = Rect::new(fx - 5.0, v_min_y, 10.0, (v_max_y - v_min_y).max(2.0));
                 let blocked_v = valves.iter().any(|v| {
                     v.node.tag != from_tag
                         && (v.cx - fx).abs() < 58.0
                         && v.cy > corr_y - 20.0
                         && v.cy < fy - 20.0
+                }) || instruments.iter().any(|inst| {
+                    inst.node.tag != from_tag
+                        && inst.node.tag != to_tag
+                        && inst.rect.expanded(-4.0).intersection_area(&v_rect) > 1.0
+                }) || equipment.iter().any(|eq| {
+                    eq.node.tag != from_tag
+                        && eq.node.tag != to_tag
+                        && eq.body_rect.expanded(-4.0).intersection_area(&v_rect) > 1.0
                 });
                 if blocked_v {
                     let side_x = fx - 54.0 - ((s_idx % 3) as f64) * 10.0;
@@ -2042,12 +2082,24 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                     ])
                 }
             } else {
-                let corr_y = ir.min_y() - ROUTE_CLEARANCE_PX - ((s_idx % 4) as f64) * 10.0;
+                let base_corr_y = ir.min_y() - ROUTE_CLEARANCE_PX - ((s_idx % 4) as f64) * 10.0;
+                let corr_y = pick_clear_corr_y(base_corr_y, -1.0);
+                let v_min_y = corr_y.min(fy + 24.0);
+                let v_max_y = corr_y.max(fy + 24.0);
+                let v_rect = Rect::new(fx - 5.0, v_min_y, 10.0, (v_max_y - v_min_y).max(2.0));
                 let blocked_v = valves.iter().any(|v| {
                     v.node.tag != from_tag
                         && (v.cx - fx).abs() < 58.0
                         && v.cy > fy + 20.0
                         && v.cy < corr_y + 20.0
+                }) || instruments.iter().any(|inst| {
+                    inst.node.tag != from_tag
+                        && inst.node.tag != to_tag
+                        && inst.rect.expanded(-4.0).intersection_area(&v_rect) > 1.0
+                }) || equipment.iter().any(|eq| {
+                    eq.node.tag != from_tag
+                        && eq.node.tag != to_tag
+                        && eq.body_rect.expanded(-4.0).intersection_area(&v_rect) > 1.0
                 });
                 if blocked_v {
                     let side_x = fx - 54.0 - ((s_idx % 3) as f64) * 10.0;

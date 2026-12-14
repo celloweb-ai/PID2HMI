@@ -134,6 +134,8 @@ pub struct VectorMetadataHints {
     pub module_code: Option<String>,
     pub title: Option<String>,
     pub detected_tags: Vec<String>,
+    #[serde(default)]
+    pub detected_tag_coords: std::collections::HashMap<String, (f64, f64)>,
     pub watermarks_stripped: usize,
 }
 
@@ -242,6 +244,7 @@ pub fn parse_vector_text_hints(raw_text: &str) -> (String, VectorMetadataHints) 
             module_code,
             title: None,
             detected_tags,
+            detected_tag_coords: std::collections::HashMap::new(),
             watermarks_stripped,
         },
     )
@@ -385,7 +388,27 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
         let target_w = ((w_pt * scale).round() as i32).max(1024);
 
         let raw_text = page.text().map(|t| t.all()).unwrap_or_default();
-        let (cleaned_text, hints) = parse_vector_text_hints(&raw_text);
+        let (cleaned_text, mut hints) = parse_vector_text_hints(&raw_text);
+        if let Ok(text_page) = page.text() {
+            for seg in text_page.segments().iter() {
+                let seg_text = seg.text();
+                if seg_text.trim().is_empty() {
+                    continue;
+                }
+                let (_, seg_hints) = parse_vector_text_hints(&seg_text);
+                if seg_hints.detected_tags.is_empty() {
+                    continue;
+                }
+                let b = seg.bounds();
+                let cx = ((b.left().value + b.right().value) * 0.5 / w_pt).clamp(0.0, 1.0) as f64;
+                // PDF Y is bottom-up; convert to top-down normalized [0.0, 1.0]
+                let cy = (1.0 - ((b.bottom().value + b.top().value) * 0.5 / h_pt)).clamp(0.0, 1.0)
+                    as f64;
+                for tag in seg_hints.detected_tags {
+                    hints.detected_tag_coords.entry(tag).or_insert((cx, cy));
+                }
+            }
+        }
 
         let render_cfg = PdfRenderConfig::new()
             .set_target_width(target_w)

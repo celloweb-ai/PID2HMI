@@ -382,6 +382,7 @@ export function ReviewStep({
           <button
             type="button"
             onClick={() => setAddOpen(false)}
+            title={tr(lang, "Fechar janela sem adicionar (Esc)", "Close window without adding (Esc)")}
             className="hmi-btn h-8 w-8 justify-center rounded-full p-0"
           >
             <X className="h-4 w-4" />
@@ -590,6 +591,7 @@ export function ReviewStep({
           <button
             type="button"
             onClick={() => setAddOpen(false)}
+            title={tr(lang, "Cancelar inclusão manual de tag", "Cancel manual tag creation")}
             className="hmi-btn h-8 px-3.5 text-xs"
           >
             {tr(lang, "Cancelar", "Cancel")}
@@ -598,6 +600,7 @@ export function ReviewStep({
             type="button"
             disabled={!ready || addForm.tag.trim() === ""}
             onClick={() => void submitAddForm()}
+            title={tr(lang, "Inserir este novo tag no projeto atual", "Insert this new tag into the current project")}
             className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -631,6 +634,7 @@ export function ReviewStep({
           <button
             type="button"
             onClick={() => onNavigate("import")}
+            title={tr(lang, "Ir para Etapa 1 para importar um P&ID ou planilha", "Go to Step 1 to import a P&ID or spreadsheet")}
             className="hmi-btn hmi-btn-teal h-9 px-4 text-xs"
           >
             {tr(lang, "Abrir arquivo", "Open file")}
@@ -640,6 +644,7 @@ export function ReviewStep({
             type="button"
             disabled={!ready}
             onClick={openAddModal}
+            title={tr(lang, "Cadastrar um tag manualmente neste projeto", "Manually add a tag to this project")}
             className="hmi-btn h-9 px-4 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -718,6 +723,7 @@ export function ReviewStep({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={tr(lang, "Buscar tag, função, unidade…", "Search tag, function, unit…")}
+              title={tr(lang, "Filtrar a lista de tags por código, função HMI, unidade, descrição, origem ou camada", "Filter tag list by code, HMI function, unit, description, source, or layer")}
               className="hmi-input h-8.5 w-56 pl-8.5 pr-3 text-xs"
             />
           </div>
@@ -725,16 +731,17 @@ export function ReviewStep({
           <div className="neu-pill-track flex-wrap">
             {(
               [
-                ["all", tr(lang, "Todos", "All"), snapshot.quality.total],
-                ["pending", tr(lang, "Para revisar", "To review"), snapshot.quality.pending],
-                ["accepted", tr(lang, "Prontos", "Ready"), snapshot.quality.accepted],
-                ["rejected", tr(lang, "Rejeitados", "Rejected"), snapshot.quality.rejected],
-                ["unmapped", tr(lang, "Sem função", "Unmapped"), snapshot.quality.orphans.length],
-              ] as Array<[StatusFilter, string, number]>
-            ).map(([id, label, count]) => (
+                ["all", tr(lang, "Todos", "All"), snapshot.quality.total, tr(lang, "Exibir todos os tags do projeto", "Show all project tags")],
+                ["pending", tr(lang, "Para revisar", "To review"), snapshot.quality.pending, tr(lang, "Filtrar tags pendentes de revisão", "Filter tags pending review")],
+                ["accepted", tr(lang, "Prontos", "Ready"), snapshot.quality.accepted, tr(lang, "Filtrar tags já aceitos para exportação", "Filter tags already accepted for export")],
+                ["rejected", tr(lang, "Rejeitados", "Rejected"), snapshot.quality.rejected, tr(lang, "Filtrar tags rejeitados (excluídos da tela)", "Filter rejected tags (excluded from display)")],
+                ["unmapped", tr(lang, "Sem função", "Unmapped"), snapshot.quality.orphans.length, tr(lang, "Filtrar tags órfãos sem função HMI atribuída", "Filter orphan tags without an assigned HMI function")],
+              ] as Array<[StatusFilter, string, number, string]>
+            ).map(([id, label, count, tip]) => (
               <button
                 key={id}
                 type="button"
+                title={tip}
                 onClick={() => setFilter(id)}
                 className={
                   filter === id
@@ -749,10 +756,14 @@ export function ReviewStep({
           </div>
 
           {/* Grouping Mode Selector (P3 #8) */}
-          <label className="inline-flex items-center gap-1.5 text-[11px]">
+          <label
+            className="inline-flex items-center gap-1.5 text-[11px]"
+            title={tr(lang, "Escolher como organizar a tabela de tags (plana, por camada ou por vínculo hidráulico)", "Choose how to group the tag table (flat, by layer, or by hydraulic attachment)")}
+          >
             <Layers style={{ color: "var(--hmi-muted)" }} className="h-3.5 w-3.5" />
             <select
               aria-label={tr(lang, "Agrupar tags por", "Group tags by")}
+              title={tr(lang, "Alterar o modo de agrupamento dos tags na tabela", "Change table grouping mode")}
               value={groupBy}
               onChange={(e) => setGroupBy(e.target.value as GroupMode)}
               className="hmi-btn h-7.5 px-2.5 pr-6 text-[11px]"
@@ -771,6 +782,7 @@ export function ReviewStep({
             type="button"
             disabled={!ready}
             onClick={openAddModal}
+            title={tr(lang, "Adicionar um novo tag manualmente ao projeto atual", "Manually add a new tag to the current project")}
             className="hmi-btn hmi-btn-indigo h-8 px-3 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -781,6 +793,7 @@ export function ReviewStep({
             type="button"
             disabled={!ready}
             onClick={() => void onRunAutoAssign()}
+            title={tr(lang, "Reexecutar a atribuição automática usando Base Excel, Registro CSV e heurística ISA-5.1", "Re-run automatic assignment using Excel DB, CSV Registry, and ISA-5.1 heuristics")}
             className="hmi-btn hmi-btn-teal h-8 px-3 text-xs"
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -792,6 +805,7 @@ export function ReviewStep({
               type="button"
               disabled={!ready}
               onClick={() => void onBulkDecision(pendingFilteredIndices, "accepted")}
+              title={tr(lang, "Aprovar em lote todos os tags pendentes atualmente visíveis no filtro", "Bulk-accept all pending tags matching the current filter")}
               className="hmi-btn hmi-btn-emerald h-8 px-3 text-xs"
             >
               <CheckCheck className="h-3.5 w-3.5" />
@@ -808,6 +822,7 @@ export function ReviewStep({
           <button
             type="button"
             onClick={() => onNavigate("preview")}
+            title={tr(lang, "Ir para Etapa 3 para visualizar o P&ID original e a prévia Experion 4K", "Go to Step 3 to view the original P&ID and Experion 4K preview")}
             className="hmi-btn h-8 px-3 text-xs"
           >
             {tr(lang, "Ver desenho", "View drawing")}
@@ -1064,6 +1079,7 @@ export function ReviewStep({
                     type="button"
                     disabled={!ready}
                     onClick={() => void saveEdit("accepted")}
+                    title={tr(lang, "Aprovar este tag e incluí-lo na exportação final para PI Vision", "Approve this tag and include it in the final PI Vision export")}
                     className={
                       activeInst.decision === "accepted"
                         ? "hmi-btn hmi-btn-emerald h-8 text-xs"
@@ -1077,6 +1093,7 @@ export function ReviewStep({
                     type="button"
                     disabled={!ready}
                     onClick={() => void saveEdit("pending")}
+                    title={tr(lang, "Manter este tag marcado como pendente de revisão", "Keep this tag marked as pending review")}
                     className={
                       activeInst.decision === "pending"
                         ? "hmi-btn hmi-btn-indigo h-8 text-xs"
@@ -1090,6 +1107,7 @@ export function ReviewStep({
                     type="button"
                     disabled={!ready}
                     onClick={() => void saveEdit("rejected")}
+                    title={tr(lang, "Rejeitar este tag para excluí-lo da tela HMI gerada", "Reject this tag to exclude it from the generated HMI display")}
                     className={
                       activeInst.decision === "rejected"
                         ? "hmi-btn hmi-btn-danger h-8 text-xs"
@@ -1189,6 +1207,7 @@ export function ReviewStep({
                     type="button"
                     disabled={!ready}
                     onClick={() => void saveEdit()}
+                    title={tr(lang, "Salvar alterações de função, unidade, descrição, alarmes, segurança e vínculo", "Save edits to function, unit, description, alarms, safety, and attachment")}
                     className="hmi-btn hmi-btn-teal h-8.5 w-full text-xs"
                   >
                     <Save className="h-3.5 w-3.5" />
@@ -1213,6 +1232,7 @@ export function ReviewStep({
                     <button
                       type="button"
                       disabled={!ready}
+                      title={tr(lang, "Remover todos os limites LL, L, H e HH deste tag", "Clear all LL, L, H, and HH alarm limits for this tag")}
                       onClick={() => {
                         setEditLL("");
                         setEditL("");
@@ -1295,6 +1315,11 @@ export function ReviewStep({
                         key={fnId}
                         type="button"
                         disabled={!ready}
+                        title={tr(
+                          lang,
+                          `Ativar ou desativar a classificação de segurança '${lbl}' (confirmação manual explícita)`,
+                          `Toggle '${lbl}' safety classification (explicit manual confirmation)`
+                        )}
                         onClick={() => {
                           const nextFns = active
                             ? editSafety.functions.filter((f) => f !== fnId)
@@ -1317,6 +1342,7 @@ export function ReviewStep({
                   <button
                     type="button"
                     disabled={!ready}
+                    title={tr(lang, "Remover a classificação de segurança deste tag (volta para unverified)", "Clear safety classification for this tag (resets to unverified)")}
                     onClick={() => {
                       const cleared: SafetyClassification = {
                         functions: [],
@@ -1338,6 +1364,7 @@ export function ReviewStep({
                     <button
                       type="button"
                       disabled={!ready}
+                      title={tr(lang, "Confirmar manualmente a classificação de segurança sugerida", "Manually confirm the suggested safety classification")}
                       onClick={() => {
                         const confirmed: SafetyClassification = {
                           ...editSafety,
@@ -1354,6 +1381,7 @@ export function ReviewStep({
                     <button
                       type="button"
                       disabled={!ready}
+                      title={tr(lang, "Rejeitar a sugestão de segurança (não renderizar badge PSD/ESD)", "Reject safety suggestion (do not render PSD/ESD badge)")}
                       onClick={() => {
                         const rejected: SafetyClassification = {
                           functions: [],
@@ -1376,6 +1404,7 @@ export function ReviewStep({
                     <button
                       type="button"
                       disabled={!ready}
+                      title={tr(lang, "Remover a classificação de segurança em lote de todos os tags filtrados", "Bulk-clear safety classification on all filtered tags")}
                       onClick={() =>
                         void onBulkSafety(
                           filtered.map(({ index }) => index),
@@ -1407,6 +1436,7 @@ export function ReviewStep({
                   </label>
                   <select
                     value={attachmentKey(editAttach)}
+                    title={tr(lang, "Definir o trecho ou equipamento ao qual este instrumento está conectado hidraulicamente", "Set the process line or equipment to which this instrument is hydraulically attached")}
                     onChange={(e) => {
                       const next = attachmentFromKey(e.target.value);
                       setEditAttach(next);

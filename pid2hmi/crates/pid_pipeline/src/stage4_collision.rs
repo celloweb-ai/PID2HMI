@@ -586,6 +586,7 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
     }
 
     reanchor_moved_signals(plan);
+    resolved_count += reroute_colliding_signals(plan);
     let residual_overlaps = audit_overlaps(plan);
     LayoutAudit {
         iterations,
@@ -700,6 +701,275 @@ fn reanchor_moved_signals(plan: &mut LayoutPlan) {
             }
         }
     }
+}
+
+/// Simplifies a polyline into clean orthogonal Manhattan points by removing duplicate
+/// and collinear intermediate vertices.
+fn simplify_manhattan(raw: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut dedup: Vec<(f64, f64)> = Vec::with_capacity(raw.len());
+    for &(x, y) in raw {
+        if let Some(&(lx, ly)) = dedup.last() {
+            if (x - lx).abs() < 0.5 && (y - ly).abs() < 0.5 {
+                continue;
+            }
+        }
+        dedup.push((x, y));
+    }
+    if dedup.len() <= 2 {
+        return dedup;
+    }
+    let mut out = vec![dedup[0]];
+    for i in 1..(dedup.len() - 1) {
+        let prev = *out.last().unwrap();
+        let cur = dedup[i];
+        let next = dedup[i + 1];
+        let same_x = (prev.0 - cur.0).abs() < 0.5 && (cur.0 - next.0).abs() < 0.5;
+        let same_y = (prev.1 - cur.1).abs() < 0.5 && (cur.1 - next.1).abs() < 0.5;
+        if !same_x && !same_y {
+            out.push(cur);
+        }
+    }
+    out.push(*dedup.last().unwrap());
+    out
+}
+
+/// Computes total collision area (px²) between a candidate signal route and all foreign
+/// obstacles, matching the exact `audit_overlaps` geometry rules (`expanded(-4.0)` for
+/// `inst:`, `valve-body:`, `valve-chip:`, and `equip:` + `same_owned_entity`).
+fn signal_route_collision_area(
+    sig_tag_id: &str,
+    points: &[(f64, f64)],
+    obstacles: &[(String, Rect)],
+) -> f64 {
+    let mut total = 0.0_f64;
+    for win in points.windows(2) {
+        let (x1, y1) = win[0];
+        let (x2, y2) = win[1];
+        let seg_rect = Rect::new(
+            x1.min(x2) - 4.0,
+            y1.min(y2) - 4.0,
+            (x1 - x2).abs().max(2.0) + 8.0,
+            (y1 - y2).abs().max(2.0) + 8.0,
+        );
+        for (obs_id, obs_rect) in obstacles {
+            if same_owned_entity(obs_id, sig_tag_id) {
+                continue;
+            }
+            let area = obs_rect.intersection_area(&seg_rect);
+            if area > 1.0 {
+                total += area;
+            }
+        }
+    }
+    total
+}
+
+/// Reroutes any `plan.signals` polyline whose segments collide (`> 1.0 px²`) with foreign
+/// instrument faceplates, valve bodies/tags/chips, equipment bodies, or floating labels,
+/// testing orthogonal Manhattan Z-routes and U-routes through inter-row Y corridors and
+/// inter-column X corridors until collision area drops to `<= 1.0 px²`.
+fn reroute_colliding_signals(plan: &mut LayoutPlan) -> usize {
+    if plan.signals.is_empty() {
+        return 0;
+    }
+
+    // Collect blocking obstacles matching `audit_overlaps` rules (+ equipment bodies).
+    let mut obstacles: Vec<(String, Rect)> = Vec::new();
+    for inst in &plan.instruments {
+        obstacles.push((format!("inst:{}", inst.node.tag), inst.rect.expanded(-4.0)));
+    }
+    for v in &plan.valves {
+        obstacles.push((format!("valve-tag:{}", v.node.tag), v.label_rect));
+        obstacles.push((
+            format!("valve-body:{}", v.node.tag),
+            v.body_rect.expanded(-4.0),
+        ));
+        if let Some(chip) = v.chip_rect {
+            obstacles.push((format!("valve-chip:{}", v.node.tag), chip.expanded(-4.0)));
+        }
+        if let Some((_, _, sr)) = &v.state_label_pos {
+            obstacles.push((format!("valve-state:{}", v.node.tag), *sr));
+        }
+        if let Some(sb) = &v.spec_break_label {
+            obstacles.push((sb.id.clone(), sb.rect));
+        }
+    }
+    for eq in &plan.equipment {
+        obstacles.push((
+            format!("equip:{}", eq.node.tag),
+            eq.body_rect.expanded(-4.0),
+        ));
+    }
+    for pipe in &plan.pipes {
+        if let Some(lbl) = &pipe.label {
+            obstacles.push((lbl.id.clone(), lbl.rect));
+        }
+    }
+
+    // Candidate horizontal Y corridors: 18 px above/below instrument rows + zone gutters.
+    let mut raw_y: Vec<f64> = vec![780.0, 998.0, 1025.0, 1195.0, 1208.0];
+    for inst in &plan.instruments {
+        raw_y.push(inst.rect.min_y() - 18.0);
+        raw_y.push(inst.rect.max_y() + 18.0);
+        raw_y.push(inst.rect.min_y() - 10.0);
+        raw_y.push(inst.rect.max_y() + 10.0);
+    }
+    for z in &plan.zones {
+        raw_y.push(z.rect.min_y() + 40.0);
+        raw_y.push(z.rect.max_y() - 14.0);
+    }
+    raw_y.retain(|y| y.is_finite() && (126.0..=2120.0).contains(y));
+    raw_y.sort_by(|a, b| a.total_cmp(b));
+    let mut y_corridors: Vec<f64> = Vec::new();
+    for y in raw_y {
+        if y_corridors
+            .last()
+            .is_none_or(|&prev| (y - prev).abs() >= 4.0)
+        {
+            y_corridors.push(y);
+        }
+    }
+
+    // Candidate vertical X corridors: gaps between adjacent instrument columns + zone margins.
+    let mut raw_x: Vec<f64> = Vec::new();
+    let mut inst_xs: Vec<(f64, f64)> = plan
+        .instruments
+        .iter()
+        .map(|i| (i.rect.min_x(), i.rect.max_x()))
+        .collect();
+    inst_xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (min_x, max_x) in &inst_xs {
+        raw_x.push(min_x - 10.0);
+        raw_x.push(max_x + 10.0);
+    }
+    for win in inst_xs.windows(2) {
+        let gap = win[1].0 - win[0].1;
+        if gap >= 4.0 {
+            raw_x.push((win[0].1 + win[1].0) * 0.5);
+        }
+    }
+    for z in &plan.zones {
+        raw_x.push(z.rect.min_x() + 14.0);
+        raw_x.push(z.rect.max_x() - 14.0);
+    }
+    raw_x.retain(|x| x.is_finite() && (48.0..=3792.0).contains(x));
+    raw_x.sort_by(|a, b| a.total_cmp(b));
+    let mut x_corridors: Vec<f64> = Vec::new();
+    for x in raw_x {
+        if x_corridors
+            .last()
+            .is_none_or(|&prev| (x - prev).abs() >= 6.0)
+        {
+            x_corridors.push(x);
+        }
+    }
+
+    let mut rerouted = 0usize;
+    for (s_idx, sig) in plan.signals.iter_mut().enumerate() {
+        if sig.points.len() < 2 {
+            continue;
+        }
+        let sig_id = format!("signal-seg:{}:{}:{s_idx}:0", sig.from_tag, sig.to_tag);
+        let orig_area = signal_route_collision_area(&sig_id, &sig.points, &obstacles);
+        if orig_area <= 1.0 {
+            continue;
+        }
+
+        let start = sig.points[0];
+        let end = *sig.points.last().unwrap();
+        let mid_y = (start.1 + end.1) * 0.5;
+        let mid_x = (start.0 + end.0) * 0.5;
+
+        let mut best_area = orig_area;
+        let mut best_pts: Option<Vec<(f64, f64)>> = None;
+
+        let mut consider = |raw_pts: &[(f64, f64)]| -> bool {
+            let pts = simplify_manhattan(raw_pts);
+            if pts.len() < 2 {
+                return false;
+            }
+            let area = signal_route_collision_area(&sig_id, &pts, &obstacles);
+            if area + 0.01 < best_area {
+                best_area = area;
+                best_pts = Some(pts);
+            }
+            best_area <= 1.0
+        };
+
+        // Order corridors by proximity to the signal midpoint for shortest clean detours first.
+        let mut sorted_y = y_corridors.clone();
+        sorted_y.sort_by(|a, b| (a - mid_y).abs().total_cmp(&(b - mid_y).abs()));
+        let mut sorted_x = x_corridors.clone();
+        sorted_x.sort_by(|a, b| (a - mid_x).abs().total_cmp(&(b - mid_x).abs()));
+
+        // 1. Horizontal Z-routes through Y corridors
+        let mut solved = false;
+        for &yc in &sorted_y {
+            if consider(&[start, (start.0, yc), (end.0, yc), end]) {
+                solved = true;
+                break;
+            }
+        }
+
+        // 2. Vertical Z-routes through X corridors
+        if !solved {
+            for &xc in &sorted_x {
+                if consider(&[start, (xc, start.1), (xc, end.1), end]) {
+                    solved = true;
+                    break;
+                }
+            }
+        }
+
+        // 3. Single-jog U-routes combining one X corridor and one Y corridor
+        if !solved {
+            'u_search: for &xc in sorted_x.iter().take(28) {
+                for &yc in sorted_y.iter().take(24) {
+                    if consider(&[start, (start.0, yc), (xc, yc), (xc, end.1), end])
+                        || consider(&[start, (xc, start.1), (xc, yc), (end.0, yc), end])
+                    {
+                        solved = true;
+                        break 'u_search;
+                    }
+                }
+            }
+        }
+
+        // 4. Two-corridor dogleg (exit start horizontally via nearby y_exit -> column xc -> target yc -> end)
+        if !solved {
+            let exit_ys: Vec<f64> = [
+                start.1 - 14.0,
+                start.1 + 14.0,
+                start.1 - 22.0,
+                start.1 + 22.0,
+            ]
+            .into_iter()
+            .filter(|y| (126.0..=2120.0).contains(y))
+            .collect();
+            'dogleg: for &y_exit in &exit_ys {
+                for &xc in sorted_x.iter().take(24) {
+                    for &yc in sorted_y.iter().take(18) {
+                        if consider(&[
+                            start,
+                            (start.0, y_exit),
+                            (xc, y_exit),
+                            (xc, yc),
+                            (end.0, yc),
+                            end,
+                        ]) {
+                            break 'dogleg;
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(pts) = best_pts {
+            sig.points = pts;
+            rerouted += 1;
+        }
+    }
+    rerouted
 }
 
 fn pick_zero_overlap_candidate(

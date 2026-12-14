@@ -83,6 +83,7 @@ fn synthetic_ingest_with_tiles(kinds: &[TileKind]) -> IngestResult {
             module_code: Some("UNIT 800".to_string()),
             title: Some("MOCK VLM PROCESS".to_string()),
             detected_tags: vec!["P-801A".into(), "PI-801".into(), "TI-802".into()],
+            detected_tag_coords: Default::default(),
             watermarks_stripped: 0,
         },
         tiles,

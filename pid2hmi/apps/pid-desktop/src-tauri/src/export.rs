@@ -12,14 +12,22 @@ use crate::domain::{Instrument, Project};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ExportTarget {
     #[default]
+    #[serde(
+        rename = "experion_4k_pivision_zip",
+        alias = "experion4k_pi_vision_zip"
+    )]
     Experion4kPiVisionZip,
+    #[serde(rename = "experion_4k_svg", alias = "experion4k_svg")]
     Experion4kSvg,
+    #[serde(rename = "pi_vision_3072_png", alias = "pi_vision3072_png")]
     PiVision3072Png,
+    #[serde(rename = "experion_4k_png", alias = "experion4k_png")]
     Experion4kPng,
+    #[serde(rename = "pi_vision_3072_jpg", alias = "pi_vision3072_jpg")]
     PiVision3072Jpg,
+    #[serde(rename = "experion_4k_jpg", alias = "experion4k_jpg")]
     Experion4kJpg,
 }
 
@@ -1029,5 +1037,54 @@ mod tests {
         project.instruments[0].decision = "pending".into();
         let accepted_only = project_to_hmi_model(&project, true, Some(&base));
         assert!(!accepted_only.instruments.iter().any(|i| i.tag == "PI-101"));
+    }
+
+    #[test]
+    fn export_target_serde_ids_match_frontend_contract() {
+        let cases = [
+            (
+                ExportTarget::Experion4kPiVisionZip,
+                "experion_4k_pivision_zip",
+                "experion4k_pi_vision_zip",
+            ),
+            (
+                ExportTarget::Experion4kSvg,
+                "experion_4k_svg",
+                "experion4k_svg",
+            ),
+            (
+                ExportTarget::PiVision3072Png,
+                "pi_vision_3072_png",
+                "pi_vision3072_png",
+            ),
+            (
+                ExportTarget::Experion4kPng,
+                "experion_4k_png",
+                "experion4k_png",
+            ),
+            (
+                ExportTarget::PiVision3072Jpg,
+                "pi_vision_3072_jpg",
+                "pi_vision3072_jpg",
+            ),
+            (
+                ExportTarget::Experion4kJpg,
+                "experion_4k_jpg",
+                "experion4k_jpg",
+            ),
+        ];
+
+        for (target, expected_id, legacy_alias) in cases {
+            let serialized = serde_json::to_string(&target).expect("serialize ExportTarget");
+            assert_eq!(serialized, format!("\"{expected_id}\""));
+
+            let roundtrip: ExportTarget =
+                serde_json::from_str(&serialized).expect("deserialize canonical id");
+            assert_eq!(roundtrip, target);
+
+            let from_legacy: ExportTarget = serde_json::from_str(&format!("\"{legacy_alias}\""))
+                .expect("deserialize legacy alias");
+            assert_eq!(from_legacy, target);
+        }
     }
 }

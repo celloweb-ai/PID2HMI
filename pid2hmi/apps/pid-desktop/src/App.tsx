@@ -102,6 +102,9 @@ export function App() {
   const [dragOver, setDragOver] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const allowExitRef = useRef(false);
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [sourcePreview, setSourcePreview] = useState<SourcePreviewPayload>({ kind: "none" });
   const [meta, setMeta] = useState<StaticMetadata>({
@@ -144,6 +147,7 @@ export function App() {
       } else if (e.key === "Escape") {
         setShowHelp(false);
         setShowAbout(false);
+        setShowExitConfirm(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -223,10 +227,42 @@ export function App() {
     })();
   }, [notify]);
 
+  const performAppExit = useCallback(async (saveFirst: boolean) => {
+    setExiting(true);
+    try {
+      if (saveFirst && isTauriRuntime()) {
+        try {
+          await api.saveSession();
+        } catch {
+          // Do not trap the user if session save fails on exit
+        }
+      }
+      allowExitRef.current = true;
+      hasUnsavedRef.current = false;
+      setShowExitConfirm(false);
+      if (isTauriRuntime()) {
+        try {
+          await getCurrentWindow().destroy();
+        } catch {
+          // Fallback to native Rust app.exit(0)
+        }
+        try {
+          await api.forceExitApp();
+        } catch {
+          // App already exiting
+        }
+      } else {
+        window.close();
+      }
+    } finally {
+      setExiting(false);
+    }
+  }, []);
+
   // Exit confirmation when there are unsaved/unexported changes (P2 #4)
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!hasUnsavedRef.current) return;
+      if (allowExitRef.current || !hasUnsavedRef.current) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -236,15 +272,11 @@ export function App() {
     if (isTauriRuntime()) {
       void getCurrentWindow()
         .onCloseRequested((event) => {
-          if (!hasUnsavedRef.current) return;
-          const msg = tr(
-            langRef.current,
-            "Há alterações não exportadas/salvas na sessão atual.\n\nDeseja realmente sair do PID2HMI?",
-            "There are unsaved/unexported changes in the current session.\n\nDo you really want to exit PID2HMI?"
-          );
-          if (!window.confirm(msg)) {
-            event.preventDefault();
+          if (allowExitRef.current || !hasUnsavedRef.current) {
+            return;
           }
+          event.preventDefault();
+          setShowExitConfirm(true);
         })
         .then((fn) => {
           unlistenClose = fn;
@@ -805,6 +837,61 @@ export function App() {
         credits={meta.credits}
         lang={lang}
       />
+
+      {/* Non-blocking Exit Confirmation Modal (replaces synchronous window.confirm in WebView2) */}
+      {showExitConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+          onClick={() => !exiting && setShowExitConfirm(false)}
+        >
+          <div
+            className="hmi-panel w-full max-w-md space-y-4 rounded-3xl p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h2 style={{ color: "var(--hmi-text)" }} className="text-base font-extrabold">
+                {tr(lang, "Encerrar PID2HMI?", "Exit PID2HMI?")}
+              </h2>
+              <p style={{ color: "var(--hmi-muted)" }} className="mt-1.5 text-xs leading-relaxed">
+                {tr(
+                  lang,
+                  "Há alterações não salvas/exportadas na sessão atual. Deseja salvar a sessão antes de encerrar?",
+                  "There are unsaved/unexported changes in the current session. Would you like to save the session before exiting?"
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={exiting}
+                onClick={() => setShowExitConfirm(false)}
+                title={tr(lang, "Cancelar encerramento e continuar trabalhando", "Cancel exit and keep working")}
+                className="hmi-btn h-8 px-3.5 text-xs"
+              >
+                {tr(lang, "Cancelar", "Cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={exiting}
+                onClick={() => void performAppExit(false)}
+                title={tr(lang, "Encerrar o aplicativo imediatamente sem salvar alterações pendentes", "Close the application immediately without saving pending changes")}
+                className="hmi-btn hmi-btn-danger h-8 px-3.5 text-xs"
+              >
+                {tr(lang, "Sair sem salvar", "Exit without saving")}
+              </button>
+              <button
+                type="button"
+                disabled={exiting}
+                onClick={() => void performAppExit(true)}
+                title={tr(lang, "Salvar a sessão atual em disco e encerrar o aplicativo", "Save the current session to disk and close the application")}
+                className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
+              >
+                {tr(lang, "Salvar e Sair", "Save & Exit")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

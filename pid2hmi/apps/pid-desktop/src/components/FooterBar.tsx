@@ -48,6 +48,11 @@ export function FooterBar({
         <div className="flex items-center gap-2.5">
           <span
             style={{ color: "var(--hmi-teal)" }}
+            title={tr(
+              lang,
+              "Quantidade de tags aceitos na revisão em relação ao total extraído do projeto",
+              "Number of accepted tags in review out of total extracted project tags"
+            )}
             className="neu-badge font-mono-tech px-3 py-1 font-bold"
           >
             {quality.accepted} {tr(lang, "aceitos", "accepted")} / {quality.total}{" "}
@@ -55,6 +60,11 @@ export function FooterBar({
           </span>
           <span
             style={{ color: "var(--hmi-muted)" }}
+            title={tr(
+              lang,
+              "Total de tags cadastrados atualmente na Base Excel persistida",
+              "Total tags currently registered in the persisted Excel Tag Database"
+            )}
             className="neu-badge font-mono-tech px-3 py-1 text-[11px] font-semibold"
           >
             {tr(lang, "Base Excel", "Excel DB")}: {tag_db_count}
@@ -108,6 +118,7 @@ export function FooterBar({
             <button
               type="button"
               onClick={() => onSelect("import")}
+              title={tr(lang, "Retornar para a Etapa 1 (Importar P&ID) do fluxo principal", "Return to Step 1 (Import P&ID) of the main workflow")}
               className="hmi-btn h-8 px-3.5 text-xs"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -119,6 +130,7 @@ export function FooterBar({
               type="button"
               disabled={busy}
               onClick={() => onSelect(WORKFLOW_ORDER[stepIdx - 1])}
+              title={tr(lang, "Voltar para a etapa anterior do fluxo", "Go back to the previous workflow step")}
               className="hmi-btn h-8 px-3.5 text-xs"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -130,6 +142,7 @@ export function FooterBar({
               type="button"
               disabled={busy}
               onClick={() => onSelect(WORKFLOW_ORDER[stepIdx + 1])}
+              title={tr(lang, "Avançar para a próxima etapa do fluxo", "Advance to the next workflow step")}
               className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
             >
               <span>{tr(lang, "Avançar", "Next")}</span>

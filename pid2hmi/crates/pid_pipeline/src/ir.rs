@@ -1953,7 +1953,11 @@ pub fn model_from_simple_instruments(
         // TOP-P02: Preserve explicit AttachmentRef when provided; leave Unassigned when neither
         // explicit attachment nor spatial/layer hint is present (never fabricate via round-robin).
         let is_local_gauge = matches!(eff_prefix.as_str(), "PG" | "TG" | "LG" | "FG");
-        let attached_to = if let Some(explicit_att) = &item.attached_to {
+        let attached_to = if let Some(explicit_att) = item
+            .attached_to
+            .as_ref()
+            .filter(|a| !matches!(a, AttachmentRef::Unassigned))
+        {
             explicit_att.clone()
         } else if layer_up.contains("AUX")
             || layer_up.contains("VMS")

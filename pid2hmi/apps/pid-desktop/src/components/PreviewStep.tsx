@@ -632,12 +632,13 @@ export function PreviewStep({
               type="button"
               onClick={() => setZoom((z) => Math.max(0.25, Number((z / 1.25).toFixed(2))))}
               className="hmi-btn h-7 w-7 rounded-full p-0"
-              title="Zoom -"
+              title={tr(lang, "Reduzir zoom da visualização (-)", "Zoom out (-)")}
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
             <span
               style={{ color: "var(--hmi-text)" }}
+              title={tr(lang, "Nível atual de zoom do canvas", "Current canvas zoom level")}
               className="neu-badge font-mono-tech min-w-[3.4rem] justify-center px-2 py-1 text-[11px] font-bold"
             >
               {Math.round(zoom * 100)}%
@@ -646,7 +647,7 @@ export function PreviewStep({
               type="button"
               onClick={() => setZoom((z) => Math.min(8, Number((z * 1.25).toFixed(2))))}
               className="hmi-btn h-7 w-7 rounded-full p-0"
-              title="Zoom +"
+              title={tr(lang, "Ampliar zoom da visualização (+)", "Zoom in (+)")}
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
@@ -657,7 +658,7 @@ export function PreviewStep({
                 setPan({ x: 0, y: 0 });
               }}
               className="hmi-btn h-7 px-2.5 text-[11px]"
-              title={tr(lang, "Ajustar à tela", "Reset view")}
+              title={tr(lang, "Centralizar e ajustar o desenho ao tamanho da janela (100%)", "Center and fit drawing to window (100%)")}
             >
               <Maximize2 className="h-3 w-3" />
               <span>{tr(lang, "Ajustar", "Fit")}</span>
@@ -672,23 +673,40 @@ export function PreviewStep({
               [
                 ...(hasSource
                   ? ([
-                      ["overlay", tr(lang, "Original + Tags", "Original + Tags")],
-                      ["source", tr(lang, "Somente Original", "Original Only")],
-                    ] as Array<[ViewMode, string]>)
+                      [
+                        "overlay",
+                        tr(lang, "Original + Tags", "Original + Tags"),
+                        tr(lang, "Exibir o P&ID original com os marcadores interativos de tags sobrepostos", "Show the original P&ID with interactive tag overlays"),
+                      ],
+                      [
+                        "source",
+                        tr(lang, "Somente Original", "Original Only"),
+                        tr(lang, "Exibir apenas o documento P&ID original sem marcadores", "Show only the original P&ID document without overlays"),
+                      ],
+                    ] as Array<[ViewMode, string, string]>)
                   : []),
-                ["experion4k", tr(lang, "Experion 4K (PI Vision)", "Experion 4K (PI Vision)")],
+                [
+                  "experion4k",
+                  tr(lang, "Experion 4K (PI Vision)", "Experion 4K (PI Vision)"),
+                  tr(lang, "Visualizar a tela HMI 4K gerada no padrão Honeywell Experion PKS / ISA-101", "Preview the generated 4K Honeywell Experion PKS / ISA-101 HMI display"),
+                ],
                 ...(hasSource
-                  ? ([["side_by_side", tr(lang, "Lado a Lado", "Side-by-Side")]] as Array<
-                      [ViewMode, string]
-                    >)
+                  ? ([
+                      [
+                        "side_by_side",
+                        tr(lang, "Lado a Lado", "Side-by-Side"),
+                        tr(lang, "Comparar o P&ID original à esquerda e a tela Experion 4K à direita simultaneamente", "Compare the original P&ID on the left with the Experion 4K screen on the right"),
+                      ],
+                    ] as Array<[ViewMode, string, string]>)
                   : []),
-              ] as Array<[ViewMode, string]>
-            ).map(([mode, label]) => {
+              ] as Array<[ViewMode, string, string]>
+            ).map(([mode, label, tip]) => {
               const active = viewMode === mode;
               return (
                 <button
                   key={mode}
                   type="button"
+                  title={tip}
                   onClick={() => setViewMode(mode)}
                   className={
                     active
@@ -710,7 +728,14 @@ export function PreviewStep({
           {/* Experion 4K PI Vision Audit & Overlay Controls */}
           {isExperionMode && (
             <>
-              <label className="neu-badge cursor-pointer px-2.5 py-1 text-[11px] font-semibold">
+              <label
+                className="neu-badge cursor-pointer px-2.5 py-1 text-[11px] font-semibold"
+                title={tr(
+                  lang,
+                  "Quando ativado, renderiza apenas tags aceitos na revisão (+ equipamentos estruturais pendentes)",
+                  "When enabled, renders only accepted tags (+ pending structural equipment)"
+                )}
+              >
                 <input
                   type="checkbox"
                   checked={acceptedOnly}
@@ -762,6 +787,19 @@ export function PreviewStep({
                     onClick={() => {
                       if (hasOverlaps) setShowOverlapDetails((v) => !v);
                     }}
+                    title={
+                      hasOverlaps
+                        ? tr(
+                            lang,
+                            "Clique para listar todas as colisões residuais detectadas no layout 4K",
+                            "Click to list all residual collisions detected in the 4K layout"
+                          )
+                        : tr(
+                            lang,
+                            "Resolução da tela 4K sem colisões geométricas residuais",
+                            "4K display resolution with zero residual geometric collisions"
+                          )
+                    }
                     style={{
                       backgroundColor: hasOverlaps
                         ? "var(--hmi-warning-soft)"
@@ -849,6 +887,7 @@ export function PreviewStep({
           {showSourceLayer && (
             <label
               style={{ color: "var(--hmi-muted)" }}
+              title={tr(lang, "Ajustar a opacidade do desenho P&ID original ao fundo (15% a 100%)", "Adjust background opacity of the original P&ID drawing (15% to 100%)")}
               className="hidden items-center gap-2 text-[11px] font-semibold xl:inline-flex"
             >
               <span>{tr(lang, "Fundo", "Backdrop")}</span>
@@ -872,6 +911,7 @@ export function PreviewStep({
                   type="button"
                   disabled={pdfPage <= 1}
                   onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
+                  title={tr(lang, "Ir para a página anterior do PDF", "Go to previous PDF page")}
                   className="hmi-btn h-7 w-7 rounded-full p-0"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -883,6 +923,7 @@ export function PreviewStep({
                   type="button"
                   disabled={pdfPage >= sourcePreview.page_count}
                   onClick={() => setPdfPage((p) => Math.min(sourcePreview.page_count, p + 1))}
+                  title={tr(lang, "Ir para a próxima página do PDF", "Go to next PDF page")}
                   className="hmi-btn h-7 w-7 rounded-full p-0"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -949,6 +990,7 @@ export function PreviewStep({
           <button
             type="button"
             onClick={() => onNavigate("import")}
+            title={tr(lang, "Ir para a Etapa 1 para importar seu próprio P&ID", "Go to Step 1 to import your own P&ID")}
             style={{ color: "var(--hmi-teal)" }}
             className="shrink-0 font-bold hover:underline"
           >
@@ -980,6 +1022,7 @@ export function PreviewStep({
               <button
                 type="button"
                 onClick={() => copyOverlayMap("csv")}
+                title={tr(lang, "Copiar tabela de coordenadas das caixas PI Vision em formato CSV", "Copy PI Vision box coordinates table in CSV format")}
                 className="hmi-btn h-6.5 px-2.5 text-[10.5px]"
               >
                 <Copy className="h-3 w-3" />
@@ -988,6 +1031,7 @@ export function PreviewStep({
               <button
                 type="button"
                 onClick={() => copyOverlayMap("json")}
+                title={tr(lang, "Copiar manifesto de coordenadas das caixas PI Vision em formato JSON", "Copy PI Vision box coordinates manifest in JSON format")}
                 className="hmi-btn h-6.5 px-2.5 text-[10.5px]"
               >
                 <Copy className="h-3 w-3" />
@@ -996,6 +1040,7 @@ export function PreviewStep({
               <button
                 type="button"
                 onClick={() => setShowOverlayTable(false)}
+                title={tr(lang, "Fechar tabela de caixas PI Vision", "Close PI Vision boxes table")}
                 className="hmi-btn h-6.5 w-6.5 justify-center rounded-full p-0"
               >
                 <X className="h-3.5 w-3.5" />
@@ -1065,6 +1110,7 @@ export function PreviewStep({
             <button
               type="button"
               onClick={() => setShowOverlapDetails(false)}
+              title={tr(lang, "Fechar painel de colisões residuais", "Close residual overlaps panel")}
               className="rounded-full p-0.5 hover:bg-black/10"
             >
               <X className="h-3.5 w-3.5" />
@@ -1116,6 +1162,7 @@ export function PreviewStep({
             <button
               type="button"
               onClick={() => setShowQaDetails(false)}
+              title={tr(lang, "Fechar painel de detalhes do QA Gate", "Close QA Gate details panel")}
               className="rounded-full p-0.5 hover:bg-black/10"
             >
               <X className="h-3.5 w-3.5" />
@@ -1788,6 +1835,7 @@ export function PreviewStep({
                     decision: "accepted",
                   })
                 }
+                title={tr(lang, "Aprovar o tag selecionado para a tela HMI", "Approve the selected tag for the HMI display")}
                 className="hmi-btn hmi-btn-emerald h-7 px-2.5 text-xs"
               >
                 <Check className="h-3.5 w-3.5" />
@@ -1804,6 +1852,7 @@ export function PreviewStep({
                     decision: "rejected",
                   })
                 }
+                title={tr(lang, "Rejeitar e excluir o tag selecionado da tela HMI", "Reject and exclude the selected tag from the HMI display")}
                 className="hmi-btn hmi-btn-danger h-7 px-2.5 text-xs"
               >
                 <X className="h-3.5 w-3.5" />
@@ -1812,6 +1861,7 @@ export function PreviewStep({
               <button
                 type="button"
                 onClick={() => onNavigate("review")}
+                title={tr(lang, "Abrir este tag na Etapa 2 (Revisar tags) para edição completa", "Open this tag in Step 2 (Review tags) for full editing")}
                 className="hmi-btn h-7 px-2.5 text-xs"
               >
                 <Edit3 className="h-3.5 w-3.5" />

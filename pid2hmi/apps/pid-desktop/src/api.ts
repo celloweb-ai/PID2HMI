@@ -114,4 +114,5 @@ export const api = {
     call<PdfAugmentResult>("augment_pdf_from_words", { pages, sourceLabel }),
   ocrPdfTiles: (tiles: PdfOcrTileInput[]) =>
     call<PdfAugmentResult>("ocr_pdf_tiles", { tiles }),
+  forceExitApp: () => call<void>("force_exit_app"),
 };

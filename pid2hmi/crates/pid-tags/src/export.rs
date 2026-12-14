@@ -3,7 +3,7 @@
 
 use crate::error::{Result, TagDbError};
 use crate::model::{AlarmLimit, TagDatabase};
-use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Workbook};
+use rust_xlsxwriter::{Color, DataValidation, Format, FormatAlign, FormatBorder, Workbook};
 use std::path::Path;
 
 /// Cabeçalhos padronizados gerados na exportação (100% compatíveis com a reimportação).
@@ -298,6 +298,69 @@ pub fn generate_template_xlsx_bytes() -> Result<Vec<u8>> {
     sheet
         .write_string(2, 9, "Utilidades")
         .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+
+    // Linha 4: Exemplo de instrumento de nível com limites parciais (apenas L e H)
+    sheet
+        .write_string(3, 0, "LIT-1003-01")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(3, 1, "Nível do vaso separador")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(3, 2, "%")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_number_with_format(3, 3, 10.00, &num_fmt)
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_number_with_format(3, 4, 20.00, &num_fmt)
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_number_with_format(3, 5, 80.00, &num_fmt)
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_number_with_format(3, 6, 90.00, &num_fmt)
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(3, 7, "Ativo")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(3, 8, "LI-1003-01")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(3, 9, "Processo")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+
+    // Linha 5: Exemplo de válvula discreta (sem unidade numérica obrigatória)
+    sheet
+        .write_string(4, 0, "XV-1004-01")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(4, 1, "Válvula de bloqueio de entrada")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(4, 2, "")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(4, 7, "Ativo")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(4, 8, "VALVE")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    sheet
+        .write_string(4, 9, "Bloqueio")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+
+    // Validação de lista suspensa na coluna Status (linhas 2 a 1000)
+    let status_validation = DataValidation::new()
+        .allow_list_strings(&["Ativo", "Inativo", "Tachado", "Escopo Futuro"])
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?
+        .set_input_title("Status do Tag")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?
+        .set_input_message("Selecione: Ativo, Inativo, Tachado ou Escopo Futuro.")
+        .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
+    let _ = sheet.add_data_validation(1, 7, 999, 7, &status_validation);
+    let _ = sheet.autofilter(0, 0, 999, 9);
 
     let _ = sheet.set_freeze_panes(1, 0);
 

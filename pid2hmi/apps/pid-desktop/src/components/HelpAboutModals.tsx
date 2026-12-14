@@ -80,6 +80,7 @@ export function HelpModal({ open, onClose, lang }: HelpModalProps) {
             onClick={onClose}
             className="hmi-btn h-8 w-8 rounded-full p-0"
             aria-label={tr(lang, "Fechar", "Close")}
+            title={tr(lang, "Fechar janela de ajuda (Esc)", "Close help window (Esc)")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -117,7 +118,12 @@ export function HelpModal({ open, onClose, lang }: HelpModalProps) {
                 "Shortcuts: F1 opens help · Mouse wheel zooms preview · Drag to pan canvas."
               )}
             </span>
-            <button type="button" onClick={onClose} className="hmi-btn hmi-btn-teal h-9 px-5 text-xs">
+            <button
+              type="button"
+              onClick={onClose}
+              title={tr(lang, "Fechar guia rápido", "Close quick guide")}
+              className="hmi-btn hmi-btn-teal h-9 px-5 text-xs"
+            >
               {tr(lang, "Entendi", "Got it")}
             </button>
           </div>
@@ -163,6 +169,7 @@ export function AboutModal({ open, onClose, credits, lang }: AboutModalProps) {
             onClick={onClose}
             className="hmi-btn h-8 w-8 rounded-full p-0"
             aria-label={tr(lang, "Fechar", "Close")}
+            title={tr(lang, "Fechar janela Sobre (Esc)", "Close About window (Esc)")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -178,7 +185,7 @@ export function AboutModal({ open, onClose, credits, lang }: AboutModalProps) {
                 className="h-12 w-12 shrink-0 rounded-xl shadow-md"
               />
               <div>
-                <div className="text-base font-extrabold tracking-tight">PID2HMI v0.15.2</div>
+                <div className="text-base font-extrabold tracking-tight">PID2HMI v0.15.3</div>
                 <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-xs">
                   {tr(
                     lang,
@@ -235,7 +242,12 @@ export function AboutModal({ open, onClose, credits, lang }: AboutModalProps) {
                 "Engineering review tool. Not a live plant control system."
               )}
             </span>
-            <button type="button" onClick={onClose} className="hmi-btn hmi-btn-teal h-9 px-5 text-xs">
+            <button
+              type="button"
+              onClick={onClose}
+              title={tr(lang, "Fechar janela Sobre o PID2HMI", "Close About PID2HMI window")}
+              className="hmi-btn hmi-btn-teal h-9 px-5 text-xs"
+            >
               {tr(lang, "Fechar", "Close")}
             </button>
           </div>

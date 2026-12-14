@@ -941,25 +941,15 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 g_unassigned.push(inst);
             }
             AttachmentRef::MainSuction | AttachmentRef::Equipment { .. } => {
-                if g_suction.len() < 4 {
-                    g_suction.push(inst);
-                } else if g_top_left.len() < 8 {
-                    g_top_left.push(inst);
-                } else {
-                    g_top_mid.push(inst);
-                }
+                g_suction.push(inst);
             }
             AttachmentRef::MainDischarge => {
                 if inst.linked_to.is_some() || inst.controls_valve.is_some() {
                     g_discharge_right.push(inst);
                 } else if g_discharge_left.len() < 2 {
                     g_discharge_left.push(inst);
-                } else if g_discharge_right.len() < 5 {
-                    g_discharge_right.push(inst);
-                } else if g_top_left.len() < 8 {
-                    g_top_left.push(inst);
                 } else {
-                    g_top_mid.push(inst);
+                    g_discharge_right.push(inst);
                 }
             }
             AttachmentRef::RecycleLine
@@ -1142,12 +1132,25 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     } else {
         z_main.min_x() + 28.0
     };
+    let mut suction_row = 0usize;
     let mut used_filter_dp = false;
     let suction_limit_x = (primary_suction_x - 16.0).max(z_main.min_x() + DATA_BOX_W + 48.0);
+    let main_obstacles_for_suction: Vec<Rect> = equipment
+        .iter()
+        .flat_map(|e| {
+            let mut r = vec![e.body_rect.expanded(8.0), e.text_rect.expanded(6.0)];
+            if let Some(m) = e.motor_rect {
+                r.push(m.expanded(8.0));
+            }
+            r
+        })
+        .chain(nav_packages.iter().map(|p| p.rect.expanded(8.0)))
+        .chain(valves.iter().map(|v| v.body_rect.expanded(12.0)))
+        .collect();
     for inst in &g_suction {
         let is_dp = is_differential_instrument(&inst.tag);
         let snap_filter = is_dp && duplex_filter_rect.is_some() && !used_filter_dp;
-        let x = if snap_filter {
+        let mut x = if snap_filter {
             used_filter_dp = true;
             duplex_filter_rect
                 .map(|r| r.cx() - DATA_BOX_W * 0.5)
@@ -1155,27 +1158,77 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         } else {
             let min_after_psv = psv_x_opt
                 .filter(|&px| {
-                    suction_cursor_x < px + 24.0 && suction_cursor_x + DATA_BOX_W > px - 24.0
+                    suction_row == 0
+                        && suction_cursor_x < px + 24.0
+                        && suction_cursor_x + DATA_BOX_W > px - 24.0
                 })
                 .map(|px| px + 24.0)
                 .unwrap_or(suction_cursor_x);
             suction_cursor_x.max(min_after_psv)
         };
-        if !snap_filter
-            && (x + DATA_BOX_W > z_main.max_x() - 24.0
-                || (g_suction.len() > 2 && x + DATA_BOX_W > suction_limit_x))
-        {
-            deferred_unassigned.push(*inst);
-            continue;
+        let mut y = if snap_filter || suction_row == 0 {
+            835.0
+        } else {
+            1225.0 + ((suction_row - 1) as f64) * (DATA_BOX_H + 20.0)
+        };
+        if !snap_filter {
+            let row_max_x = if suction_row == 0 && g_suction.len() > 2 {
+                suction_limit_x.min(z_main.max_x() - 24.0)
+            } else {
+                z_main.max_x() - 24.0
+            };
+            if x + DATA_BOX_W > row_max_x {
+                suction_row += 1;
+                suction_cursor_x = z_main.min_x() + 28.0;
+                x = suction_cursor_x;
+                y = 1225.0 + ((suction_row - 1) as f64) * (DATA_BOX_H + 20.0);
+            }
+            // Advance horizontally past equipment/valve obstacles on lower anchored rows
+            if suction_row > 0 {
+                let mut placed_ok = false;
+                for _ in 0..16 {
+                    if y + DATA_BOX_H > z_main.max_y() - 14.0 {
+                        break;
+                    }
+                    let cand = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
+                    let hit = main_obstacles_for_suction
+                        .iter()
+                        .find(|ob| cand.intersects(ob))
+                        .copied()
+                        .or_else(|| {
+                            instruments
+                                .iter()
+                                .map(|pi| pi.rect.expanded(8.0))
+                                .find(|ir| cand.intersects(ir))
+                        });
+                    if let Some(ob) = hit {
+                        let next_x = ob.max_x() + 16.0;
+                        if next_x + DATA_BOX_W <= z_main.max_x() - 24.0 {
+                            x = next_x;
+                        } else {
+                            suction_row += 1;
+                            x = z_main.min_x() + 28.0;
+                            y = 1225.0 + ((suction_row - 1) as f64) * (DATA_BOX_H + 20.0);
+                        }
+                    } else {
+                        placed_ok = true;
+                        break;
+                    }
+                }
+                if !placed_ok || y + DATA_BOX_H > z_main.max_y() - 14.0 {
+                    deferred_unassigned.push(*inst);
+                    continue;
+                }
+            }
         }
-        let rect = Rect::new(x, 835.0, DATA_BOX_W, DATA_BOX_H);
+        let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
         let taps = if snap_filter {
             if let Some(fr) = duplex_filter_rect {
                 vec![(fr.min_x() - 18.0, Y_MAIN), (fr.max_x() + 18.0, Y_MAIN)]
             } else {
                 Vec::new()
             }
-        } else if is_dp {
+        } else if is_dp && suction_row == 0 {
             let t_min = z_main.min_x() + 28.0;
             let t_max = (primary_suction_x - 24.0).max(t_min + 90.0);
             let ux = safe_main_tap_x(rect.cx() - 45.0, t_min, t_max);
@@ -1189,11 +1242,13 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             } else {
                 Vec::new()
             }
-        } else {
+        } else if suction_row <= 1 {
             let t_min = z_main.min_x() + 28.0;
             let t_max = (primary_suction_x - 24.0).max(t_min + 40.0);
             let tap_x = safe_main_tap_x(rect.cx().min(primary_suction_x - 32.0), t_min, t_max);
             vec![(tap_x, Y_MAIN)]
+        } else {
+            Vec::new()
         };
         inst_rect_by_tag.insert(inst.tag.clone(), rect);
         instruments.push(PlacedInstrument {
@@ -1202,7 +1257,11 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             tap_points: taps,
             zone_bounds: (z_main.min_x() + 24.0, z_main.max_x() - 24.0),
         });
-        suction_cursor_x = suction_cursor_x.max(rect.max_x() + 20.0);
+        suction_cursor_x = if suction_row == 0 {
+            suction_cursor_x.max(rect.max_x() + 20.0)
+        } else {
+            rect.max_x() + 20.0
+        };
     }
 
     // 5d. Discharge-left instruments right after N2 inside zone-main-process
@@ -1324,8 +1383,11 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             continue;
         }
         let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
-        let taps = if inst.linked_to.is_some() || dr_row > 0 {
+        let taps = if inst.linked_to.is_some() || dr_row > 1 {
             Vec::new()
+        } else if dr_row == 1 {
+            let tap_x = safe_main_tap_x(rect.cx(), z_disch.min_x() + 28.0, X_OUT_START - 24.0);
+            vec![(tap_x, Y_MAIN)]
         } else {
             let tap_x = rect.cx().min(z_disch.min_x() + 70.0);
             vec![(tap_x, Y_MAIN)]

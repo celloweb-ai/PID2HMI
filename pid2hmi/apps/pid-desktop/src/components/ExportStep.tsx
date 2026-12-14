@@ -3,17 +3,20 @@ import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Download,
   FileOutput,
   Settings2,
+  ShieldAlert,
   Sparkles,
 } from "lucide-react";
-import { isTauriRuntime } from "../api";
+import { api, isTauriRuntime } from "../api";
 import type {
   ActiveNav,
   AppSnapshot,
   ExportTarget,
   ExportTargetInfo,
+  ExportValidationReport,
   PipelineProgress,
   VlmConfigInput,
 } from "../types";
@@ -69,6 +72,9 @@ export function ExportStep({
   const [showVlmConsent, setShowVlmConsent] = useState(false);
   const [pdfiumDir, setPdfiumDir] = useState("");
   const [progress, setProgress] = useState<PipelineProgress | null>(null);
+  const [qaReport, setQaReport] = useState<ExportValidationReport | null>(null);
+  const [qaLoading, setQaLoading] = useState(false);
+  const [qaCopied, setQaCopied] = useState(false);
 
   useEffect(() => {
     setProgress(null);
@@ -95,6 +101,19 @@ export function ExportStep({
 
   const { quality } = snapshot;
   const activeTarget = targets.find((t) => t.id === selectedTarget) ?? targets[0];
+  const selectedFormatLabel =
+    SHORT_FORMAT_LABEL[selectedTarget] ??
+    (activeTarget
+      ? lang === "pt"
+        ? activeTarget.label_pt
+        : activeTarget.label_en
+      : selectedTarget);
+
+  useEffect(() => {
+    if (targets.length > 0 && !targets.some((t) => t.id === selectedTarget)) {
+      setSelectedTarget(targets[0].id);
+    }
+  }, [targets, selectedTarget]);
   const structuralPending = acceptedOnly ? quality.structural_pending_count : 0;
   const exportCount = acceptedOnly
     ? quality.accepted + structuralPending
@@ -103,6 +122,65 @@ export function ExportStep({
   const vlmConfigured = Boolean(vlmApiKey.trim() && vlmEndpoint.trim());
 
   const safeStem = snapshot.resolved_export_stem || "Experion_HMI";
+
+  // Pre-flight QA Gate check so blocking violations are visible BEFORE clicking Export
+  useEffect(() => {
+    if (!isTauriRuntime() || !hasExportableContent) {
+      setQaReport(null);
+      setQaLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setQaLoading(true);
+    void api
+      .renderExperion4kPreview(false, acceptedOnly)
+      .then((dto) => {
+        if (!cancelled) setQaReport(dto.qa_report);
+      })
+      .catch(() => {
+        if (!cancelled) setQaReport(null);
+      })
+      .finally(() => {
+        if (!cancelled) setQaLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    hasExportableContent,
+    acceptedOnly,
+    snapshot.source_revision,
+    snapshot.topology_confidence,
+    quality.accepted,
+    quality.pending,
+    quality.rejected,
+    quality.total,
+  ]);
+
+  const blockingCount = qaReport?.blocking_violations.length ?? 0;
+  const qaWarningCount = qaReport?.warnings.length ?? 0;
+  const totalAlertCount = blockingCount + quality.unit_conflicts.length;
+
+  const copyQaReport = () => {
+    if (!qaReport) return;
+    const lines = [
+      `PID2HMI QA Gate Report — ${snapshot.project.name || safeStem}`,
+      `Blocking violations (${qaReport.blocking_violations.length}):`,
+      ...qaReport.blocking_violations.map(
+        (v, i) => `  ${i + 1}. [${v.kind}] ${v.subject}: ${v.message}`
+      ),
+      ...(qaReport.warnings.length > 0
+        ? [
+            `Warnings (${qaReport.warnings.length}):`,
+            ...qaReport.warnings.map((w, i) => `  ${i + 1}. ${w}`),
+          ]
+        : []),
+    ];
+    void navigator.clipboard?.writeText(lines.join("\n")).then(() => {
+      setQaCopied(true);
+      setTimeout(() => setQaCopied(false), 2000);
+    });
+  };
 
   const executeExperionPipeline = async (vlmConsentAcknowledged: boolean) => {
     setProgress({
@@ -230,6 +308,7 @@ export function ExportStep({
               <button
                 type="button"
                 onClick={() => setShowVlmConsent(false)}
+                title={tr(lang, "Fechar sem enviar dados ao endpoint VLM", "Close without sending data to VLM endpoint")}
                 className="hmi-btn h-8 px-3.5 text-xs"
               >
                 {tr(lang, "Cancelar (não enviar)", "Cancel (do not send)")}
@@ -241,6 +320,7 @@ export function ExportStep({
                   setShowVlmConsent(false);
                   void executeExperionPipeline(true);
                 }}
+                title={tr(lang, "Autorizar o envio dos recortes do P&ID ao endpoint VLM configurado", "Authorize sending P&ID tiles to the configured VLM endpoint")}
                 className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
               >
                 {tr(lang, "Confirmar envio ao VLM", "Confirm VLM transmission")}
@@ -277,7 +357,14 @@ export function ExportStep({
                 ?
               </span>
             </div>
-            <label className="flex cursor-pointer items-center gap-2.5">
+            <label
+              className="flex cursor-pointer items-center gap-2.5"
+              title={tr(
+                lang,
+                "Alternar entre exportar apenas tags aprovados (+ estruturais pendentes) ou todos os tags não rejeitados",
+                "Toggle between exporting only approved tags (+ pending structural items) or all non-rejected tags"
+              )}
+            >
               <input
                 type="checkbox"
                 checked={acceptedOnly}
@@ -316,6 +403,11 @@ export function ExportStep({
               type="button"
               disabled={busy}
               onClick={() => void onLoadSampleDemo()}
+              title={tr(
+                lang,
+                "Carregar o projeto de demonstração P-101A pré-validado para testar o fluxo de exportação",
+                "Load the pre-validated P-101A demo project to test the export workflow"
+              )}
               className="hmi-btn h-9 w-full px-3 text-[11.5px]"
             >
               <Sparkles style={{ color: "var(--hmi-warning)" }} className="h-3.5 w-3.5" />
@@ -324,6 +416,11 @@ export function ExportStep({
             <button
               type="button"
               onClick={() => setShowVlmPanel((v) => !v)}
+              title={tr(
+                lang,
+                "Configurar endpoint de IA visual (VLM) opcional e caminho local da biblioteca pdfium.dll",
+                "Configure optional Vision Language Model (VLM) endpoint and local pdfium.dll folder"
+              )}
               className={`hmi-btn h-9 w-full px-3 text-[11.5px] ${showVlmPanel ? "hmi-btn-indigo" : ""}`}
             >
               <Settings2 className="h-3.5 w-3.5" />
@@ -447,20 +544,40 @@ export function ExportStep({
               type="button"
               disabled={busy || !hasExportableContent}
               onClick={handlePrimaryExport}
+              title={
+                blockingCount > 0
+                  ? tr(
+                      lang,
+                      `A exportação está bloqueada por ${blockingCount} violação(ões) do QA Gate — veja os detalhes abaixo`,
+                      `Export is blocked by ${blockingCount} QA Gate violation(s) — see details below`
+                    )
+                  : tr(
+                      lang,
+                      `Gerar e salvar a saída selecionada (${selectedFormatLabel}) em disco`,
+                      `Generate and save the selected output (${selectedFormatLabel}) to disk`
+                    )
+              }
               className="hmi-btn hmi-btn-teal h-11 px-6 text-xs"
             >
               <Download className="h-4 w-4" />
               <span>
                 {selectedTarget === "experion_4k_pivision_zip"
                   ? tr(lang, "Exportar Pacote (.zip)", "Export Bundle (.zip)")
-                  : tr(lang, `Exportar ${SHORT_FORMAT_LABEL[selectedTarget]}`, `Export ${SHORT_FORMAT_LABEL[selectedTarget]}`)}
+                  : tr(lang, `Exportar ${selectedFormatLabel}`, `Export ${selectedFormatLabel}`)}
               </span>
             </button>
           </div>
 
           {/* 4 Extruded Neumorphic KPI Tiles */}
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-            <div className="hmi-panel p-4">
+            <div
+              className="hmi-panel p-4"
+              title={tr(
+                lang,
+                "Quantidade total de tags incluídos no escopo atual de exportação",
+                "Total number of tags included in the current export scope"
+              )}
+            >
               <div
                 style={{ color: "var(--hmi-muted)" }}
                 className="text-[10.5px] font-bold uppercase tracking-wider"
@@ -475,7 +592,14 @@ export function ExportStep({
               </div>
             </div>
 
-            <div className="hmi-panel p-4">
+            <div
+              className="hmi-panel p-4"
+              title={tr(
+                lang,
+                "Resolução base em pixels do formato de saída selecionado",
+                "Base pixel resolution of the selected output format"
+              )}
+            >
               <div
                 style={{ color: "var(--hmi-muted)" }}
                 className="text-[10.5px] font-bold uppercase tracking-wider"
@@ -490,7 +614,22 @@ export function ExportStep({
               </div>
             </div>
 
-            <div className="hmi-panel p-4">
+            <div
+              className="hmi-panel p-4"
+              title={
+                blockingCount > 0
+                  ? tr(
+                      lang,
+                      `${blockingCount} violação(ões) bloqueante(s) no QA Gate e ${quality.unit_conflicts.length} conflito(s) de unidade`,
+                      `${blockingCount} blocking QA Gate violation(s) and ${quality.unit_conflicts.length} unit conflict(s)`
+                    )
+                  : tr(
+                      lang,
+                      `0 bloqueios no QA Gate · ${quality.unit_conflicts.length} conflito(s) de unidade · ${qaWarningCount} aviso(s)`,
+                      `0 QA Gate blockers · ${quality.unit_conflicts.length} unit conflict(s) · ${qaWarningCount} warning(s)`
+                    )
+              }
+            >
               <div
                 style={{ color: "var(--hmi-muted)" }}
                 className="text-[10.5px] font-bold uppercase tracking-wider"
@@ -501,23 +640,32 @@ export function ExportStep({
                 <span
                   style={{
                     color:
-                      quality.unit_conflicts.length === 0
-                        ? "var(--hmi-emerald)"
-                        : "var(--hmi-warning)",
+                      blockingCount > 0
+                        ? "var(--hmi-danger)"
+                        : totalAlertCount === 0 && qaWarningCount === 0
+                          ? "var(--hmi-emerald)"
+                          : "var(--hmi-warning)",
                   }}
                   className="inline-flex items-center gap-1.5"
                 >
-                  {quality.unit_conflicts.length === 0 ? (
+                  {blockingCount > 0 ? (
+                    <ShieldAlert className="h-5 w-5" />
+                  ) : totalAlertCount === 0 && qaWarningCount === 0 ? (
                     <CheckCircle2 className="h-5 w-5" />
                   ) : (
                     <AlertTriangle className="h-5 w-5" />
                   )}
-                  {quality.unit_conflicts.length}
+                  {qaLoading ? "…" : blockingCount > 0 ? blockingCount : totalAlertCount}
                 </span>
                 {quality.unit_conflicts.length > 0 && (
                   <button
                     type="button"
                     onClick={() => onNavigate("tools")}
+                    title={tr(
+                      lang,
+                      "Abrir aba Qualidade para inspecionar conflitos de unidade",
+                      "Open Quality tab to inspect unit conflicts"
+                    )}
                     style={{ color: "var(--hmi-teal)" }}
                     className="text-[11px] font-semibold hover:underline"
                   >
@@ -527,7 +675,14 @@ export function ExportStep({
               </div>
             </div>
 
-            <div className="hmi-panel p-4">
+            <div
+              className="hmi-panel p-4"
+              title={tr(
+                lang,
+                "Formato de saída atualmente selecionado para exportação",
+                "Currently selected output format for export"
+              )}
+            >
               <div
                 style={{ color: "var(--hmi-muted)" }}
                 className="text-[10.5px] font-bold uppercase tracking-wider"
@@ -538,10 +693,146 @@ export function ExportStep({
                 style={{ color: "var(--hmi-teal)" }}
                 className="mt-1.5 truncate text-base font-extrabold"
               >
-                {SHORT_FORMAT_LABEL[selectedTarget]}
+                {selectedFormatLabel}
               </div>
             </div>
           </div>
+
+          {/* Pre-flight QA Gate Blocking Violations Panel */}
+          {qaReport && !qaReport.passed && (
+            <div
+              style={{
+                backgroundColor: "var(--hmi-danger-soft)",
+                borderColor: "var(--hmi-danger)",
+                color: "var(--hmi-danger)",
+              }}
+              className="space-y-3 rounded-2xl border p-4 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold">
+                  <ShieldAlert className="h-4 w-4 shrink-0" />
+                  <span>
+                    {tr(
+                      lang,
+                      `Exportação bloqueada pelo QA Gate (${qaReport.blocking_violations.length} violação(ões) bloqueante(s))`,
+                      `Export blocked by QA Gate (${qaReport.blocking_violations.length} blocking violation(s))`
+                    )}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={copyQaReport}
+                    title={tr(
+                      lang,
+                      "Copiar lista completa de violações do QA Gate para a área de transferência",
+                      "Copy full list of QA Gate violations to clipboard"
+                    )}
+                    className="hmi-btn h-7 px-2.5 text-[11px]"
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>
+                      {qaCopied
+                        ? tr(lang, "Copiado!", "Copied!")
+                        : tr(lang, "Copiar relatório", "Copy report")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("review")}
+                    title={tr(
+                      lang,
+                      "Voltar à etapa de revisão de tags para corrigir limites, unidades ou vínculos",
+                      "Return to tag review step to fix limits, units, or attachments"
+                    )}
+                    className="hmi-btn h-7 px-2.5 text-[11px]"
+                  >
+                    {tr(lang, "2. Revisar tags", "2. Review tags")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("preview")}
+                    title={tr(
+                      lang,
+                      "Abrir prévia 4K para inspecionar colisões geométricas e topologia",
+                      "Open 4K preview to inspect geometric collisions and topology"
+                    )}
+                    className="hmi-btn h-7 px-2.5 text-[11px]"
+                  >
+                    {tr(lang, "3. Prévia 4K", "3. 4K Preview")}
+                  </button>
+                </div>
+              </div>
+
+              {(() => {
+                const byKind = new Map<string, number>();
+                for (const v of qaReport.blocking_violations) {
+                  byKind.set(v.kind, (byKind.get(v.kind) ?? 0) + 1);
+                }
+                return (
+                  <div className="flex flex-wrap gap-1.5 font-mono-tech text-[11px]">
+                    {Array.from(byKind.entries()).map(([kind, count]) => (
+                      <span
+                        key={kind}
+                        style={{
+                          backgroundColor: "var(--hmi-panel)",
+                          borderColor: "var(--hmi-danger)",
+                        }}
+                        className="rounded-full border px-2.5 py-0.5 font-bold"
+                      >
+                        {kind}: {count}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              <ul className="max-h-40 space-y-1 overflow-y-auto pr-1 font-mono-tech text-[11px]">
+                {qaReport.blocking_violations.slice(0, 25).map((v, i) => (
+                  <li key={i} className="leading-snug">
+                    • <strong>[{v.kind}]</strong> {v.subject}: {v.message}
+                  </li>
+                ))}
+                {qaReport.blocking_violations.length > 25 && (
+                  <li className="italic opacity-80">
+                    {tr(
+                      lang,
+                      `… e mais ${qaReport.blocking_violations.length - 25} violação(ões). Use "Copiar relatório" para ver todas.`,
+                      `… and ${qaReport.blocking_violations.length - 25} more violation(s). Click "Copy report" to see all.`
+                    )}
+                  </li>
+                )}
+              </ul>
+            </div>
+          )}
+
+          {/* Non-blocking QA Gate Warnings Strip */}
+          {qaReport && qaReport.passed && qaReport.warnings.length > 0 && (
+            <div
+              style={{
+                backgroundColor: "var(--hmi-warning-soft)",
+                borderColor: "var(--hmi-warning)",
+                color: "var(--hmi-warning)",
+              }}
+              className="space-y-1.5 rounded-2xl border px-4 py-3 text-xs"
+            >
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  {tr(
+                    lang,
+                    `Avisos não bloqueantes do QA Gate (${qaReport.warnings.length})`,
+                    `Non-blocking QA Gate warnings (${qaReport.warnings.length})`
+                  )}
+                </span>
+              </div>
+              <ul className="max-h-24 space-y-0.5 overflow-y-auto font-mono-tech text-[11px]">
+                {qaReport.warnings.map((w, i) => (
+                  <li key={i}>• {w}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Live 6-Stage Async Progress Bar (Neumorphic Recessed Groove) */}
           {progress && (
@@ -595,6 +886,7 @@ export function ExportStep({
                     key={t.id}
                     type="button"
                     onClick={() => setSelectedTarget(t.id)}
+                    title={lang === "pt" ? t.note_pt : t.note_en}
                     className={`flex cursor-pointer items-start gap-3.5 p-4 text-left ${
                       isSelected ? "neu-select-card-active" : "neu-select-card"
                     }`}
@@ -727,6 +1019,11 @@ export function ExportStep({
                       type="button"
                       disabled={busy}
                       onClick={() => void onConfirmTopology()}
+                      title={tr(
+                        lang,
+                        "Registrar revisão humana e marcar a topologia do processo como confirmada",
+                        "Record human review and mark process topology as confirmed"
+                      )}
                       className="hmi-btn hmi-btn-teal h-7 px-2.5 text-[11px]"
                     >
                       {tr(lang, "Confirmar Topologia", "Confirm Topology")}

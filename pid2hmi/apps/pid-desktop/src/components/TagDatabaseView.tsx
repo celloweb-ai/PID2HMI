@@ -223,6 +223,11 @@ export function TagDatabaseView({
               setMappingOverride(null);
               void onPickXlsx(false);
             }}
+            title={tr(
+              lang,
+              "Selecionar uma planilha Excel (.xlsx) e importar tags automaticamente para a Base Excel",
+              "Select an Excel workbook (.xlsx) and automatically import tags into the Excel DB"
+            )}
             className="hmi-btn hmi-btn-emerald h-8 px-3 text-xs"
           >
             <Upload className="h-3.5 w-3.5" />
@@ -239,8 +244,8 @@ export function TagDatabaseView({
             className="hmi-btn h-8 px-2.5 text-xs"
             title={tr(
               lang,
-              "Escolher planilha e ajustar o mapeamento de colunas manualmente",
-              "Pick spreadsheet and adjust column mapping manually"
+              "Escolher planilha Excel e ajustar manualmente o mapeamento de aba e colunas antes de importar",
+              "Pick spreadsheet and manually adjust worksheet and column mapping before importing"
             )}
           >
             {tr(lang, "Mapear colunas…", "Map columns…")}
@@ -250,6 +255,11 @@ export function TagDatabaseView({
             type="button"
             disabled={busy || snapshot.tag_db_count === 0}
             onClick={() => void onExportXlsx()}
+            title={tr(
+              lang,
+              "Exportar toda a Base Excel atual (incluindo colunas extras) para um arquivo .xlsx editável",
+              "Export the entire current Excel DB (including extra columns) to an editable .xlsx file"
+            )}
             className="hmi-btn h-8 px-3 text-xs"
           >
             <Download className="h-3.5 w-3.5" />
@@ -260,16 +270,26 @@ export function TagDatabaseView({
             type="button"
             disabled={busy}
             onClick={() => void onDownloadTemplate()}
+            title={tr(
+              lang,
+              "Salvar a planilha Excel padrão (.xlsx) com cabeçalhos, exemplos, lista suspensa de Status e aba de Instruções para preenchimento e importação",
+              "Save the standard Excel template (.xlsx) with headers, examples, Status dropdown, and Instructions sheet for filling and import"
+            )}
             className="hmi-btn h-8 px-3 text-xs"
           >
             <FileDown className="h-3.5 w-3.5" />
-            <span>{tr(lang, "Modelo", "Template")}</span>
+            <span>{tr(lang, "Planilha Padrão", "Standard Template")}</span>
           </button>
 
           <button
             type="button"
             disabled={busy}
             onClick={openNew}
+            title={tr(
+              lang,
+              "Cadastrar manualmente um novo tag com descrição, unidade, função HMI e limites LL/L/H/HH",
+              "Manually add a new tag with description, unit, HMI function, and LL/L/H/HH limits"
+            )}
             className="hmi-btn hmi-btn-teal h-8 px-3 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -281,6 +301,11 @@ export function TagDatabaseView({
               type="button"
               disabled={busy}
               onClick={() => void onEnrichProject()}
+              title={tr(
+                lang,
+                "Cruzar os tags do P&ID aberto com a Base Excel para preencher descrições, unidades, funções HMI e alarmes",
+                "Match tags in the open P&ID against the Excel DB to populate descriptions, units, HMI functions, and alarms"
+              )}
               className="hmi-btn hmi-btn-indigo h-8 px-3 text-xs"
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -293,6 +318,11 @@ export function TagDatabaseView({
               type="button"
               disabled={busy}
               onClick={() => void onGenerateScreen(filtered.slice(0, 200).map((r) => r.tag))}
+              title={tr(
+                lang,
+                "Criar um novo projeto/tela Experion PKS diretamente a partir dos tags filtrados (até 200 tags)",
+                "Create a new Experion PKS screen project directly from the filtered tags (up to 200 tags)"
+              )}
               className="hmi-btn hmi-btn-violet h-8 px-3 text-xs"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
@@ -346,21 +376,23 @@ export function TagDatabaseView({
                 setPage(0);
               }}
               placeholder={tr(lang, "Filtrar por tag, descrição ou unidade…", "Filter by tag, description or unit…")}
+              title={tr(lang, "Pesquisar tags na Base Excel por código, descrição, unidade ou status", "Search Excel DB tags by code, description, unit, or status")}
               className="hmi-input h-8.5 w-72 pl-8.5 pr-3 text-xs"
             />
           </div>
 
           <div className="neu-pill-track">
             {[
-              ["all", tr(lang, "Todos", "All")],
-              ["active", tr(lang, "Ativos", "Active")],
-              ["inactive", tr(lang, "Inativos", "Inactive")],
-              ["struck", tr(lang, "Tachados", "Struck")],
-              ["future", tr(lang, "Futuro", "Future")],
-            ].map(([id, label]) => (
+              ["all", tr(lang, "Todos", "All"), tr(lang, "Exibir todos os tags da Base Excel", "Show all Excel DB tags")],
+              ["active", tr(lang, "Ativos", "Active"), tr(lang, "Filtrar apenas tags com status Ativo", "Filter only Active tags")],
+              ["inactive", tr(lang, "Inativos", "Inactive"), tr(lang, "Filtrar apenas tags com status Inativo", "Filter only Inactive tags")],
+              ["struck", tr(lang, "Tachados", "Struck"), tr(lang, "Filtrar tags tachados / excluídos", "Filter Struck / deleted tags")],
+              ["future", tr(lang, "Futuro", "Future"), tr(lang, "Filtrar tags marcados como Escopo Futuro", "Filter Future scope tags")],
+            ].map(([id, label, tip]) => (
               <button
                 key={id}
                 type="button"
+                title={tip}
                 onClick={() => {
                   setStatusFilter(id);
                   setPage(0);
@@ -378,7 +410,10 @@ export function TagDatabaseView({
         </div>
 
         <div style={{ color: "var(--hmi-muted)" }} className="flex items-center gap-2 text-xs">
-          <span className="neu-badge font-mono-tech px-2.5 py-1 text-[11px]">
+          <span
+            className="neu-badge font-mono-tech px-2.5 py-1 text-[11px]"
+            title={tr(lang, "Contagem de itens filtrados e página atual da tabela", "Filtered item count and current table page")}
+          >
             {filtered.length} {tr(lang, "itens", "items")} · {tr(lang, "Pág.", "Page")}{" "}
             {safePage + 1}/{totalPages}
           </span>
@@ -388,6 +423,7 @@ export function TagDatabaseView({
                 type="button"
                 disabled={safePage === 0}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
+                title={tr(lang, "Página anterior", "Previous page")}
                 className="hmi-btn h-7 w-7 rounded-full p-0 text-[11px]"
               >
                 ←
@@ -396,6 +432,7 @@ export function TagDatabaseView({
                 type="button"
                 disabled={safePage >= totalPages - 1}
                 onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                title={tr(lang, "Próxima página", "Next page")}
                 className="hmi-btn h-7 w-7 rounded-full p-0 text-[11px]"
               >
                 →
@@ -439,6 +476,23 @@ export function TagDatabaseView({
                 "Import your Excel (.xlsx) workbook to automatically populate HMI functions, units, and LL/L/H/HH alarm limits across all P&IDs."
               )}
             </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                void onDownloadTemplate();
+              }}
+              title={tr(
+                lang,
+                "Baixar a planilha Excel padrão (.xlsx) pronta para preenchimento e posterior importação",
+                "Download the standard Excel template (.xlsx) ready for filling and later import"
+              )}
+              className="hmi-btn hmi-btn-teal mt-4 h-9 px-4 text-xs"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              <span>{tr(lang, "Baixar Planilha Padrão (.xlsx)", "Download Standard Template (.xlsx)")}</span>
+            </button>
           </div>
         ) : (
           <div className="hmi-panel overflow-hidden">
@@ -558,6 +612,7 @@ export function TagDatabaseView({
               <button
                 type="button"
                 onClick={() => void onCancelXlsx()}
+                title={tr(lang, "Fechar e cancelar importação da planilha (Esc)", "Close and cancel workbook import (Esc)")}
                 className="hmi-btn h-8 w-8 justify-center rounded-full p-0"
               >
                 <X className="h-4 w-4" />
@@ -595,6 +650,7 @@ export function TagDatabaseView({
                     <button
                       type="button"
                       onClick={() => setImportMode("Merge")}
+                      title={tr(lang, "Atualiza tags existentes, adiciona novos e mantém os demais tags já cadastrados", "Updates existing tags, inserts new ones, and keeps other existing records")}
                       className={
                         importMode === "Merge"
                           ? "hmi-btn hmi-btn-teal justify-center px-3 py-1.5 text-xs"
@@ -606,6 +662,7 @@ export function TagDatabaseView({
                     <button
                       type="button"
                       onClick={() => setImportMode("Replace")}
+                      title={tr(lang, "Apaga toda a Base Excel atual e substitui apenas pelos tags desta planilha", "Clears the entire current Excel DB and replaces it with only this workbook's tags")}
                       className={
                         importMode === "Replace"
                           ? "hmi-btn hmi-btn-danger justify-center px-3 py-1.5 text-xs"
@@ -699,6 +756,7 @@ export function TagDatabaseView({
               <button
                 type="button"
                 onClick={() => void onCancelXlsx()}
+                title={tr(lang, "Cancelar importação sem alterar a Base Excel", "Cancel import without changing the Excel DB")}
                 className="hmi-btn h-8 px-3.5 text-xs"
               >
                 {tr(lang, "Cancelar", "Cancel")}
@@ -713,6 +771,7 @@ export function TagDatabaseView({
                     importMode
                   )
                 }
+                title={tr(lang, "Executar a importação da aba e mapeamento configurados para a Base Excel", "Execute import of the selected worksheet and column mapping into the Excel DB")}
                 className="hmi-btn hmi-btn-emerald h-8 px-4 text-xs"
               >
                 {tr(lang, "Confirmar importação", "Confirm import")}
@@ -738,6 +797,7 @@ export function TagDatabaseView({
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
+                title={tr(lang, "Fechar janela sem salvar (Esc)", "Close window without saving (Esc)")}
                 className="hmi-btn h-8 w-8 justify-center rounded-full p-0"
               >
                 <X className="h-4 w-4" />
@@ -853,6 +913,7 @@ export function TagDatabaseView({
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
+                title={tr(lang, "Descartar alterações e fechar", "Discard changes and close")}
                 className="hmi-btn h-8 px-3.5 text-xs"
               >
                 {tr(lang, "Cancelar", "Cancel")}
@@ -861,6 +922,7 @@ export function TagDatabaseView({
                 type="button"
                 disabled={busy}
                 onClick={() => void submitForm()}
+                title={tr(lang, "Gravar este tag na Base Excel persistida", "Save this tag record to the persisted Excel DB")}
                 className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
               >
                 {tr(lang, "Salvar Tag", "Save Tag")}
@@ -888,6 +950,7 @@ export function TagDatabaseView({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(null)}
+                title={tr(lang, "Manter o tag na Base Excel", "Keep the tag in the Excel DB")}
                 className="hmi-btn h-8 px-3.5 text-xs"
               >
                 {tr(lang, "Cancelar", "Cancel")}
@@ -899,6 +962,7 @@ export function TagDatabaseView({
                   setConfirmDelete(null);
                   void onDeleteTag(t);
                 }}
+                title={tr(lang, "Remover permanentemente este tag da Base Excel", "Permanently remove this tag from the Excel DB")}
                 className="hmi-btn hmi-btn-danger h-8 px-3.5 text-xs"
               >
                 {tr(lang, "Excluir", "Delete")}

@@ -44,34 +44,39 @@ export function ToolsView({
 }: ToolsViewProps) {
   const [tab, setTab] = useState<ToolTab>("quality");
 
-  const tabs: Array<{ id: ToolTab; label: string; icon: typeof Activity; count?: number }> = [
+  const tabs: Array<{ id: ToolTab; label: string; tip: string; icon: typeof Activity; count?: number }> = [
     {
       id: "quality",
       label: tr(lang, "Qualidade", "Quality"),
+      tip: tr(lang, "Auditoria de qualidade: conflitos de unidade, órfãos e perfil HMI/ISA-101", "Quality audit: unit conflicts, orphans, and HMI/ISA-101 profile"),
       icon: AlertTriangle,
       count: snapshot.quality.unit_conflicts.length,
     },
     {
       id: "symbols",
       label: tr(lang, "Símbolos", "Symbols"),
+      tip: tr(lang, "Visualizar biblioteca de símbolos vetoriais ISA-101 / Honeywell Experion PKS", "Browse ISA-101 / Honeywell Experion PKS vector symbol library"),
       icon: Shapes,
       count: symbols.length,
     },
     {
       id: "units",
       label: tr(lang, "Unidades (embutido)", "Units (built-in)"),
+      tip: tr(lang, "Consultar ou substituir o catálogo canônico de unidades de engenharia e aliases", "Inspect or replace the canonical engineering unit catalog and aliases"),
       icon: Ruler,
       count: snapshot.catalog.units.length,
     },
     {
       id: "registry",
       label: tr(lang, "Registro CSV (opcional)", "CSV Registry (optional)"),
+      tip: tr(lang, "Carregar e aplicar registro externo de mapeamento Tag -> Função HMI em CSV", "Load and apply external CSV Tag -> HMI Function mapping registry"),
       icon: FileSpreadsheet,
       count: snapshot.registry.length,
     },
     {
       id: "activity",
       label: tr(lang, "Atividade & Sobre", "Activity & About"),
+      tip: tr(lang, "Consultar log de eventos da sessão atual e créditos das bibliotecas", "View current session activity log and library credits"),
       icon: Info,
     },
   ];
@@ -88,6 +93,7 @@ export function ToolsView({
               <button
                 key={t.id}
                 type="button"
+                title={t.tip}
                 onClick={() => setTab(t.id)}
                 className={
                   isActive
@@ -183,6 +189,7 @@ export function ToolsView({
                       <button
                         type="button"
                         onClick={() => onInspectTag(c.index)}
+                        title={tr(lang, "Abrir este tag diretamente na Etapa 2 (Revisar tags) para correção", "Open this tag directly in Step 2 (Review tags) to fix it")}
                         style={{ color: "var(--hmi-teal)" }}
                         className="font-bold hover:underline"
                       >
@@ -293,6 +300,7 @@ export function ToolsView({
                   type="button"
                   disabled={busy}
                   onClick={() => void onLoadRegistry()}
+                  title={tr(lang, "Carregar arquivo CSV de registro HMI (tag_no_norm, function_tag_norm, unit_canonical)", "Load HMI registry CSV file (tag_no_norm, function_tag_norm, unit_canonical)")}
                   className="hmi-btn hmi-btn-teal h-8 px-3 text-xs"
                 >
                   <Upload className="h-3.5 w-3.5" />
@@ -303,6 +311,7 @@ export function ToolsView({
                     type="button"
                     disabled={busy}
                     onClick={() => void onRunRegistryMapping()}
+                    title={tr(lang, "Aplicar somente os mapeamentos do Registro CSV aos tags do projeto aberto", "Apply only the CSV Registry mappings to tags in the open project")}
                     className="hmi-btn h-8 px-3 text-xs"
                   >
                     {tr(lang, "Aplicar somente Registro", "Apply Registry only")}
@@ -377,6 +386,7 @@ export function ToolsView({
                 type="button"
                 disabled={busy}
                 onClick={() => void onLoadUnits()}
+                title={tr(lang, "Carregar arquivo JSON personalizado para substituir o catálogo de unidades canônicas", "Load custom JSON file to replace the canonical unit catalog")}
                 className="hmi-btn h-8 px-3 text-xs"
               >
                 <Upload className="h-3.5 w-3.5" />
