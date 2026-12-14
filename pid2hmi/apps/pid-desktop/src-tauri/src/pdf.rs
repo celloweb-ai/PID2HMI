@@ -1468,15 +1468,11 @@ pub fn is_filename_like_project_name(name: &str) -> bool {
         }
     }
     // Pure document number / code without spaces (e.g. "4103-MI20-90DP-1211-001")
-    if !t.contains(' ')
+    !t.contains(' ')
         && t.contains('-')
         && t.chars().any(|c| c.is_ascii_digit())
         && t.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return true;
-    }
-    false
 }
 
 #[derive(Debug, Clone)]
@@ -1608,10 +1604,7 @@ fn is_titleblock_noise(text: &str) -> bool {
     if !up.contains(' ') && digit_count >= 3 && up.contains('-') {
         return true;
     }
-    if digit_count > alpha_count * 2 {
-        return true;
-    }
-    false
+    digit_count > alpha_count * 2
 }
 
 fn is_generic_pid_subtitle(text: &str) -> bool {
