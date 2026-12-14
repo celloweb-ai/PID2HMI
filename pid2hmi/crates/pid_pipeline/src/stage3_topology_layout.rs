@@ -9,7 +9,6 @@ pub use crate::design_constants::ROUTE_CLEARANCE_PX;
 use crate::design_constants::{
     FEED_COL_COMMON_W, FEED_COL_GAP, FEED_COL_UTILITY_W, PROCESS_TOP_NO_RELIEF_OFFSET,
     RELIEF_BAND_H, RELIEF_BAND_TOP_OFFSET, RELIEF_LINE_OFFSET, RELIEF_TO_PROCESS_GAP,
-    SPECS_TO_PROCESS_GAP,
 };
 use crate::ir::{
     AttachmentRef, ConnectorDirection, EquipmentKind, EquipmentNode, FlowElementNode, HmiModel,
@@ -54,12 +53,11 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
     let mut used_sheet_refs: HashSet<String> = HashSet::new();
     let mut branch_anchors: Vec<PlacedBranchAnchor> = Vec::new();
 
-    let has_specs = !model.design_specs.is_empty();
     let has_relief = !analysis.relief_branches.is_empty() || !analysis.relief_headers.is_empty();
     let has_common_source = !analysis.common_sources.is_empty();
     let has_utility = !analysis.utilities.is_empty();
 
-    // Vertical band allocation (from design_constants.rs)
+    // Vertical band allocation (full lower canvas reserved for process synoptic, no Design Basis box)
     let relief_top = HEADER_H + RELIEF_BAND_TOP_OFFSET; // 126
     let relief_h = RELIEF_BAND_H; // 126..244
     let y_relief = relief_top + RELIEF_LINE_OFFSET; // 198
@@ -68,16 +66,7 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
     } else {
         HEADER_H + PROCESS_TOP_NO_RELIEF_OFFSET // 128
     };
-    let specs_h = if has_specs {
-        (58.0 + (model.design_specs.len().min(6) as f64) * 30.0).clamp(165.0, 218.0)
-    } else {
-        0.0
-    };
-    let proc_bot = if has_specs {
-        CANVAS_H - OUTER_MARGIN - specs_h - SPECS_TO_PROCESS_GAP
-    } else {
-        CANVAS_H - OUTER_MARGIN
-    };
+    let proc_bot = CANVAS_H - OUTER_MARGIN;
 
     // Horizontal column allocation (34px vertical utility gutter guarantees >= 16px clearance on both sides!)
     let feed_col_w = if has_common_source {
@@ -165,24 +154,9 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         });
     }
 
-    let specs_panel = if has_specs {
-        let sy = proc_bot + 18.0;
-        let sr = Rect::new(OUTER_MARGIN, sy, CANVAS_W - 2.0 * OUTER_MARGIN, specs_h);
-        zones.push(ZoneBox {
-            id: "zone-design-specs".to_string(),
-            hint: ZoneHint::BottomLeft,
-            title: "DESIGN BASIS & PROCESS SUMMARY".to_string(),
-            rect: sr,
-        });
-        SpecsPanelLayout {
-            rect: Rect::new(sr.x + 22.0, sr.y + 42.0, sr.w - 44.0, sr.h - 54.0),
-            rows: model.design_specs.clone(),
-        }
-    } else {
-        SpecsPanelLayout {
-            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
-            rows: Vec::new(),
-        }
+    let specs_panel = SpecsPanelLayout {
+        rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+        rows: Vec::new(),
     };
 
     // Output collections

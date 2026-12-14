@@ -1448,6 +1448,548 @@ fn find_below_sequence_line(
     })
 }
 
+/// Retorna `true` se o nome do projeto ainda parece um nome de arquivo (ex.: `4103-...-001.pdf`),
+/// um código de documento puro ou o placeholder padrão, permitindo substituí-lo automaticamente
+/// pelo título real extraído do selo (title block) do P&ID.
+pub fn is_filename_like_project_name(name: &str) -> bool {
+    let t = name.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let low = t.to_ascii_lowercase();
+    if low == "document.pdf" || low == "process hmi screen" || low == "untitled" {
+        return true;
+    }
+    for ext in [
+        ".pdf", ".dxf", ".dwg", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp",
+    ] {
+        if low.ends_with(ext) {
+            return true;
+        }
+    }
+    // Pure document number / code without spaces (e.g. "4103-MI20-90DP-1211-001")
+    if !t.contains(' ')
+        && t.contains('-')
+        && t.chars().any(|c| c.is_ascii_digit())
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return true;
+    }
+    false
+}
+
+#[derive(Debug, Clone)]
+struct TitleSegment {
+    text: String,
+    x0: f64,
+    x1: f64,
+    y_mid: f64,
+    height: f64,
+}
+
+fn is_titleblock_anchor_label(text: &str) -> bool {
+    let clean: String = text
+        .trim()
+        .trim_end_matches(':')
+        .to_ascii_uppercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        clean.as_str(),
+        "TITLE"
+            | "DRAWING TITLE"
+            | "DWG TITLE"
+            | "DOCUMENT TITLE"
+            | "DOC TITLE"
+            | "TITULO"
+            | "TÍTULO"
+            | "TITULO DO DESENHO"
+            | "TÍTULO DO DESENHO"
+    )
+}
+
+fn is_titleblock_noise(text: &str) -> bool {
+    let up = text.trim().to_ascii_uppercase();
+    if up.len() < 3 {
+        return true;
+    }
+    // Common titleblock field headers, approvals, notes, and watermarks
+    let exact_noise = [
+        "TITLE",
+        "DRAWING TITLE",
+        "DWG TITLE",
+        "DOCUMENT TITLE",
+        "DOC TITLE",
+        "TITULO",
+        "TÍTULO",
+        "DRAWING NO",
+        "DRAWING NO.",
+        "DWG NO",
+        "DWG NO.",
+        "DOC NO",
+        "DOC NO.",
+        "DOCUMENT NO",
+        "DOCUMENT NO.",
+        "DOCUMENT NUMBER",
+        "REV",
+        "REV.",
+        "REVISION",
+        "SCALE",
+        "DATE",
+        "SHEET",
+        "SIZE",
+        "CLIENT",
+        "PROJECT",
+        "CONTRACTOR",
+        "ORIGINATOR",
+        "DISCIPLINE",
+        "DRAWN",
+        "DRAWN BY",
+        "CHECKED",
+        "CHECKED BY",
+        "APPROVED",
+        "APPROVED BY",
+        "DESIGNED",
+        "STATUS",
+        "AREA",
+        "UNIT",
+        "MODULE",
+        "NOTES",
+        "GENERAL NOTES",
+        "LEGEND",
+        "NONE",
+        "N/A",
+        "NTS",
+        "N.T.S.",
+        "A0",
+        "A1",
+        "A2",
+        "A3",
+        "A4",
+    ];
+    if exact_noise.contains(&up.trim_end_matches(':')) {
+        return true;
+    }
+    let contains_noise = [
+        "UNCONTROLLED",
+        "FOR INFORMATION ONLY",
+        "ISSUED FOR",
+        "NOT FOR CONSTRUCTION",
+        "CONFIDENTIAL",
+        "PROPRIETARY",
+        "COPYRIGHT",
+        "ALL RIGHTS RESERVED",
+        "DO NOT SCALE",
+        "SHEET ",
+        "SH ",
+        "REV.",
+        "REV ",
+        "DWG NO",
+        "DOC NO",
+        "DRAWING NO",
+        "DOCUMENT NO",
+        "SCALE:",
+        "DATE:",
+        "DRAWN BY",
+        "CHECKED BY",
+        "APPROVED BY",
+    ];
+    if contains_noise.iter().any(|p| up.contains(p)) {
+        return true;
+    }
+    // Pure document number / revision / date / code with mostly digits & hyphens
+    let alpha_count = up.chars().filter(|c| c.is_alphabetic()).count();
+    let digit_count = up.chars().filter(|c| c.is_ascii_digit()).count();
+    if alpha_count < 4 {
+        return true;
+    }
+    if !up.contains(' ') && digit_count >= 3 && up.contains('-') {
+        return true;
+    }
+    if digit_count > alpha_count * 2 {
+        return true;
+    }
+    false
+}
+
+fn is_generic_pid_subtitle(text: &str) -> bool {
+    let clean: String = text
+        .trim()
+        .to_ascii_uppercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        clean.as_str(),
+        "P&ID"
+            | "P & ID"
+            | "PID"
+            | "P&I DIAGRAM"
+            | "PIPING & INSTRUMENTATION DIAGRAM"
+            | "PIPING AND INSTRUMENTATION DIAGRAM"
+            | "PIPING & INSTRUMENT DIAGRAM"
+            | "PIPING AND INSTRUMENT DIAGRAM"
+            | "DIAGRAMA DE TUBULAÇÃO E INSTRUMENTAÇÃO"
+            | "DIAGRAMA DE TUBULACAO E INSTRUMENTACAO"
+    )
+}
+
+fn normalize_extracted_title(raw: &str) -> Option<String> {
+    let cleaned = raw
+        .replace(['|', '_'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trimmed = cleaned
+        .trim_matches(|c: char| c == ':' || c == '-' || c == '/' || c == '.' || c.is_whitespace())
+        .trim();
+    if trimmed.len() < 6 || is_filename_like_project_name(trimmed) || is_titleblock_noise(trimmed) {
+        return None;
+    }
+    let alpha_words = trimmed
+        .split_whitespace()
+        .filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2)
+        .count();
+    if alpha_words < 2 && trimmed.chars().filter(|c| c.is_alphabetic()).count() < 8 {
+        return None;
+    }
+    // Truncate cleanly on word boundary if overly verbose (> 96 chars)
+    if trimmed.len() <= 96 {
+        return Some(trimmed.to_string());
+    }
+    let mut out = String::new();
+    for word in trimmed.split_whitespace() {
+        if !out.is_empty() && out.len() + 1 + word.len() > 96 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    if out.len() >= 6 {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn engineering_title_score(text: &str) -> i32 {
+    const KEYWORDS: &[&str] = &[
+        "SYSTEM",
+        "PUMP",
+        "COMPRESSOR",
+        "SEPARATOR",
+        "VESSEL",
+        "DRUM",
+        "COOLER",
+        "HEATER",
+        "EXCHANGER",
+        "HEADER",
+        "GAS",
+        "WATER",
+        "OIL",
+        "FUEL",
+        "FLARE",
+        "DRAIN",
+        "METERING",
+        "TREATMENT",
+        "INJECTION",
+        "EXPORT",
+        "PROCESS",
+        "UTILITY",
+        "AIR",
+        "NITROGEN",
+        "STEAM",
+        "SKID",
+        "PACKAGE",
+        "MANIFOLD",
+        "FILTER",
+        "SCRUBBER",
+        "TANK",
+        "UNIT",
+        "TRAIN",
+        "RECOVERY",
+        "DISCHARGE",
+        "SUCTION",
+        "CIRCULATION",
+        "COOLING",
+        "HEATING",
+        "CHEMICAL",
+        "PRODUCTION",
+        "CLOSED",
+        "OPEN",
+        "RELIEF",
+        "VENT",
+        "BLOWDOWN",
+        "SEAL",
+        "LUBE",
+        "DISTRIBUTION",
+        "COLLECTION",
+        "INLET",
+        "OUTLET",
+        "SEAWATER",
+        "PRODUCED",
+        "CRUDE",
+        "CONDENSATE",
+        "FIREWATER",
+        "POTABLE",
+        "GLYCOL",
+        "AMINE",
+        "SISTEMA",
+        "BOMBA",
+        "VASO",
+        "TROCADOR",
+        "COMPRE",
+        "FILTRO",
+        "TANQUE",
+        "TRATAMENTO",
+    ];
+    let up = text.to_ascii_uppercase();
+    let mut score = 0i32;
+    for kw in KEYWORDS {
+        if up.contains(kw) {
+            score += 4;
+        }
+    }
+    let word_count = up
+        .split_whitespace()
+        .filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 3)
+        .count() as i32;
+    score += word_count.clamp(0, 8) * 2;
+    score
+}
+
+/// Extrai o título do selo (title block — canto inferior direito) da 1ª página de um P&ID.
+///
+/// Usa duas estratégias determinísticas:
+/// 1. Âncora explícita `"TITLE"` / `"DRAWING TITLE"` / `"TÍTULO"` no selo, coletando as
+///    1–3 linhas descritivas imediatamente abaixo (ou ao lado direito) na mesma coluna;
+/// 2. Fallback espacial no bloco do selo (`x >= 58%`, `y >= 78%`), pontuando o bloco de
+///    linhas descritivas com termos de engenharia e maior destaque tipográfico, ignorando
+///    números de documento, datas, revisões, escalas e marcas d'água.
+pub fn extract_titleblock_title(pages: &[ExtractedPage]) -> Option<String> {
+    let page = pages.first()?;
+    let pw = page.width;
+    let ph = page.height;
+    if !pw.is_finite() || !ph.is_finite() || pw <= 10.0 || ph <= 10.0 {
+        return None;
+    }
+
+    // Collect non-rotated words inside the lower-right titleblock region
+    let mut tb_words: Vec<&Word> = page
+        .words
+        .iter()
+        .filter(|w| {
+            if w.is_vertical() || w.text.trim().is_empty() {
+                return false;
+            }
+            let cx = (w.b[0] + w.b[2]) * 0.5;
+            let cy = (w.b[1] + w.b[3]) * 0.5;
+            cx >= pw * 0.52 && cy >= ph * 0.74 && cy <= ph * 0.995
+        })
+        .collect();
+    if tb_words.is_empty() {
+        return None;
+    }
+
+    tb_words.sort_by(|a, b| {
+        let ay = (a.b[1] + a.b[3]) * 0.5;
+        let by = (b.b[1] + b.b[3]) * 0.5;
+        ay.total_cmp(&by).then_with(|| a.b[0].total_cmp(&b.b[0]))
+    });
+
+    // Group words into horizontal lines, then split into column segments on large horizontal gaps
+    let mut lines: Vec<Vec<&Word>> = Vec::new();
+    for w in tb_words {
+        let wy = (w.b[1] + w.b[3]) * 0.5;
+        let wh = (w.b[3] - w.b[1]).abs().max(4.0);
+        let tol = (wh * 0.65).clamp(3.0, 14.0);
+        if let Some(last_line) = lines.last_mut() {
+            let ly = last_line
+                .iter()
+                .map(|lw| (lw.b[1] + lw.b[3]) * 0.5)
+                .sum::<f64>()
+                / (last_line.len() as f64);
+            if (wy - ly).abs() <= tol {
+                last_line.push(w);
+                continue;
+            }
+        }
+        lines.push(vec![w]);
+    }
+
+    let mut segments: Vec<TitleSegment> = Vec::new();
+    for mut line in lines {
+        line.sort_by(|a, b| a.b[0].total_cmp(&b.b[0]));
+        let mut cur_words: Vec<&Word> = Vec::new();
+        let flush = |ws: &mut Vec<&Word>, out: &mut Vec<TitleSegment>| {
+            if ws.is_empty() {
+                return;
+            }
+            let x0 = ws.iter().map(|w| w.b[0]).fold(f64::INFINITY, f64::min);
+            let x1 = ws.iter().map(|w| w.b[2]).fold(f64::NEG_INFINITY, f64::max);
+            let y_mid = ws.iter().map(|w| (w.b[1] + w.b[3]) * 0.5).sum::<f64>() / (ws.len() as f64);
+            let height = ws
+                .iter()
+                .map(|w| (w.b[3] - w.b[1]).abs().max(4.0))
+                .fold(0.0_f64, f64::max);
+            let text = ws
+                .iter()
+                .map(|w| w.text.trim())
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !text.is_empty() {
+                out.push(TitleSegment {
+                    text,
+                    x0,
+                    x1,
+                    y_mid,
+                    height,
+                });
+            }
+            ws.clear();
+        };
+
+        for w in line {
+            if let Some(prev) = cur_words.last() {
+                let prev_chars = prev.text.trim().chars().count().max(1) as f64;
+                let char_w = ((prev.b[2] - prev.b[0]).abs() / prev_chars).clamp(3.0, 14.0);
+                let gap = w.b[0] - prev.b[2];
+                let split_gap = (char_w * 3.8).max(pw * 0.035);
+                if gap > split_gap {
+                    flush(&mut cur_words, &mut segments);
+                }
+            }
+            cur_words.push(w);
+        }
+        flush(&mut cur_words, &mut segments);
+    }
+
+    // Strategy A: Explicit "TITLE" / "DRAWING TITLE" / "TÍTULO" anchor label inside titleblock
+    for anchor in &segments {
+        if !is_titleblock_anchor_label(&anchor.text) {
+            continue;
+        }
+        // First check same-line right-hand value (e.g., "TITLE: FUEL GAS SYSTEM")
+        if let Some(inline) = segments.iter().find(|s| {
+            (s.y_mid - anchor.y_mid).abs() <= anchor.height.max(8.0) * 0.8
+                && s.x0 > anchor.x1 - 2.0
+                && s.x0 <= anchor.x1 + pw * 0.08
+                && !is_titleblock_noise(&s.text)
+        }) {
+            if let Some(norm) = normalize_extracted_title(&inline.text) {
+                return Some(norm);
+            }
+        }
+
+        // Collect 1..=3 descriptive lines directly below the anchor in the same titleblock box
+        let mut below: Vec<&TitleSegment> = segments
+            .iter()
+            .filter(|s| {
+                s.y_mid > anchor.y_mid + 2.0
+                    && s.y_mid <= anchor.y_mid + ph * 0.13
+                    && s.x1 >= anchor.x0 - pw * 0.06
+                    && s.x0 <= anchor.x1 + pw * 0.18
+                    && !is_titleblock_noise(&s.text)
+            })
+            .collect();
+        below.sort_by(|a, b| a.y_mid.total_cmp(&b.y_mid));
+
+        // Skip generic "PIPING AND INSTRUMENTATION DIAGRAM" line when specific lines follow
+        let specific: Vec<&TitleSegment> = below
+            .iter()
+            .copied()
+            .filter(|s| !is_generic_pid_subtitle(&s.text))
+            .take(3)
+            .collect();
+        let chosen = if !specific.is_empty() {
+            specific
+        } else {
+            below.into_iter().take(2).collect()
+        };
+        if !chosen.is_empty() {
+            let joined = chosen
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" - ");
+            if let Some(norm) = normalize_extracted_title(&joined) {
+                return Some(norm);
+            }
+        }
+    }
+
+    // Strategy B: Spatial fallback inside the titleblock (group stacked title lines by column)
+    let mut candidates: Vec<&TitleSegment> = segments
+        .iter()
+        .filter(|s| {
+            let cx = (s.x0 + s.x1) * 0.5;
+            cx >= pw * 0.58
+                && s.y_mid >= ph * 0.78
+                && s.y_mid <= ph * 0.965
+                && !is_titleblock_noise(&s.text)
+                && !is_generic_pid_subtitle(&s.text)
+        })
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    candidates.sort_by(|a, b| a.y_mid.total_cmp(&b.y_mid));
+
+    let mut groups: Vec<Vec<&TitleSegment>> = Vec::new();
+    for seg in candidates {
+        let mut attached = false;
+        for grp in &mut groups {
+            if grp.len() >= 3 {
+                continue;
+            }
+            let last = *grp.last().unwrap();
+            let v_gap = seg.y_mid - last.y_mid;
+            let max_v_gap = (last.height.max(seg.height) * 2.6).clamp(14.0, ph * 0.045);
+            let h_overlap = seg.x0 <= last.x1 + pw * 0.04 && seg.x1 >= last.x0 - pw * 0.04;
+            if v_gap > 1.0 && v_gap <= max_v_gap && h_overlap {
+                grp.push(seg);
+                attached = true;
+                break;
+            }
+        }
+        if !attached {
+            groups.push(vec![seg]);
+        }
+    }
+
+    let mut best: Option<(i32, String)> = None;
+    for grp in groups {
+        let joined = grp
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let Some(norm) = normalize_extracted_title(&joined) else {
+            continue;
+        };
+        let avg_h = grp.iter().map(|s| s.height).sum::<f64>() / (grp.len() as f64);
+        let avg_y = grp.iter().map(|s| s.y_mid).sum::<f64>() / (grp.len() as f64);
+        let mut score = engineering_title_score(&norm);
+        score += (avg_h.clamp(4.0, 22.0) * 0.8) as i32;
+        if avg_y >= ph * 0.83 && avg_y <= ph * 0.945 {
+            score += 6;
+        }
+        if grp.len() >= 2 {
+            score += 4;
+        }
+        if best.as_ref().is_none_or(|(bs, _)| score > *bs) {
+            best = Some((score, norm));
+        }
+    }
+
+    best.filter(|(score, _)| *score >= 10).map(|(_, t)| t)
+}
+
 /// Processa páginas já extraídas (texto + anotações SHX + estatísticas vetoriais) e monta o
 /// `Project` juntamente com o diagnóstico detalhado da extração.
 pub fn extract_project_from_pages_with_diagnostics(
@@ -1468,8 +2010,13 @@ pub fn extract_project_from_pages_labeled(
             "PDF: expected 1–{MAX_PAGES} pages / esperado 1–{MAX_PAGES} páginas"
         ));
     }
+    let resolved_name = if is_filename_like_project_name(name) {
+        extract_titleblock_title(&pages).unwrap_or_else(|| name.to_string())
+    } else {
+        name.to_string()
+    };
     let mut p = Project {
-        name: name.into(),
+        name: resolved_name,
         instruments: vec![],
         review_initialized: false,
     };
@@ -1881,6 +2428,10 @@ pub fn extract_project_from_pages_labeled(
             used_words.insert(pref_i);
             used_words.insert(j);
         }
+
+        // Passo final da página: associa unidades de engenharia explícitas escritas próximas aos
+        // instrumentos no P&ID (normalizadas contra o catálogo canônico, preservando bar ≠ barg ≠ bara).
+        attach_nearby_pdf_units(&mut p, page_idx_1, &words, &used_words);
     }
 
     if p.instruments.is_empty() {
@@ -1910,10 +2461,171 @@ pub fn extract_project_from_pages_labeled(
     Ok((p, diag))
 }
 
+/// Reconhece uma unidade de engenharia explícita (canônica ou alias do catálogo padrão) em um
+/// token ou par de tokens do P&ID, rejeitando letras isoladas ambíguas (`A`, `V`, `K`, `m`, `s`, `h`)
+/// quando não vierem acompanhadas de valor numérico.
+fn match_explicit_pdf_unit(
+    token: &str,
+    preceded_by_number: bool,
+    catalog: &crate::domain::Catalog,
+) -> Option<String> {
+    let trimmed = token
+        .trim()
+        .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | ';' | ':' | '.'));
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Check direct unit token first, then split attached numeric prefix (e.g., "15barg", "80°C", "100%")
+    let (candidate, has_num) = if let Some(u) = catalog.normalize(trimmed) {
+        (u, preceded_by_number)
+    } else {
+        let idx = trimmed
+            .find(|c: char| !c.is_ascii_digit() && c != '.' && c != ',' && c != '-' && c != '+')?;
+        if idx == 0 {
+            return None;
+        }
+        let num_part = &trimmed[..idx];
+        if !num_part.chars().any(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let unit_part = trimmed[idx..].trim();
+        (catalog.normalize(unit_part)?, true)
+    };
+    if candidate.is_empty() {
+        return None;
+    }
+    // Single-letter units (A, V, K, m, s, h) are too ambiguous on P&IDs unless next to a number
+    let ambiguous_short = matches!(candidate.as_str(), "A" | "V" | "K" | "m" | "s" | "hrs");
+    if ambiguous_short && !has_num {
+        return None;
+    }
+    Some(candidate)
+}
+
+fn attach_nearby_pdf_units(
+    project: &mut Project,
+    page_idx_1: usize,
+    words: &[Word],
+    used_words: &HashSet<usize>,
+) {
+    let catalog = crate::domain::Catalog::default();
+    let mut unit_tokens: Vec<(String, f64, f64)> = Vec::new();
+
+    let mut skip_next = false;
+    for (idx, w) in words.iter().enumerate() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if used_words.contains(&idx) || w.is_vertical() {
+            continue;
+        }
+        let text = w.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let cx = (w.b[0] + w.b[2]) * 0.5;
+        let cy = (w.b[1] + w.b[3]) * 0.5;
+        let prev_is_num = idx > 0 && {
+            let pw = &words[idx - 1];
+            let same_line = (((pw.b[1] + pw.b[3]) * 0.5) - cy).abs() <= 8.0;
+            let close_x = w.b[0] >= pw.b[2] - 2.0 && w.b[0] - pw.b[2] <= 18.0;
+            same_line
+                && close_x
+                && pw
+                    .text
+                    .trim()
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+'))
+                && pw.text.trim().chars().any(|c| c.is_ascii_digit())
+        };
+
+        // Check two-word compound units first (e.g., "bar g", "deg C", "mm/s rms", "mm/s pk")
+        let mut matched_pair = false;
+        if idx + 1 < words.len()
+            && !used_words.contains(&(idx + 1))
+            && !words[idx + 1].is_vertical()
+        {
+            let nw = &words[idx + 1];
+            let same_line = (((nw.b[1] + nw.b[3]) * 0.5) - cy).abs() <= 8.0;
+            let close_x = nw.b[0] >= w.b[2] - 2.0 && nw.b[0] - w.b[2] <= 16.0;
+            if same_line && close_x {
+                let pair = format!("{text} {}", nw.text.trim());
+                if let Some(unit) = match_explicit_pdf_unit(&pair, prev_is_num, &catalog) {
+                    let pcx = (w.b[0] + nw.b[2]) * 0.5;
+                    unit_tokens.push((unit, pcx, cy));
+                    matched_pair = true;
+                    skip_next = true;
+                }
+            }
+        }
+        if !matched_pair {
+            if let Some(unit) = match_explicit_pdf_unit(text, prev_is_num, &catalog) {
+                unit_tokens.push((unit, cx, cy));
+            }
+        }
+    }
+
+    if unit_tokens.is_empty() {
+        return;
+    }
+
+    for inst in &mut project.instruments {
+        if !inst.unit.is_empty() {
+            continue;
+        }
+        // Skip valves/actuators and obvious discrete switches when attaching nearby text units
+        let tag_up = inst.tag.to_ascii_uppercase();
+        let pref = tag_up
+            .split('-')
+            .find(|seg| seg.chars().all(|c| c.is_ascii_alphabetic()))
+            .unwrap_or("");
+        if pref.ends_with('V') || matches!(pref, "ZSO" | "ZSC" | "HS" | "XS" | "XA") {
+            continue;
+        }
+        let Some(src) = inst.pdf_sources.iter().find(|s| s.page == page_idx_1) else {
+            continue;
+        };
+        let icx = (src.bbox[0] + src.bbox[2]) * 0.5;
+        let icy = (src.bbox[1] + src.bbox[3]) * 0.5;
+
+        let mut best: Option<(f64, &str)> = None;
+        for (unit, ux, uy) in &unit_tokens {
+            let dx = ux - icx;
+            let dy = uy - icy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= 72.0 && dx.abs() <= 68.0 && dy.abs() <= 48.0 {
+                // Slight preference for units placed directly to the right or below the tag bubble
+                let bias = if dx >= -10.0 && dy >= -10.0 {
+                    0.85
+                } else {
+                    1.0
+                };
+                let score = dist * bias;
+                if best.is_none_or(|(bd, _)| score < bd) {
+                    best = Some((score, unit.as_str()));
+                }
+            }
+        }
+        if let Some((_, unit)) = best {
+            inst.unit = unit.to_string();
+            if inst.assignment_source.is_empty() {
+                inst.assignment_source = "pdf_drawing".to_string();
+            }
+        }
+    }
+}
+
 /// Mescla instrumentos recém-extraídos (ex.: via camada `pdf.js` ou OCR nativo em tiles) no
 /// `Project` ativo sem duplicar tags ou ocorrências espaciais já existentes.
 /// Retorna a quantidade de tags novos adicionados.
 pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> usize {
+    if is_filename_like_project_name(&target.name)
+        && !incoming.name.trim().is_empty()
+        && !is_filename_like_project_name(&incoming.name)
+    {
+        target.name = incoming.name;
+    }
     let mut index_by_tag: HashMap<String, usize> = target
         .instruments
         .iter()
@@ -1925,6 +2637,12 @@ pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> 
     for inst in incoming.instruments {
         if let Some(&existing_idx) = index_by_tag.get(&inst.tag) {
             let existing = &mut target.instruments[existing_idx];
+            if existing.unit.is_empty() && !inst.unit.is_empty() {
+                existing.unit = inst.unit;
+                if existing.assignment_source.is_empty() {
+                    existing.assignment_source = inst.assignment_source;
+                }
+            }
             for src in inst.pdf_sources {
                 let dup_loc = existing.pdf_sources.iter().any(|s| {
                     s.page == src.page
@@ -2877,5 +3595,101 @@ mod tests {
                 "forbidden artifact {forbidden} leaked into {tags:?}"
             );
         }
+    }
+
+    #[test]
+    fn extracts_titleblock_title_and_replaces_filename_project_name() {
+        let page = ExtractedPage {
+            width: 2384.0,
+            height: 1684.0,
+            words: vec![
+                // Process tag in drawing body
+                word_box("PIT-1211", 400.0, 500.0, 460.0, 512.0),
+                // Titleblock in lower-right corner (x >= 52%, y >= 74%)
+                word_box("DRAWING", 1720.0, 1410.0, 1775.0, 1418.0),
+                word_box("TITLE", 1782.0, 1410.0, 1815.0, 1418.0),
+                word_box("PRODUCED", 1720.0, 1435.0, 1810.0, 1448.0),
+                word_box("WATER", 1818.0, 1435.0, 1878.0, 1448.0),
+                word_box("TREATMENT", 1886.0, 1435.0, 1985.0, 1448.0),
+                word_box("SYSTEM", 1993.0, 1435.0, 2060.0, 1448.0),
+                word_box("FILTRATION", 1720.0, 1458.0, 1820.0, 1471.0),
+                word_box("PACKAGE", 1828.0, 1458.0, 1905.0, 1471.0),
+                word_box("DWG", 1720.0, 1590.0, 1752.0, 1598.0),
+                word_box("NO:", 1758.0, 1590.0, 1780.0, 1598.0),
+                word_box("4103-MI20-90DP-1211-001", 1790.0, 1590.0, 1980.0, 1600.0),
+            ],
+            annotation_words: 0,
+            total_paths: 0,
+            short_paths: 0,
+            ocr_reason: None,
+        };
+
+        let p = extract_project_from_pages("4103-MI20-90DP-1211-001.pdf", vec![page])
+            .expect("titleblock extraction should succeed");
+        assert_eq!(
+            p.name,
+            "PRODUCED WATER TREATMENT SYSTEM - FILTRATION PACKAGE"
+        );
+    }
+
+    #[test]
+    fn extracts_titleblock_title_without_explicit_label() {
+        let page = ExtractedPage {
+            width: 2384.0,
+            height: 1684.0,
+            words: vec![
+                word_box("PT-101", 300.0, 420.0, 345.0, 430.0),
+                word_box("FUEL", 1760.0, 1460.0, 1810.0, 1475.0),
+                word_box("GAS", 1818.0, 1460.0, 1858.0, 1475.0),
+                word_box("SCRUBBER", 1866.0, 1460.0, 1965.0, 1475.0),
+                word_box("AND", 1973.0, 1460.0, 2005.0, 1475.0),
+                word_box("HEATER", 2013.0, 1460.0, 2085.0, 1475.0),
+                word_box("REV", 2200.0, 1560.0, 2225.0, 1570.0),
+                word_box("0A", 2232.0, 1560.0, 2250.0, 1570.0),
+            ],
+            annotation_words: 0,
+            total_paths: 0,
+            short_paths: 0,
+            ocr_reason: None,
+        };
+
+        let title = extract_titleblock_title(&[page]).expect("spatial titleblock title expected");
+        assert_eq!(title, "FUEL GAS SCRUBBER AND HEATER");
+    }
+
+    #[test]
+    fn extracts_explicit_engineering_unit_next_to_pdf_tag() {
+        let page = ExtractedPage {
+            width: 1200.0,
+            height: 800.0,
+            words: vec![
+                word_box("PIT-1211-01", 200.0, 300.0, 260.0, 310.0),
+                word_box("15", 268.0, 300.0, 280.0, 310.0),
+                word_box("barg", 283.0, 300.0, 305.0, 310.0),
+                word_box("VIT-1211-02", 500.0, 300.0, 560.0, 310.0),
+                word_box("mm/s", 505.0, 318.0, 530.0, 326.0),
+                word_box("rms", 533.0, 318.0, 552.0, 326.0),
+            ],
+            annotation_words: 0,
+            total_paths: 0,
+            short_paths: 0,
+            ocr_reason: None,
+        };
+
+        let p = extract_project_from_pages("units-test.pdf", vec![page])
+            .expect("unit extraction should succeed");
+        let pit = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "PIT-1211-01")
+            .unwrap();
+        let vit = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "VIT-1211-02")
+            .unwrap();
+        assert_eq!(pit.unit, "barg");
+        assert_eq!(pit.assignment_source, "pdf_drawing");
+        assert_eq!(vit.unit, "mm/s rms");
     }
 }

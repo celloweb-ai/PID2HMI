@@ -652,7 +652,21 @@ pub fn project_to_hmi_model(
             }
         })
         .collect();
-    pid_pipeline::model_from_simple_instruments(&project.name, None, &inputs)
+    let display_title = strip_known_file_extension(&project.name);
+    pid_pipeline::model_from_simple_instruments(display_title, None, &inputs)
+}
+
+fn strip_known_file_extension(name: &str) -> &str {
+    let t = name.trim();
+    let low = t.to_ascii_lowercase();
+    for ext in [
+        ".pdf", ".dxf", ".dwg", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp",
+    ] {
+        if low.ends_with(ext) && t.len() > ext.len() {
+            return &t[..t.len() - ext.len()];
+        }
+    }
+    t
 }
 
 pub fn resolve_export_stem(project: &Project, model: &pid_pipeline::HmiModel) -> String {

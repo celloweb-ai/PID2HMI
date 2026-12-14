@@ -236,18 +236,62 @@ pub fn parse_vector_text_hints(raw_text: &str) -> (String, VectorMetadataHints) 
         }
     }
 
+    let title = extract_title_hint_from_text(&cleaned);
+
     (
         cleaned,
         VectorMetadataHints {
             doc_number,
             revision,
             module_code,
-            title: None,
+            title,
             detected_tags,
             detected_tag_coords: std::collections::HashMap::new(),
             watermarks_stripped,
         },
     )
+}
+
+fn extract_title_hint_from_text(cleaned: &str) -> Option<String> {
+    let lines: Vec<&str> = cleaned
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    for (idx, line) in lines.iter().enumerate() {
+        let up = line.to_ascii_uppercase();
+        for prefix in [
+            "DRAWING TITLE:",
+            "DOCUMENT TITLE:",
+            "DWG TITLE:",
+            "TITLE:",
+            "TÍTULO:",
+            "TITULO:",
+        ] {
+            if let Some(rest) = up.strip_prefix(prefix) {
+                let raw_rest = line[line.len() - rest.len()..].trim();
+                if raw_rest.len() >= 6 {
+                    return Some(raw_rest.to_string());
+                }
+                if let Some(next) = lines.get(idx + 1) {
+                    if next.len() >= 6 && next.chars().filter(|c| c.is_alphabetic()).count() >= 4 {
+                        return Some((*next).to_string());
+                    }
+                }
+            }
+        }
+        if matches!(
+            up.trim_end_matches(':'),
+            "DRAWING TITLE" | "DOCUMENT TITLE" | "DWG TITLE" | "TITLE" | "TÍTULO" | "TITULO"
+        ) {
+            if let Some(next) = lines.get(idx + 1) {
+                if next.len() >= 6 && next.chars().filter(|c| c.is_alphabetic()).count() >= 4 {
+                    return Some((*next).to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Crops a high-resolution master `DynamicImage` into the 8 canonical overlapping engineering tiles.

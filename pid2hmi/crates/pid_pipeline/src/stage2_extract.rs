@@ -1058,8 +1058,15 @@ pub fn extract_offline_from_ingest(
         })
         .collect();
 
+    let effective_title = ingest
+        .hints
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(fallback_title);
     let mut model =
-        model_from_simple_instruments(fallback_title, ingest.hints.doc_number.as_deref(), &inputs);
+        model_from_simple_instruments(effective_title, ingest.hints.doc_number.as_deref(), &inputs);
     if let Some(rev) = &ingest.hints.revision {
         model.metadata.revision = rev.clone();
     }

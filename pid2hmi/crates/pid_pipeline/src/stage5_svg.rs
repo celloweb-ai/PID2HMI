@@ -410,9 +410,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         .ok();
     }
 
-    // Design Specs Table inside zone-design-specs (clamped strictly inside rect bounds)
+    // Design Specs Table (omitted when specs_panel is disabled/empty)
     let sp = &plan.specs_panel;
-    if !sp.rows.is_empty() {
+    if !sp.rows.is_empty() && sp.rect.w > 0.0 && sp.rect.h > 0.0 {
         writeln!(
             svg,
             r##"    <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="3" fill="#D5D9DD" stroke="#8D949B" stroke-width="1.8"/>"##,

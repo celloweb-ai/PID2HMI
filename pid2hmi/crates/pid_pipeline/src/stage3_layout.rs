@@ -305,9 +305,7 @@ fn build_zones(model: &HmiModel) -> Vec<ZoneBox> {
     let col3_x = col2_x + col2_w + ZONE_GUTTER; // 2120
     let col3_w = (CANVAS_W - OUTER_MARGIN) - col3_x; // 1680 (ends 3800)
 
-    let main_h = 855.0; // 785..1640
-    let specs_y = mid_y + main_h + ZONE_GUTTER; // 1670
-    let specs_h = bot_y_end - specs_y; // 450
+    let main_h = bot_y_end - mid_y; // 785..2120 (full lower-left synoptic space, no Design Basis box)
 
     let has_vib = model.nav_packages.iter().any(|p| {
         let up = format!("{} {}", p.title, p.subtitle).to_ascii_uppercase();
@@ -407,12 +405,6 @@ fn build_zones(model: &HmiModel) -> Vec<ZoneBox> {
             title: disch_title.to_string(),
             rect: Rect::new(col3_x, mid_y, col3_w, bot_y_end - mid_y),
         },
-        ZoneBox {
-            id: "zone-design-specs".to_string(),
-            hint: ZoneHint::BottomLeft,
-            title: "DESIGN BASIS & INTERLOCK SUMMARY".to_string(),
-            rect: Rect::new(col1_x, specs_y, col1_w + ZONE_GUTTER + col2_w, specs_h),
-        },
     ]
 }
 
@@ -435,7 +427,6 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     let z_top_right = find_zone(&zones, ZoneHint::TopRight);
     let z_main = find_zone(&zones, ZoneHint::MainProcess);
     let z_disch = find_zone(&zones, ZoneHint::DischargeDrains);
-    let z_specs = find_zone(&zones, ZoneHint::BottomLeft);
 
     // 1. Place Off-Page Connectors at fixed left (x=40, w=425) and right (x=3340, w=460) anchors
     let mut connectors = Vec::with_capacity(model.connectors.len());
@@ -2123,15 +2114,11 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         }
     }
 
-    // 8. Design Specifications panel strictly inside left portion of zone-design-specs
+    // 8. Design Basis summary panel omitted so the full lower canvas is dedicated to the synoptic
+    let _ = x_casing_drain;
     let specs_panel = SpecsPanelLayout {
-        rect: Rect::new(
-            z_specs.min_x() + 28.0,
-            z_specs.min_y() + 54.0,
-            (x_casing_drain - z_specs.min_x() - 62.0).clamp(840.0, 1080.0),
-            z_specs.h - 80.0,
-        ),
-        rows: model.design_specs.clone(),
+        rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+        rows: Vec::new(),
     };
 
     let mut plan = LayoutPlan {

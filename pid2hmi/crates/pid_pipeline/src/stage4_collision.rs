@@ -1030,7 +1030,9 @@ fn collect_pinned_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
         };
         out.push((key, conn.rect));
     }
-    out.push(("specs-panel".to_string(), plan.specs_panel.rect));
+    if plan.specs_panel.rect.w > 0.0 && plan.specs_panel.rect.h > 0.0 {
+        out.push(("specs-panel".to_string(), plan.specs_panel.rect));
+    }
     out
 }
 

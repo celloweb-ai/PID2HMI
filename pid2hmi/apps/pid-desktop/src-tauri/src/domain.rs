@@ -611,39 +611,112 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
 }
 
 /// Dedução de unidade de engenharia padrão ISA-5.1 para instrumentos analógicos
-/// (transmissores, indicadores, controladores, registradores e manômetros/visores),
-/// normalizada contra o catálogo de unidades ativo.
+/// (transmissores, indicadores, controladores, registradores, manômetros/visores e
+/// indicadores com alarme combinado como `PIAH`/`TIAH`/`PDAH`), normalizada contra o catálogo ativo.
 ///
-/// Nunca atribui unidade analógica para válvulas, chaves discretas, alarmes,
-/// totalizadores de volume (`FQ*`), tags compostas ou letras de escolha do usuário.
+/// Nunca atribui unidade analógica para válvulas, chaves discretas, alarmes puros (`PAHH`),
+/// totalizadores de volume (`FQ*`), tags compostas mistas ou letras de escolha do usuário (`D`, `G`, `M`).
 pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
     if tag.contains('/') {
+        // Only infer for homogeneous multi-function tags sharing the exact same measured variable
+        // (e.g., `PI/PT-1211` -> `barg`); skip mixed or gauge-combined tags like `LG/LIT-3326-17` or `TI/VI/KI-12`.
+        let trimmed = tag.trim().to_ascii_uppercase();
+        let (_, core) = split_optional_unit_prefix(&trimmed);
+        let (letters_part, suffix_part) = core.split_once('-')?;
+        let parts: Vec<&str> = letters_part.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.len() < 2
+            || parts.iter().any(|p| p.ends_with('G'))
+            || !suffix_part.chars().any(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let first_unit = infer_isa_default_unit(&format!("{}-{suffix_part}", parts[0]), catalog)?;
+        if parts[1..].iter().all(|p| {
+            infer_isa_default_unit(&format!("{p}-{suffix_part}"), catalog).as_deref()
+                == Some(first_unit.as_str())
+        }) {
+            return Some(first_unit);
+        }
         return None;
     }
+
     let (_, core_tag) = split_optional_unit_prefix(tag);
-    let parsed = pid_isa::parse_tag(core_tag).ok()?;
-    if parsed.modifier.is_empty() {
+    let core_tag = strip_alphanumeric_module_prefix(core_tag);
+
+    let (measured_var, modifier) = match pid_isa::parse_tag(core_tag) {
+        Ok(parsed) => {
+            if parsed.modifier.is_empty() {
+                return None;
+            }
+            let letters = parsed.function_letters();
+            if is_repeated_letters(&letters) || letters == "ST" {
+                return None;
+            }
+            // Special handling for widely used shaft vibration tags (`VXI`, `VXT`, `VYI`, `VYT`, `VZI`, `VZT`)
+            if matches!(
+                letters.as_str(),
+                "VXI" | "VXT" | "VYI" | "VYT" | "VZI" | "VZT"
+            ) {
+                return catalog.normalize("mm/s").filter(|u| !u.is_empty());
+            }
+            let report = pid_isa::check_tag(&parsed);
+            if !report.warnings.is_empty() {
+                return None;
+            }
+            let is_combined_display_alarm = report.kind == pid_isa::TagKind::AlarmDesignation
+                && parsed
+                    .modifier
+                    .chars()
+                    .next()
+                    .is_some_and(|c| matches!(c, 'I' | 'C' | 'R'))
+                && !parsed.modifier.contains('S')
+                && !parsed.modifier.contains('V');
+            if report.kind != pid_isa::TagKind::Instrument && !is_combined_display_alarm {
+                return None;
+            }
+            (parsed.measured_variable, parsed.modifier)
+        }
+        Err(_) => {
+            // Extended suffixes not covered by strict 2-block regex (e.g. `PIT-1211-01-01`, `PIT-1211-01AB`)
+            let (letters, rest) = core_tag.split_once('-')?;
+            if !(2..=5).contains(&letters.len())
+                || !letters.bytes().all(|b| b.is_ascii_uppercase())
+                || !rest.bytes().next().is_some_and(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            let synthetic = format!("{letters}-101");
+            return infer_isa_default_unit(&synthetic, catalog);
+        }
+    };
+
+    // Strip optional trailing alarm suffix (`AHH`/`ALL`/`AH`/`AL`) only when an analog readout precedes it (`PIAH`, `TIAH`, `PDAH`)
+    let base_modifier = if modifier.len() > 2
+        && modifier
+            .chars()
+            .next()
+            .is_some_and(|c| matches!(c, 'I' | 'C' | 'R' | 'D'))
+    {
+        modifier
+            .strip_suffix("AHH")
+            .or_else(|| modifier.strip_suffix("ALL"))
+            .or_else(|| modifier.strip_suffix("AH"))
+            .or_else(|| modifier.strip_suffix("AL"))
+            .unwrap_or(&modifier)
+    } else {
+        modifier.as_str()
+    };
+
+    if base_modifier.ends_with('T') && !is_valid_isa_transmitter_modifier(base_modifier) {
         return None;
     }
-    let letters = parsed.function_letters();
-    if is_repeated_letters(&letters) || letters == "ST" {
-        return None;
-    }
-    let report = pid_isa::check_tag(&parsed);
-    if report.kind != pid_isa::TagKind::Instrument || !report.warnings.is_empty() {
-        return None;
-    }
-    let modifier = parsed.modifier.as_str();
-    if modifier.ends_with('T') && !is_valid_isa_transmitter_modifier(modifier) {
-        return None;
-    }
-    if modifier
+    if base_modifier
         .chars()
         .any(|c| matches!(c, 'V' | 'S' | 'A' | 'K' | 'Z' | 'H' | 'Y' | 'E' | 'W' | 'O'))
     {
         return None;
     }
-    let is_analog_signal = modifier
+    let is_analog_signal = base_modifier
         .chars()
         .last()
         .is_some_and(|c| matches!(c, 'T' | 'I' | 'C' | 'R' | 'G'));
@@ -651,7 +724,7 @@ pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
         return None;
     }
 
-    let suggested = match (parsed.measured_variable.as_str(), modifier) {
+    let suggested = match (measured_var.as_str(), base_modifier) {
         ("P", m) if m.starts_with('D') => "bar",
         ("P", _) => "barg",
         ("T", _) => "degC",
@@ -659,9 +732,29 @@ pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
         ("L", _) => "%",
         ("V", _) => "mm/s",
         ("A", _) => "ppm",
+        ("S", "I" | "IT" | "IC" | "IR") => "rpm",
+        ("Z", "I" | "IT" | "IC") => "%",
+        ("J", "I" | "IT" | "IC") => "kW",
+        ("I", "I" | "IT" | "IC") => "A",
+        ("E", "I" | "IT" | "IC") => "V",
+        ("W", "I" | "IT" | "IC") => "Kg",
         _ => return None,
     };
     catalog.normalize(suggested).filter(|u| !u.is_empty())
+}
+
+fn strip_alphanumeric_module_prefix(tag: &str) -> &str {
+    if let Some((prefix, rest)) = tag.split_once('-') {
+        if (2..=4).contains(&prefix.len())
+            && prefix.bytes().all(|b| b.is_ascii_alphanumeric())
+            && prefix.bytes().any(|b| b.is_ascii_digit())
+            && rest.contains('-')
+            && rest.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+        {
+            return rest;
+        }
+    }
+    tag
 }
 
 fn normalize_unit_for_catalog(raw_unit: &str, catalog: &Catalog) -> String {
@@ -763,6 +856,10 @@ pub fn auto_assign_hmi_and_units(
                 if !m.unit_canonical.is_empty() && (is_multi_expansion || expanded.unit.is_empty())
                 {
                     expanded.unit = m.unit_canonical.clone();
+                } else if expanded.unit.is_empty() && options.allow_isa_heuristic {
+                    if let Some(unit) = infer_isa_default_unit(&expanded.tag, catalog) {
+                        expanded.unit = unit;
+                    }
                 }
                 if expanded.description.is_empty() && !m.description.is_empty() {
                     expanded.description = m.description.clone();
@@ -807,10 +904,12 @@ pub fn auto_assign_hmi_and_units(
             }
         }
 
-        // 3. Heurística ISA-5.1 (somente se habilitada e sem ambiguidade explícita no registro)
-        if options.allow_isa_heuristic && active_registry.is_empty() {
+        // 3. Heurística ISA-5.1 (somente se habilitada e sem ambiguidade explícita no registro;
+        //    também preenche unidade faltante quando o Registro CSV não forneceu unidade).
+        let registry_has_units = active_registry.iter().any(|m| !m.unit_canonical.is_empty());
+        if options.allow_isa_heuristic && (active_registry.is_empty() || !registry_has_units) {
             let mut h_changed = false;
-            if inst.function.is_empty() {
+            if active_registry.is_empty() && inst.function.is_empty() {
                 if let Some(hmi_fn) = infer_isa_hmi_function(&inst.tag) {
                     inst.function = hmi_fn;
                     h_changed = true;
@@ -1816,5 +1915,64 @@ mod tests {
             infer_isa_default_unit("10-PIT-1211-07", &Catalog::default()).as_deref(),
             Some("barg")
         );
+    }
+
+    #[test]
+    fn infer_isa_default_unit_covers_extended_suffixes_combined_alarms_and_extra_variables() {
+        let cat = Catalog::default();
+        assert_eq!(
+            infer_isa_default_unit("PIAH-1211-01", &cat).as_deref(),
+            Some("barg")
+        );
+        assert_eq!(
+            infer_isa_default_unit("TIAH-1211-02", &cat).as_deref(),
+            Some("degC")
+        );
+        assert_eq!(
+            infer_isa_default_unit("M10-PIT-1211-01", &cat).as_deref(),
+            Some("barg")
+        );
+        assert_eq!(
+            infer_isa_default_unit("PIT-1211-01-01", &cat).as_deref(),
+            Some("barg")
+        );
+        assert_eq!(
+            infer_isa_default_unit("PIT-1211-01AB", &cat).as_deref(),
+            Some("barg")
+        );
+        assert_eq!(
+            infer_isa_default_unit("PI/PT-1211-01", &cat).as_deref(),
+            Some("barg")
+        );
+        assert_eq!(
+            infer_isa_default_unit("SIT-1211-01", &cat).as_deref(),
+            Some("rpm")
+        );
+        assert_eq!(
+            infer_isa_default_unit("ZIT-1211-01", &cat).as_deref(),
+            Some("%")
+        );
+        assert_eq!(
+            infer_isa_default_unit("JIT-1211-01", &cat).as_deref(),
+            Some("kW")
+        );
+        assert_eq!(
+            infer_isa_default_unit("IIT-1211-01", &cat).as_deref(),
+            Some("A")
+        );
+        assert_eq!(
+            infer_isa_default_unit("EIT-1211-01", &cat).as_deref(),
+            Some("V")
+        );
+        assert_eq!(
+            infer_isa_default_unit("VXI-1211-01", &cat).as_deref(),
+            Some("mm/s")
+        );
+        // Mixed/discrete/ambiguous must remain None
+        assert_eq!(infer_isa_default_unit("TI/VI/KI-12", &cat), None);
+        assert_eq!(infer_isa_default_unit("LG/LIT-3326-17", &cat), None);
+        assert_eq!(infer_isa_default_unit("ST-101", &cat), None);
+        assert_eq!(infer_isa_default_unit("ZGT-2510C", &cat), None);
+        assert_eq!(infer_isa_default_unit("PAHH-1150A1-01", &cat), None);
     }
 }

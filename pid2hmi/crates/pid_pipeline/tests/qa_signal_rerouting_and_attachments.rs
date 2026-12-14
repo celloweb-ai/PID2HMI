@@ -124,6 +124,20 @@ fn dense_instrument_grid_signals_reroute_with_zero_geometric_collisions() {
         inst_signal_collisions.is_empty(),
         "Expected 0 inst <-> signal-seg GeometricCollision violations, got: {inst_signal_collisions:#?}"
     );
+    assert!(
+        !rendered.svg.contains("DESIGN BASIS") && !rendered.svg.contains("zone-design-specs"),
+        "Design Basis summary panel must be omitted to dedicate full space to the synoptic"
+    );
+    let main_zone = plan
+        .zones
+        .iter()
+        .find(|z| z.id == "zone-main-process")
+        .expect("zone-main-process present");
+    assert!(
+        main_zone.rect.max_y() >= 2110.0,
+        "zone-main-process should extend to bottom of canvas, got max_y={}",
+        main_zone.rect.max_y()
+    );
 }
 
 #[test]

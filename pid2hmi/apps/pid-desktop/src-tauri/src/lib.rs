@@ -2310,7 +2310,9 @@ fn apply_augmented_project(
     engine_label: &str,
     source_words: usize,
 ) -> PdfAugmentResult {
+    let prev_name = state.project.name.clone();
     let added = pdf::merge_extracted_into_project(&mut state.project, incoming);
+    let title_updated = state.project.name != prev_name;
     if added > 0 && state.auto_assign_on_import {
         let options = state.auto_assign_options();
         let (assigned, report) = domain::auto_assign_hmi_and_units(
@@ -2324,8 +2326,16 @@ fn apply_augmented_project(
         state.last_auto_assign = Some(report);
     }
     let total = state.project.instruments.len();
-    if added > 0 {
+    if title_updated {
+        state.log(format!(
+            "{engine_label}: título extraído do selo do P&ID -> '{}'.",
+            state.project.name
+        ));
+    }
+    if added > 0 || title_updated {
         state.mark_dirty_and_autosave();
+    }
+    if added > 0 {
         state.log(format!(
             "{engine_label}: +{added} tag(s) recuperado(s) ({total} no total · {source_words} palavras analisadas)."
         ));

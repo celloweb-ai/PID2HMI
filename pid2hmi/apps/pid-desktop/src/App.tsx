@@ -18,6 +18,7 @@ import type {
 } from "./types";
 import { StepperHeader } from "./components/StepperHeader";
 import { FooterBar } from "./components/FooterBar";
+import { GlobalTooltipLayer } from "./components/GlobalTooltipLayer";
 import { HelpModal, AboutModal } from "./components/HelpAboutModals";
 import { ImportStep } from "./components/ImportStep";
 import { ReviewStep } from "./components/ReviewStep";
@@ -892,6 +893,8 @@ export function App() {
           </div>
         </div>
       )}
+      {/* Global WebView2-safe Tooltip Layer */}
+      <GlobalTooltipLayer />
     </div>
   );
 }
