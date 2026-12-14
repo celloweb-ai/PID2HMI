@@ -1451,7 +1451,12 @@ fn merge_fragmented_words(words: Vec<Word>) -> Vec<Word> {
                         || (prev.text.contains('-') && w.text.contains('-'))
                         || (numeric(&prev.text) && numeric(&w.text))
                         || (whole_word_tag(&prev.text).is_some()
-                            && whole_word_tag(&w.text).is_some())
+                            && (whole_word_tag(&w.text).is_some()
+                                || (gap >= 2.0
+                                    && matches!(
+                                        w.text.trim().to_ascii_uppercase().as_str(),
+                                        "H" | "L"
+                                    ))))
                         || (prev.text.len() >= 2
                             && w.text.len() >= 2
                             && is_valid_single_prefix(&prev.text)
@@ -2993,10 +2998,10 @@ fn attach_nearby_pdf_alarms_and_safety(
                 skip_next = true;
             }
             let (max_dx, max_dy) = if is_explicit {
-                (92.0, 56.0)
+                (76.0, 50.0)
             } else {
-                // Single-letter H / L callouts only bind when right next to an instrument bubble
-                (40.0, 28.0)
+                // Single-letter H / L callouts only bind within tight edge distance of an instrument bubble
+                (34.0, 24.0)
             };
             alarm_callouts.push(NearbyAlarmCallout {
                 limits,
@@ -3032,14 +3037,19 @@ fn attach_nearby_pdf_alarms_and_safety(
             let Some(src) = inst.pdf_sources.iter().find(|s| s.page == page_idx_1) else {
                 continue;
             };
-            let icx = (src.bbox[0] + src.bbox[2]) * 0.5;
-            let icy = (src.bbox[1] + src.bbox[3]) * 0.5;
-            let dx = callout.cx - icx;
-            let dy = callout.cy - icy;
-            if dx.abs() <= callout.max_dx && dy.abs() <= callout.max_dy {
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist <= 96.0 && best_idx.is_none_or(|(bd, _)| dist < bd) {
-                    best_idx = Some((dist, i_idx));
+            let edge_dx = (callout.cx - src.bbox[2])
+                .max(src.bbox[0] - callout.cx)
+                .max(0.0);
+            let edge_dy = (callout.cy - src.bbox[3])
+                .max(src.bbox[1] - callout.cy)
+                .max(0.0);
+            if edge_dx <= callout.max_dx && edge_dy <= callout.max_dy {
+                let icx = (src.bbox[0] + src.bbox[2]) * 0.5;
+                let icy = (src.bbox[1] + src.bbox[3]) * 0.5;
+                let center_dist = ((callout.cx - icx).powi(2) + (callout.cy - icy).powi(2)).sqrt();
+                let score = edge_dx.hypot(edge_dy) + center_dist * 0.05;
+                if best_idx.is_none_or(|(bd, _)| score < bd) {
+                    best_idx = Some((score, i_idx));
                 }
             }
         }
@@ -3062,14 +3072,15 @@ fn attach_nearby_pdf_alarms_and_safety(
             let Some(src) = inst.pdf_sources.iter().find(|s| s.page == page_idx_1) else {
                 continue;
             };
-            let icx = (src.bbox[0] + src.bbox[2]) * 0.5;
-            let icy = (src.bbox[1] + src.bbox[3]) * 0.5;
-            let dx = sx - icx;
-            let dy = sy - icy;
-            if dx.abs() <= 105.0 && dy.abs() <= 68.0 {
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist <= 112.0 && best_idx.is_none_or(|(bd, _)| dist < bd) {
-                    best_idx = Some((dist, i_idx));
+            let edge_dx = (sx - src.bbox[2]).max(src.bbox[0] - sx).max(0.0);
+            let edge_dy = (sy - src.bbox[3]).max(src.bbox[1] - sy).max(0.0);
+            if edge_dx <= 90.0 && edge_dy <= 60.0 {
+                let icx = (src.bbox[0] + src.bbox[2]) * 0.5;
+                let icy = (src.bbox[1] + src.bbox[3]) * 0.5;
+                let center_dist = ((sx - icx).powi(2) + (sy - icy).powi(2)).sqrt();
+                let score = edge_dx.hypot(edge_dy) + center_dist * 0.05;
+                if best_idx.is_none_or(|(bd, _)| score < bd) {
+                    best_idx = Some((score, i_idx));
                 }
             }
         }

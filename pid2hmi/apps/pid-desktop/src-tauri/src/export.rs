@@ -333,7 +333,7 @@ fn project_coord_bounds(project: &Project) -> Option<(f64, f64, f64, f64)> {
             }
         }
     }
-    (count >= 2 && (max_x - min_x) > 1.0 && (max_y - min_y) > 1.0)
+    (count >= 2 && ((max_x - min_x) > 1.0 || (max_y - min_y) > 1.0))
         .then_some((min_x, max_x, min_y, max_y))
 }
 
@@ -646,8 +646,16 @@ pub fn project_to_hmi_model(
         .map(|i| {
             let (x_norm, y_norm) = match (bounds, i.x, i.y) {
                 (Some((min_x, max_x, min_y, max_y)), Some(x), Some(y)) => (
-                    Some(((x - min_x) / (max_x - min_x)).clamp(0.0, 1.0)),
-                    Some(((y - min_y) / (max_y - min_y)).clamp(0.0, 1.0)),
+                    Some(if (max_x - min_x) > 1.0 {
+                        ((x - min_x) / (max_x - min_x)).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    }),
+                    Some(if (max_y - min_y) > 1.0 {
+                        ((y - min_y) / (max_y - min_y)).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    }),
                 ),
                 _ => (None, None),
             };
