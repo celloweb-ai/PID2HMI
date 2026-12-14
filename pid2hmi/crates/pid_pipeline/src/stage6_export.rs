@@ -14,6 +14,7 @@ use crate::stage5_svg::OverlayManifest;
 use image::codecs::jpeg::JpegEncoder;
 use image::ExtendedColorType;
 use resvg::tiny_skia::{Color, Pixmap, Transform};
+pub use resvg::usvg::Tree as SvgTree;
 use resvg::usvg::{self, fontdb};
 use std::io::{Cursor, Write};
 use std::sync::{Arc, OnceLock};

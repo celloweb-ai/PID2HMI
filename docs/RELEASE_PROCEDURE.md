@@ -31,19 +31,21 @@ npm --prefix pid2hmi/apps/pid-desktop run build
 
 ## 2. Checklist de Bump de Versão (`vX.Y.Z`)
 
-O workflow `.github/workflows/release-on-tag.yml` valida estritamente que a tag `vX.Y.Z` coincide com `pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json`. Para manter consistência em todo o repositório, atualize os **11 arquivos** abaixo:
+O monorepo adota **versionamento unificado** (`[workspace.package].version` em `pid2hmi/Cargo.toml`, herdado pelos 13 crates internos via `version.workspace = true` e alinhado ao aplicativo desktop `pid-desktop`). O workflow `.github/workflows/release-on-tag.yml` valida estritamente que a tag `vX.Y.Z` coincide com `pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json`. Para manter consistência em todo o repositório, atualize os **13 arquivos** abaixo:
 
-1. `pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json` (`"version"`)
-2. `pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml` (`version`)
-3. `pid2hmi/apps/pid-desktop/src-tauri/Cargo.lock` (pacote `pid-desktop` — validar com `cargo metadata --locked`)
-4. `pid2hmi/apps/pid-desktop/package.json` (`"version"`)
-5. `pid2hmi/apps/pid-desktop/package-lock.json` (`"version"` raiz e `packages[""].version`)
-6. `pid2hmi/apps/pid-desktop/src/components/StepperHeader.tsx` (`RUST / vX.Y.Z`)
-7. `pid2hmi/apps/pid-desktop/src/components/HelpAboutModals.tsx` (`PID2HMI vX.Y.Z`)
-8. `README.md` (badge, aviso de status e tabela de componentes)
-9. `pid2hmi/README.md` (tabela de apps)
-10. `pid2hmi/MODULES.md` (seção `apps/pid-desktop`)
-11. `docs/MANUAL_DE_UTILIZACAO.md` (título `# Manual de Utilização — PID2HMI (pid-desktop vX.Y.Z)`)
+1. `pid2hmi/Cargo.toml` (`[workspace.package].version` — herdado automaticamente por todos os `pid2hmi/crates/*/Cargo.toml`)
+2. `pid2hmi/Cargo.lock` (pacotes internos do workspace — validar com `cargo metadata --locked`)
+3. `pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json` (`"version"`)
+4. `pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml` (`version`)
+5. `pid2hmi/apps/pid-desktop/src-tauri/Cargo.lock` (pacote `pid-desktop` e crates internos — validar com `cargo metadata --locked`)
+6. `pid2hmi/apps/pid-desktop/package.json` (`"version"`)
+7. `pid2hmi/apps/pid-desktop/package-lock.json` (`"version"` raiz e `packages[""].version`)
+8. `pid2hmi/apps/pid-desktop/src/components/StepperHeader.tsx` (`RUST / vX.Y.Z`)
+9. `pid2hmi/apps/pid-desktop/src/components/HelpAboutModals.tsx` (`PID2HMI vX.Y.Z`)
+10. `README.md` (badge, aviso de status e tabela de componentes)
+11. `pid2hmi/README.md` (tabela de apps)
+12. `pid2hmi/MODULES.md` (seção `apps/pid-desktop`)
+13. `docs/MANUAL_DE_UTILIZACAO.md` (título `# Manual de Utilização — PID2HMI (pid-desktop vX.Y.Z)`)
 
 ### Documentação de QA
 - Preservar os resultados históricos de versões anteriores em `docs/qa/TEST_RESULTS.md` e acrescentar nova seção com os comandos executados, contagens reais de testes e escopo não executado (`PIV-01..06`, `M10`, `VIS-07`).
@@ -80,10 +82,15 @@ Ao receber o push da tag `vX.Y.Z`, o workflow **Release on Tag (Tauri v2)** exec
 
 > **Republicação manual de tag existente:** caso precise reconstruir uma tag já publicada, execute *Actions → Release on Tag (Tauri v2) → Run workflow* informando a tag (ex.: `v0.13.0`).
 
-### Status de Assinatura Digital Authenticode (Windows)
-- **Releases públicas atuais (`release-on-tag.yml`):** os binários e instaladores Windows (`.exe`, `.msi`, `PID2HMI.exe` no ZIP portátil) são distribuídos **sem assinatura Authenticode pública** (sem certificado EV/OV ou Azure Trusted Signing configurado no CI), destinados à revisão de engenharia em ambientes controlados.
+### Status e Gancho de Assinatura Digital Authenticode (Windows)
+- **Gancho condicional no CI (`release-on-tag.yml`):** logo após o build Tauri v2 e **antes** do empacotamento do ZIP portátil e da geração de `SHA256SUMS.txt`, o step `Assinatura digital Authenticode condicional (P2H-R5)` verifica os segredos de repositório abaixo:
+  - `WINDOWS_SIGN_CERT_BASE64` *(obrigatório para assinar)*: certificado Authenticode PKCS#12 (`.pfx`) emitido por CA pública confiável, codificado em Base64.
+  - `WINDOWS_SIGN_CERT_PASSWORD` *(obrigatório para assinar)*: senha do arquivo `.pfx`.
+  - `WINDOWS_SIGN_TIMESTAMP_URL` *(opcional)*: servidor RFC 3161 de *timestamp* (padrão: `http://timestamp.digicert.com`).
+- **Quando os segredos estão configurados:** o workflow decodifica o `.pfx` em arquivo temporário dentro de `RUNNER_TEMP`, assina `PID2HMI.exe` (`pid-desktop.exe`), o instalador NSIS (`.exe`) e o instalador WiX (`.msi`) via `signtool.exe sign /fd SHA256 /tr <url> /td SHA256`, valida cada artefato com `signtool.exe verify /pa /v` e remove o `.pfx` em bloco `finally` antes de empacotar o `-portable.zip` e calcular `SHA256SUMS.txt`.
+- **Quando os segredos não estão configurados:** o workflow registra aviso explícito (`Unsigned build — Authenticode secrets not configured`), conclui a publicação sem interromper o pipeline e marca a nota de release como build não assinado para revisão de engenharia.
 - **Integridade verificável:** todo release inclui `SHA256SUMS.txt` validado no CI (`sha256sum -c`) e passa previamente por `cargo deny check`, `cargo audit` e `npm audit --audit-level=high`.
-- **Requisito para distribuição externa / produção:** antes de qualquer distribuição corporativa a terceiros, configure um certificado Authenticode emitido por CA pública confiável (ou Trusted Signing) em segredos protegidos do CI, com *timestamp* RFC 3161 (`/tr ... /td SHA256`). Nunca utilize certificados autoassinados em releases públicas.
+- **Política de segurança:** nunca utilize certificados autoassinados nos segredos de release público. Certificados de produção devem ser emitidos por CA pública confiável (EV/OV ou Azure Trusted Signing).
 
 ---
 

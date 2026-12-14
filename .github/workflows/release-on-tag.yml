@@ -105,6 +105,79 @@ jobs:
         working-directory: pid2hmi/apps/pid-desktop
         run: npx tauri build --bundles nsis,msi
 
+      - name: Assinatura digital Authenticode condicional (P2H-R5)
+        id: authenticode
+        shell: pwsh
+        working-directory: pid2hmi/apps/pid-desktop
+        env:
+          WINDOWS_SIGN_CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
+          WINDOWS_SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
+          WINDOWS_SIGN_TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGN_TIMESTAMP_URL }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_CERT_PASSWORD)) {
+            Write-Host "::warning::Unsigned build — Authenticode secrets not configured (WINDOWS_SIGN_CERT_BASE64 / WINDOWS_SIGN_CERT_PASSWORD)."
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "signed=false"
+            exit 0
+          }
+
+          $tsUrl = if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_TIMESTAMP_URL)) {
+            "http://timestamp.digicert.com"
+          } else {
+            $env:WINDOWS_SIGN_TIMESTAMP_URL.Trim()
+          }
+
+          $signtool = (Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName)
+          if (-not $signtool) {
+            $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $signtool = $cmd.Source }
+          }
+          if (-not $signtool) {
+            throw "signtool.exe não encontrado no runner Windows para assinatura Authenticode."
+          }
+
+          $targets = New-Object System.Collections.Generic.List[string]
+          foreach ($candidate in @("src-tauri/target/release/pid-desktop.exe", "src-tauri/target/release/PID2HMI.exe")) {
+            if (Test-Path -LiteralPath $candidate) {
+              $targets.Add((Resolve-Path -LiteralPath $candidate).Path)
+              break
+            }
+          }
+          foreach ($pattern in @("src-tauri/target/release/bundle/nsis/*.exe", "src-tauri/target/release/bundle/msi/*.msi")) {
+            Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue | ForEach-Object {
+              $targets.Add($_.FullName)
+            }
+          }
+          if ($targets.Count -eq 0) {
+            throw "Nenhum artefato Windows (.exe/.msi) encontrado para assinar."
+          }
+
+          $pfxPath = Join-Path $env:RUNNER_TEMP ("pid2hmi-authenticode-" + [guid]::NewGuid().ToString("N") + ".pfx")
+          try {
+            $pfxBytes = [System.Convert]::FromBase64String($env:WINDOWS_SIGN_CERT_BASE64.Trim())
+            [System.IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+
+            foreach ($artifact in $targets) {
+              Write-Host "Assinando Authenticode (SHA-256 + RFC 3161): $(Split-Path -Leaf $artifact)"
+              & $signtool sign /f $pfxPath /p $env:WINDOWS_SIGN_CERT_PASSWORD /fd SHA256 /tr $tsUrl /td SHA256 $artifact
+              if ($LASTEXITCODE -ne 0) {
+                throw "Falha ao assinar '$artifact' (signtool exit $LASTEXITCODE)."
+              }
+              & $signtool verify /pa /v $artifact
+              if ($LASTEXITCODE -ne 0) {
+                throw "Falha ao verificar assinatura Authenticode de '$artifact' (signtool exit $LASTEXITCODE)."
+              }
+            }
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "signed=true"
+          } finally {
+            if (Test-Path -LiteralPath $pfxPath) {
+              Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       - name: Empacotar portátil + SHA256SUMS
         shell: pwsh
         working-directory: pid2hmi/apps/pid-desktop
@@ -168,6 +241,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.target.outputs.tag }}
           SHA: ${{ steps.target.outputs.sha }}
+          AUTHENTICODE_SIGNED: ${{ steps.authenticode.outputs.signed }}
         run: |
           set -euo pipefail
           DIST="pid2hmi/apps/pid-desktop/dist-installers"
@@ -207,12 +281,18 @@ jobs:
           fi
           printf '\n### O que mudou em %s\n\n%s\n' "$TAG" "$BODY" >> notes.md
 
+          if [ "${AUTHENTICODE_SIGNED:-false}" = "true" ]; then
+            SIGN_NOTE="Binários \`windows-latest\` (\`x86_64-pc-windows-msvc\`) assinados digitalmente via Authenticode (SHA-256 + timestamp RFC 3161)."
+          else
+            SIGN_NOTE="Binários \`windows-latest\` (\`x86_64-pc-windows-msvc\`) sem assinatura digital corporativa (uso para revisão de engenharia)."
+          fi
+
           cat >> notes.md <<EOF
 
           ### Requisitos e origem
           - Windows 10 / 11 x64 (usa o Microsoft Edge WebView2 Runtime nativo do sistema operacional).
           - Build automático da tag \`${TAG}\` (commit \`${SHA}\`) no GitHub Actions.
-          - Binários \`windows-latest\` (\`x86_64-pc-windows-msvc\`) sem assinatura digital corporativa (uso para revisão de engenharia).
+          - ${SIGN_NOTE}
           EOF
 
           TITLE="PID2HMI ${TAG} — Tauri v2 + Instaladores Windows"

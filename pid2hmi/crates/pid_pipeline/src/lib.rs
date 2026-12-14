@@ -51,8 +51,8 @@ pub use scada_export::{
 pub use stage1_ingest::{ingest_pid_file, IngestConfig, IngestError, IngestResult, TileKind};
 pub use stage2_extract::{
     extract_from_ingest_with_vlm, extract_offline_from_ingest, reconcile_and_validate_models,
-    sanitize_error_text, sanitize_url_for_log, validate_vlm_endpoint, ExtractError,
-    ExtractionAudit, VlmConfig,
+    sanitize_error_text, sanitize_url_for_log, validate_resolved_ip, validate_vlm_endpoint,
+    ExtractError, ExtractionAudit, VlmConfig,
 };
 pub use stage3_layout::{
     compute_layout, compute_non_connecting_hops, detect_t_junction_dots, finalize_layout_plan,
@@ -67,7 +67,7 @@ pub use stage5_svg::{
 pub use stage6_export::{
     export_all_artifacts, parse_svg_tree, rasterize_4k_jpg, rasterize_4k_png,
     rasterize_pivision_3072_jpg, rasterize_pivision_3072_png, sanitize_stem, write_file_atomic,
-    ExportBundle, ExportError, DEFAULT_JPG_QUALITY, PNG_4K_HEIGHT, PNG_4K_WIDTH,
+    ExportBundle, ExportError, SvgTree, DEFAULT_JPG_QUALITY, PNG_4K_HEIGHT, PNG_4K_WIDTH,
     PNG_PIVISION_HEIGHT, PNG_PIVISION_WIDTH,
 };
 

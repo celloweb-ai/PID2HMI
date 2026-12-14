@@ -28,7 +28,7 @@ use preview::{PreviewData, SourceBackdrop, SourcePreviewPayload};
 use quality::QualityReport;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::Emitter;
 use tokio::sync::RwLock;
@@ -382,6 +382,61 @@ impl BackendState {
         Ok(())
     }
 
+    fn clear_session_inner(&mut self) {
+        self.project = Project::default();
+        self.previous_project = None;
+        self.source_backdrop = SourceBackdrop::default();
+        self.previous_backdrop = None;
+        self.pdf_diagnostics = None;
+        self.previous_pdf_diagnostics = None;
+        self.experion_model = None;
+        self.previous_experion_model = None;
+        self.last_source_path = None;
+        self.previous_source_path = None;
+        self.last_auto_assign = None;
+        self.has_unsaved_changes = false;
+        self.session_restored = false;
+        self.source_revision = self.source_revision.saturating_add(1);
+        if let Err(err) = domain::clear_session_at_path(&self.session_path) {
+            self.has_unsaved_changes = true;
+            self.log(format!(
+                "ATENÇÃO: falha ao remover arquivo de sessão anterior: {err}"
+            ));
+        }
+        self.log("Sessão reiniciada.");
+    }
+
+    fn apply_auto_assign_settings(
+        &mut self,
+        auto_assign_on_import: bool,
+        allow_isa_heuristic: bool,
+        auto_accept_resolved: bool,
+        expand_registry_multiple: bool,
+    ) {
+        self.auto_assign_on_import = auto_assign_on_import;
+        self.allow_isa_heuristic = allow_isa_heuristic;
+        self.auto_accept_resolved = auto_accept_resolved;
+        self.expand_registry_multiple = expand_registry_multiple;
+        let session = self.to_persisted_session();
+        if let Err(err) = domain::save_session_to_path(&self.session_path, &session) {
+            self.has_unsaved_changes = true;
+            self.log(format!(
+                "ATENÇÃO: falha ao salvar configurações da sessão: {err}"
+            ));
+        }
+    }
+
+    fn import_tag_database_json_and_persist(
+        &mut self,
+        raw: &str,
+    ) -> Result<(usize, usize, usize), String> {
+        let mut candidate = self.tag_db.clone();
+        let counts = merge_tag_database_json(&mut candidate, raw)?;
+        persist_tag_db(&candidate, &self.tag_db_path)?;
+        self.tag_db = candidate;
+        Ok(counts)
+    }
+
     fn log(&mut self, msg: impl Into<String>) {
         self.events.push(msg.into());
         if self.events.len() > 200 {
@@ -665,22 +720,7 @@ async fn save_session(state: tauri::State<'_, ManagedState>) -> Result<AppSnapsh
 #[tauri::command]
 async fn clear_session(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    s.project = Project::default();
-    s.previous_project = None;
-    s.source_backdrop = SourceBackdrop::default();
-    s.previous_backdrop = None;
-    s.pdf_diagnostics = None;
-    s.previous_pdf_diagnostics = None;
-    s.experion_model = None;
-    s.previous_experion_model = None;
-    s.last_source_path = None;
-    s.previous_source_path = None;
-    s.last_auto_assign = None;
-    s.has_unsaved_changes = false;
-    s.session_restored = false;
-    s.source_revision = s.source_revision.saturating_add(1);
-    let _ = domain::clear_session_at_path(&s.session_path);
-    s.log("Sessão reiniciada.");
+    s.clear_session_inner();
     Ok(s.snapshot())
 }
 
@@ -761,12 +801,12 @@ async fn set_auto_assign_settings(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    s.auto_assign_on_import = auto_assign_on_import;
-    s.allow_isa_heuristic = allow_isa_heuristic;
-    s.auto_accept_resolved = auto_accept_resolved;
-    s.expand_registry_multiple = expand_registry_multiple;
-    let session = s.to_persisted_session();
-    let _ = domain::save_session_to_path(&s.session_path, &session);
+    s.apply_auto_assign_settings(
+        auto_assign_on_import,
+        allow_isa_heuristic,
+        auto_accept_resolved,
+        expand_registry_multiple,
+    );
     Ok(s.snapshot())
 }
 
@@ -868,7 +908,7 @@ async fn import_xlsx_smart_inner(
             };
             let report = import_xlsx_bytes(&mut db, &bytes_clone, &file_name_clone, &options)
                 .map_err(|e| e.to_string())?;
-            let _ = save_database(&db, &db_path);
+            persist_tag_db(&db, &db_path)?;
             Ok::<_, String>((db, report))
         })
         .await
@@ -1194,8 +1234,7 @@ async fn import_json_smart_inner(
     // 3. Base de Tags (`pid_tags::TagDatabase`)
     if val.get("records").is_some() {
         let mut s = state.0.write().await;
-        let (inserted, updated, rejected) = merge_tag_database_json(&mut s.tag_db, &raw)?;
-        let _ = pid_tags::save_database(&s.tag_db, &s.tag_db_path);
+        let (inserted, updated, rejected) = s.import_tag_database_json_and_persist(&raw)?;
         s.log(format!(
             "Base de Tags JSON importada ({inserted} incluídos, {updated} atualizados, {rejected} rejeitados)."
         ));
@@ -2162,7 +2201,7 @@ async fn commit_xlsx_import(
         };
         let report =
             import_xlsx_bytes(&mut db, &bytes, &file_name, &options).map_err(|e| e.to_string())?;
-        let _ = save_database(&db, &db_path);
+        persist_tag_db(&db, &db_path)?;
         Ok::<_, String>((db, report))
     })
     .await
@@ -2197,6 +2236,36 @@ async fn commit_xlsx_import(
 async fn cancel_xlsx_import(state: tauri::State<'_, ManagedState>) -> Result<(), String> {
     state.0.write().await.pending_xlsx = None;
     Ok(())
+}
+
+fn persist_tag_db(db: &TagDatabase, db_path: &Path) -> Result<(), String> {
+    save_database(db, db_path).map_err(|e| format!("Falha ao salvar base de tags em disco: {e}"))
+}
+
+fn apply_upsert_and_persist(
+    db: &TagDatabase,
+    db_path: &Path,
+    original_tag: Option<&str>,
+    rec: TagRecord,
+) -> Result<TagDatabase, String> {
+    let mut candidate = db.clone();
+    if let Some(orig) = original_tag.filter(|o| *o != rec.tag) {
+        let _ = candidate.remove(orig);
+    }
+    candidate.upsert_validated(rec);
+    persist_tag_db(&candidate, db_path)?;
+    Ok(candidate)
+}
+
+fn apply_delete_and_persist(
+    db: &TagDatabase,
+    db_path: &Path,
+    tag: &str,
+) -> Result<TagDatabase, String> {
+    let mut candidate = db.clone();
+    candidate.remove(tag).map_err(|e| e.to_string())?;
+    persist_tag_db(&candidate, db_path)?;
+    Ok(candidate)
 }
 
 #[tauri::command]
@@ -2234,17 +2303,21 @@ async fn upsert_tag_record(
     rec.extra_columns = extra;
     validate_tag_record(&rec, &ValidationConfig::default()).map_err(|e| e.to_string())?;
 
-    let (db_clone, db_path) = {
-        let mut s = state.0.write().await;
-        if let Some(orig) = input.original_tag.filter(|o| o != &tag) {
-            let _ = s.tag_db.remove(&orig);
-        }
-        s.tag_db.upsert_validated(rec);
-        s.log(format!("Tag '{tag}' salvo na base de tags."));
+    let (db_snapshot, db_path) = {
+        let s = state.0.read().await;
         (s.tag_db.clone(), s.tag_db_path.clone())
     };
-    let _ = tokio::task::spawn_blocking(move || save_database(&db_clone, &db_path)).await;
-    Ok(state.0.read().await.snapshot())
+    let orig = input.original_tag.clone();
+    let updated_db = tokio::task::spawn_blocking(move || {
+        apply_upsert_and_persist(&db_snapshot, &db_path, orig.as_deref(), rec)
+    })
+    .await
+    .map_err(|e| format!("Falha na tarefa de persistência da base de tags: {e}"))??;
+
+    let mut s = state.0.write().await;
+    s.tag_db = updated_db;
+    s.log(format!("Tag '{tag}' salvo na base de tags."));
+    Ok(s.snapshot())
 }
 
 #[tauri::command]
@@ -2252,14 +2325,21 @@ async fn delete_tag_record(
     tag: String,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
-    let (db_clone, db_path) = {
-        let mut s = state.0.write().await;
-        s.tag_db.remove(&tag).map_err(|e| e.to_string())?;
-        s.log(format!("Tag '{tag}' removido da base de tags."));
+    let (db_snapshot, db_path) = {
+        let s = state.0.read().await;
         (s.tag_db.clone(), s.tag_db_path.clone())
     };
-    let _ = tokio::task::spawn_blocking(move || save_database(&db_clone, &db_path)).await;
-    Ok(state.0.read().await.snapshot())
+    let tag_clone = tag.clone();
+    let updated_db = tokio::task::spawn_blocking(move || {
+        apply_delete_and_persist(&db_snapshot, &db_path, &tag_clone)
+    })
+    .await
+    .map_err(|e| format!("Falha na tarefa de persistência da base de tags: {e}"))??;
+
+    let mut s = state.0.write().await;
+    s.tag_db = updated_db;
+    s.log(format!("Tag '{tag}' removido da base de tags."));
+    Ok(s.snapshot())
 }
 
 #[tauri::command]
@@ -2714,6 +2794,150 @@ mod template_tests {
             "expected >= 6 tags in pid_processo_modelo.dxf, got {}",
             proj.instruments.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod persistence_tests {
+    use super::*;
+
+    fn unique_occupied_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "pid2hmi_p2hr1_{label}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("create occupied test directory");
+        dir
+    }
+
+    fn test_backend_state(tag_db_path: PathBuf, session_path: PathBuf) -> BackendState {
+        BackendState {
+            project: Project::default(),
+            previous_project: None,
+            source_backdrop: SourceBackdrop::default(),
+            previous_backdrop: None,
+            pdf_diagnostics: None,
+            previous_pdf_diagnostics: None,
+            source_revision: 0,
+            last_auto_assign: None,
+            registry: Vec::new(),
+            catalog: Catalog::default(),
+            auto_assign_on_import: true,
+            allow_isa_heuristic: true,
+            auto_accept_resolved: true,
+            expand_registry_multiple: false,
+            tag_db: TagDatabase::new(),
+            tag_db_path,
+            session_path,
+            has_unsaved_changes: false,
+            session_restored: false,
+            pending_xlsx: None,
+            last_import_report: None,
+            experion_model: None,
+            previous_experion_model: None,
+            last_source_path: None,
+            previous_source_path: None,
+            events: Vec::new(),
+        }
+    }
+
+    fn sample_tag(tag: &str) -> TagRecord {
+        TagRecord::new(
+            tag.to_string(),
+            "Pressão de descarga",
+            "barg",
+            AlarmLimits::default(),
+            "test",
+            TagStatus::Active,
+        )
+    }
+
+    #[test]
+    fn tag_db_persistence_errors_are_propagated_not_silenced() {
+        let occupied = unique_occupied_dir("tag_db");
+        let mut db = TagDatabase::new();
+        db.upsert_validated(sample_tag("PI-101"));
+
+        // 1. Direct save helper (used by import_xlsx_smart_inner & commit_xlsx_import)
+        let err = persist_tag_db(&db, &occupied)
+            .expect_err("saving TagDatabase onto an existing directory must fail");
+        assert!(
+            err.contains("Falha ao salvar base de tags"),
+            "unexpected error: {err}"
+        );
+
+        // 2. Upsert helper must fail and leave original TagDatabase untouched
+        let err = apply_upsert_and_persist(&db, &occupied, None, sample_tag("TI-201"))
+            .expect_err("upsert must propagate persistence failure");
+        assert!(err.contains("Falha ao salvar base de tags"));
+        assert_eq!(db.len(), 1);
+        assert!(db.records.contains_key("PI-101"));
+
+        // 3. Delete helper must fail and leave original TagDatabase untouched
+        let err = apply_delete_and_persist(&db, &occupied, "PI-101")
+            .expect_err("delete must propagate persistence failure");
+        assert!(err.contains("Falha ao salvar base de tags"));
+        assert!(db.records.contains_key("PI-101"));
+
+        // 4. JSON smart import helper must fail and not mutate state.tag_db
+        let mut state = test_backend_state(occupied.clone(), occupied.join("session.json"));
+        let mut incoming = TagDatabase::new();
+        incoming.upsert_validated(sample_tag("FI-301"));
+        let raw_json = serde_json::to_string(&incoming).expect("serialize incoming TagDatabase");
+        let err = state
+            .import_tag_database_json_and_persist(&raw_json)
+            .expect_err("JSON tag DB import must propagate persistence failure");
+        assert!(err.contains("Falha ao salvar base de tags"));
+        assert!(
+            state.tag_db.is_empty(),
+            "in-memory tag_db must remain unmodified when disk write fails"
+        );
+
+        let _ = std::fs::remove_dir_all(&occupied);
+    }
+
+    #[test]
+    fn session_persistence_errors_log_warning_and_keep_unsaved_flag() {
+        let occupied = unique_occupied_dir("session");
+        let mut state = test_backend_state(occupied.join("tags_db.json"), occupied.clone());
+
+        // 1. set_auto_assign_settings against occupied directory logs warning & sets unsaved flag
+        state.apply_auto_assign_settings(false, true, false, true);
+        assert!(
+            state.has_unsaved_changes,
+            "has_unsaved_changes must be true when session save fails"
+        );
+        assert!(
+            state
+                .events
+                .iter()
+                .any(|e| e.contains("ATENÇÃO") && e.contains("configurações da sessão")),
+            "expected explicit warning in state.events, got: {:?}",
+            state.events
+        );
+
+        // 2. clear_session against occupied directory logs warning & sets unsaved flag
+        state.events.clear();
+        state.has_unsaved_changes = false;
+        state.clear_session_inner();
+        assert!(
+            state.has_unsaved_changes,
+            "has_unsaved_changes must remain true when clearing session file fails"
+        );
+        assert!(
+            state
+                .events
+                .iter()
+                .any(|e| e.contains("ATENÇÃO") && e.contains("remover arquivo de sessão")),
+            "expected explicit warning in state.events, got: {:?}",
+            state.events
+        );
+
+        let _ = std::fs::remove_dir_all(&occupied);
     }
 }
 

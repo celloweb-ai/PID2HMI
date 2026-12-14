@@ -127,7 +127,7 @@ export function StepperHeader({
                 style={{ color: "var(--hmi-teal)" }}
                 className="neu-badge font-mono-tech px-2 py-0.5 text-[10px] font-bold"
               >
-                v0.15.5
+                v0.15.6
               </span>
             </div>
             <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[11.5px] font-medium">

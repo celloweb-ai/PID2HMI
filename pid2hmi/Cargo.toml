@@ -1,8 +1,8 @@
-# Política de versionamento (P2H-B5):
-# - `apps/pid-desktop` (`pid-desktop`): segue a versão de release do aplicativo (tag `vX.Y.Z`, ex.: `0.15.4`).
-# - `crates/pid-cli`: segue o ciclo próprio de interface CLI (`0.2.x`).
-# - Demais crates internos (`pid-*`, `pid_pipeline`): mantêm `0.1.0` como APIs internas do workspace
-#   (não publicados no crates.io), evitando churn desnecessário em lockfiles a cada release desktop.
+# Política de versionamento (P2H-R3 — Opção A):
+# - Versão unificada do monorepo definida em `[workspace.package].version` (ex.: `0.15.6`),
+#   herdada por todos os crates internos (`crates/pid-*`, `crates/pid_pipeline`) via
+#   `version.workspace = true`, em sincronia com `apps/pid-desktop` e a tag de release `vX.Y.Z`.
+# - Todos os crates internos mantêm `publish = false` (não publicados no crates.io).
 [workspace]
 resolver = "2"
 members = [
@@ -20,6 +20,9 @@ members = [
   "crates/pid_pipeline",
   "crates/pid-cli",
 ]
+
+[workspace.package]
+version = "0.15.6"
 
 [workspace.dependencies]
 anyhow = "1"

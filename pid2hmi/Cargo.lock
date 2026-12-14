@@ -2945,7 +2945,7 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "pid-assoc"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "pid-geom",
  "pid-isa",
@@ -2958,7 +2958,7 @@ dependencies = [
 
 [[package]]
 name = "pid-cli"
-version = "0.2.0"
+version = "0.15.6"
 dependencies = [
  "anyhow",
  "clap",
@@ -2973,7 +2973,7 @@ dependencies = [
 
 [[package]]
 name = "pid-dxf"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "acadrust",
  "kurbo",
@@ -2982,14 +2982,14 @@ dependencies = [
 
 [[package]]
 name = "pid-geom"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "rstar 0.14.0",
 ]
 
 [[package]]
 name = "pid-graph"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "geo",
  "petgraph",
@@ -2998,7 +2998,7 @@ dependencies = [
 
 [[package]]
 name = "pid-isa"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "regex",
  "serde",
@@ -3007,7 +3007,7 @@ dependencies = [
 
 [[package]]
 name = "pid-model"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "pid-isa",
  "serde",
@@ -3016,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "pid-ocr"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "anyhow",
  "oar-ocr",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "pid-pdf"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "pdfium-render",
  "thiserror",
@@ -3034,14 +3034,14 @@ dependencies = [
 
 [[package]]
 name = "pid-report"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "pid-model",
 ]
 
 [[package]]
 name = "pid-symbols"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "pid-isa",
  "serde",
@@ -3050,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "pid-tags"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "calamine",
  "chrono",
@@ -3064,7 +3064,7 @@ dependencies = [
 
 [[package]]
 name = "pid_pipeline"
-version = "0.1.0"
+version = "0.15.6"
 dependencies = [
  "base64 0.22.1",
  "image",

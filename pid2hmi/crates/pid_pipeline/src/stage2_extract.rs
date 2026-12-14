@@ -8,10 +8,13 @@ use crate::ir::{
 };
 use crate::stage1_ingest::{IngestResult, RenderedTile, TileKind, VectorMetadataHints};
 use base64::Engine;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::task::JoinSet;
@@ -114,31 +117,38 @@ pub struct ExtractionAudit {
 }
 
 /// Checks whether an IPv6 address is IPv4-mapped (`::ffff:a.b.c.d`) and extracts the IPv4 address.
-fn ipv6_to_mapped_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+fn ipv6_to_mapped_v4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
     let seg = v6.segments();
     if seg[0..5] == [0, 0, 0, 0, 0] && seg[5] == 0xffff {
         let oct = v6.octets();
-        Some(std::net::Ipv4Addr::new(oct[12], oct[13], oct[14], oct[15]))
+        Some(Ipv4Addr::new(oct[12], oct[13], oct[14], oct[15]))
     } else {
         None
     }
 }
 
-fn reject_disallowed_ipv4(v4: std::net::Ipv4Addr) -> Result<(), ExtractError> {
+fn validate_resolved_ipv4(v4: Ipv4Addr, allow_loopback: bool) -> Result<(), ExtractError> {
     if v4.is_loopback() {
-        return Ok(());
+        if allow_loopback {
+            return Ok(());
+        }
+        return Err(ExtractError::EndpointPolicy(
+            "resolução para endereço loopback (127.0.0.0/8) bloqueada para endpoint remoto"
+                .to_string(),
+        ));
     }
     if v4.is_link_local() {
         return Err(ExtractError::EndpointPolicy(
-            "acesso a endereço link-local / metadados de nuvem bloqueado".to_string(),
+            "acesso a endereço link-local / metadados de nuvem (169.254.0.0/16) bloqueado"
+                .to_string(),
         ));
     }
-    if v4.is_unspecified() || v4.is_broadcast() || v4.is_multicast() {
+    let oct = v4.octets();
+    if v4.is_unspecified() || v4.is_broadcast() || v4.is_multicast() || oct[0] == 0 {
         return Err(ExtractError::EndpointPolicy(
             "endereço IP reservado (unspecified/broadcast/multicast) bloqueado".to_string(),
         ));
     }
-    let oct = v4.octets();
     let is_cgnat = oct[0] == 100 && (oct[1] & 0xc0) == 64;
     if v4.is_private() || is_cgnat {
         return Err(ExtractError::EndpointPolicy(
@@ -148,15 +158,115 @@ fn reject_disallowed_ipv4(v4: std::net::Ipv4Addr) -> Result<(), ExtractError> {
     Ok(())
 }
 
-/// Validates a VLM endpoint URL against transport and SSRF guardrails:
-/// - Parses strictly via `reqwest::Url::parse`.
-/// - Must use `https://` for remote endpoints (`http://` allowed exclusively for literal loopback
-///   `localhost`, `127.0.0.1`, or `::1`).
-/// - Rejects embedded credentials (`user:pass@host`).
-/// - Rejects cloud metadata hosts (`169.254.169.254`, `metadata.google.internal`, `metadata.goog`),
-///   link-local (`169.254.0.0/16`, `fe80::/10`), unspecified (`0.0.0.0`, `::`), multicast, broadcast,
-///   IPv4-mapped IPv6 (`::ffff:...`), RFC 1918 private ranges, and IPv6 ULA (`fc00::/7`).
-pub fn validate_vlm_endpoint(endpoint_url: &str) -> Result<(), ExtractError> {
+/// Validates a single literal or DNS-resolved [`IpAddr`] against SSRF / DNS-rebinding guardrails.
+///
+/// Rejects:
+/// - Cloud metadata / link-local (`169.254.0.0/16`, `fe80::/10`)
+/// - RFC 1918 private (`10/8`, `172.16/12`, `192.168/16`) and CGNAT (`100.64/10`)
+/// - Unspecified (`0.0.0.0`, `0.0.0.0/8`, `::`), multicast, broadcast
+/// - IPv6 ULA (`fc00::/7`) and IPv4-mapped IPv6 (`::ffff:0:0/96`)
+/// - Loopback (`127.0.0.0/8`, `::1`) unless `allow_loopback` is explicitly `true`
+///   (authorized only when the original endpoint host is literal `localhost`, `127.0.0.1`, or `::1`).
+pub fn validate_resolved_ip(ip: IpAddr, allow_loopback: bool) -> Result<(), ExtractError> {
+    match ip {
+        IpAddr::V4(v4) => validate_resolved_ipv4(v4, allow_loopback),
+        IpAddr::V6(v6) => {
+            if ipv6_to_mapped_v4(v6).is_some() {
+                return Err(ExtractError::EndpointPolicy(
+                    "endereço IPv6 IPv4-mapped (::ffff:...) bloqueado para endpoint VLM"
+                        .to_string(),
+                ));
+            }
+            if v6.is_loopback() {
+                if allow_loopback {
+                    return Ok(());
+                }
+                return Err(ExtractError::EndpointPolicy(
+                    "resolução para endereço IPv6 loopback (::1) bloqueada para endpoint remoto"
+                        .to_string(),
+                ));
+            }
+            let seg0 = v6.segments()[0];
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            let is_ula = (seg0 & 0xfe00) == 0xfc00;
+            if v6.is_unspecified() || v6.is_multicast() || is_link_local || is_ula {
+                return Err(ExtractError::EndpointPolicy(
+                    "endereço IPv6 reservado/link-local/privado bloqueado para endpoint VLM"
+                        .to_string(),
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Validates every [`SocketAddr`] returned by DNS resolution so mixed/rebound records cannot
+/// slip a private, link-local, metadata, or unauthorized loopback IP into the HTTP transport.
+fn validate_resolved_addrs(
+    addrs: impl IntoIterator<Item = SocketAddr>,
+    allow_loopback: bool,
+) -> Result<Vec<SocketAddr>, ExtractError> {
+    let mut validated = Vec::new();
+    for addr in addrs {
+        validate_resolved_ip(addr.ip(), allow_loopback)?;
+        validated.push(addr);
+    }
+    if validated.is_empty() {
+        return Err(ExtractError::EndpointPolicy(
+            "resolução DNS não retornou nenhum endereço IP válido".to_string(),
+        ));
+    }
+    Ok(validated)
+}
+
+type DnsLookupFn = dyn Fn(&str) -> Result<Vec<SocketAddr>, std::io::Error> + Send + Sync + 'static;
+
+/// Custom `reqwest::dns::Resolve` that resolves the host, validates **all** returned IPs via
+/// [`validate_resolved_ip`], and hands only the validated `SocketAddr`s directly to `reqwest`
+/// (pinning the connection address and preventing DNS rebinding).
+struct SafeVlmDnsResolver {
+    allow_loopback: bool,
+    lookup: Arc<DnsLookupFn>,
+}
+
+impl SafeVlmDnsResolver {
+    fn system(allow_loopback: bool) -> Self {
+        Self {
+            allow_loopback,
+            lookup: Arc::new(|host: &str| Ok((host, 0u16).to_socket_addrs()?.collect())),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_lookup<F>(allow_loopback: bool, lookup: F) -> Self
+    where
+        F: Fn(&str) -> Result<Vec<SocketAddr>, std::io::Error> + Send + Sync + 'static,
+    {
+        Self {
+            allow_loopback,
+            lookup: Arc::new(lookup),
+        }
+    }
+}
+
+impl Resolve for SafeVlmDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        let allow_loopback = self.allow_loopback;
+        let lookup = Arc::clone(&self.lookup);
+        Box::pin(async move {
+            let raw_addrs = tokio::task::spawn_blocking(move || (lookup)(&host))
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?;
+            let validated = validate_resolved_addrs(raw_addrs, allow_loopback)
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?;
+            Ok(Box::new(validated.into_iter()) as Addrs)
+        })
+    }
+}
+
+fn validate_vlm_endpoint_details(endpoint_url: &str) -> Result<bool, ExtractError> {
     let trimmed = endpoint_url.trim();
     if trimmed.is_empty() {
         return Err(ExtractError::EndpointPolicy(
@@ -206,35 +316,13 @@ pub fn validate_vlm_endpoint(endpoint_url: &str) -> Result<(), ExtractError> {
         ));
     }
 
-    if let Ok(ip) = host_clean.parse::<std::net::IpAddr>() {
-        match ip {
-            std::net::IpAddr::V4(v4) => reject_disallowed_ipv4(v4)?,
-            std::net::IpAddr::V6(v6) => {
-                if let Some(mapped_v4) = ipv6_to_mapped_v4(v6) {
-                    reject_disallowed_ipv4(mapped_v4)?;
-                    if !is_https {
-                        return Err(ExtractError::EndpointPolicy(
-                            "http:// permitido apenas para loopback literal (localhost/127.0.0.1/::1)"
-                                .to_string(),
-                        ));
-                    }
-                } else if !v6.is_loopback() {
-                    let seg0 = v6.segments()[0];
-                    let is_link_local = (seg0 & 0xffc0) == 0xfe80;
-                    let is_ula = (seg0 & 0xfe00) == 0xfc00;
-                    if v6.is_unspecified() || v6.is_multicast() || is_link_local || is_ula {
-                        return Err(ExtractError::EndpointPolicy(
-                            "endereço IPv6 reservado/link-local/privado bloqueado para endpoint VLM"
-                                .to_string(),
-                        ));
-                    }
-                }
-            }
-        }
-    }
-
     let is_literal_loopback =
         host_clean == "localhost" || host_clean == "127.0.0.1" || host_clean == "::1";
+
+    if let Ok(ip) = host_clean.parse::<IpAddr>() {
+        validate_resolved_ip(ip, is_literal_loopback)?;
+    }
+
     if !is_https && !is_literal_loopback {
         return Err(ExtractError::EndpointPolicy(
             "endpoint remoto exige HTTPS (http:// permitido apenas para localhost/127.0.0.1/::1)"
@@ -242,7 +330,21 @@ pub fn validate_vlm_endpoint(endpoint_url: &str) -> Result<(), ExtractError> {
         ));
     }
 
-    Ok(())
+    Ok(is_literal_loopback)
+}
+
+/// Validates a VLM endpoint URL against transport and SSRF guardrails:
+/// - Parses strictly via `reqwest::Url::parse`.
+/// - Must use `https://` for remote endpoints (`http://` allowed exclusively for literal loopback
+///   `localhost`, `127.0.0.1`, or `::1`).
+/// - Rejects embedded credentials (`user:pass@host`).
+/// - Rejects cloud metadata hosts (`169.254.169.254`, `metadata.google.internal`, `metadata.goog`),
+///   link-local (`169.254.0.0/16`, `fe80::/10`), unspecified (`0.0.0.0`, `::`), multicast, broadcast,
+///   IPv4-mapped IPv6 (`::ffff:...`), RFC 1918 private ranges, and IPv6 ULA (`fc00::/7`).
+/// - At connection time, [`SafeVlmDnsResolver`] additionally validates every DNS-resolved IP via
+///   [`validate_resolved_ip`] and pins the validated address(es) to prevent DNS rebinding.
+pub fn validate_vlm_endpoint(endpoint_url: &str) -> Result<(), ExtractError> {
+    validate_vlm_endpoint_details(endpoint_url).map(|_| ())
 }
 
 /// Strips query strings and credentials from a URL for safe logging.
@@ -446,6 +548,9 @@ async fn extract_single_tile(
                 )));
             }
             Err(e) => {
+                if let Some(policy_msg) = extract_endpoint_policy_from_error(&e) {
+                    return Err(ExtractError::EndpointPolicy(policy_msg));
+                }
                 if attempt < max_retries && (e.is_timeout() || e.is_connect() || e.is_request()) {
                     let delay = compute_retry_delay(attempt, cfg.initial_backoff_ms, None);
                     tokio::time::sleep(delay).await;
@@ -496,14 +601,41 @@ fn strip_markdown_fences(s: &str) -> &str {
     }
 }
 
-/// Builds the hardened VLM HTTP client with redirects disabled to prevent 3xx SSRF bypasses.
+fn extract_endpoint_policy_from_error(err: &dyn std::error::Error) -> Option<String> {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = err.source();
+    while let Some(src) = cur {
+        if let Some(ExtractError::EndpointPolicy(msg)) = src.downcast_ref::<ExtractError>() {
+            return Some(msg.clone());
+        }
+        cur = src.source();
+    }
+    None
+}
+
+/// Builds the hardened VLM HTTP client with redirects disabled (anti-3xx SSRF) and a custom
+/// post-DNS-resolution IP validator (`SafeVlmDnsResolver`) that pins validated addresses to
+/// prevent DNS-rebinding and hostname-based SSRF.
 fn build_vlm_http_client(
     timeout_secs: u64,
     api_key: &str,
+    allow_loopback: bool,
+) -> Result<reqwest::Client, ExtractError> {
+    build_vlm_http_client_with_resolver(
+        timeout_secs,
+        api_key,
+        Arc::new(SafeVlmDnsResolver::system(allow_loopback)),
+    )
+}
+
+fn build_vlm_http_client_with_resolver<R: Resolve + 'static>(
+    timeout_secs: u64,
+    api_key: &str,
+    resolver: Arc<R>,
 ) -> Result<reqwest::Client, ExtractError> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs.max(5)))
         .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(resolver)
         .build()
         .map_err(|e| ExtractError::Http(sanitize_error_text(&e.to_string(), api_key)))
 }
@@ -519,7 +651,7 @@ pub async fn extract_from_ingest_with_vlm(
         return Ok(extract_offline_from_ingest(ingest, fallback_title));
     }
 
-    validate_vlm_endpoint(&cfg.endpoint_url)?;
+    let allow_loopback = validate_vlm_endpoint_details(&cfg.endpoint_url)?;
 
     if ingest.tiles.is_empty() {
         let (mut model, mut audit) = extract_offline_from_ingest(ingest, fallback_title);
@@ -534,7 +666,7 @@ pub async fn extract_from_ingest_with_vlm(
         return Ok((model, audit));
     }
 
-    let client = build_vlm_http_client(cfg.timeout_secs, &cfg.api_key)?;
+    let client = build_vlm_http_client(cfg.timeout_secs, &cfg.api_key, allow_loopback)?;
 
     let hints_summary = format!(
         "doc={:?}, rev={:?}, module={:?}, sample_tags={:?}",
@@ -1311,5 +1443,114 @@ mod ssrf_tests {
             "API key must never leak in error message"
         );
         let _ = server.join();
+    }
+
+    #[test]
+    fn validate_resolved_ip_enforces_ssrf_policy_for_ipv4_ipv6_and_loopback() {
+        // Public IPs allowed
+        assert!(validate_resolved_ip("8.8.8.8".parse().unwrap(), false).is_ok());
+        assert!(validate_resolved_ip("2606:4700:4700::1111".parse().unwrap(), false).is_ok());
+
+        // Loopback allowed ONLY when explicitly authorized (literal loopback host)
+        assert!(validate_resolved_ip("127.0.0.1".parse().unwrap(), true).is_ok());
+        assert!(validate_resolved_ip("::1".parse().unwrap(), true).is_ok());
+        assert!(validate_resolved_ip("127.0.0.1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("127.0.0.2".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("::1".parse().unwrap(), false).is_err());
+
+        // Cloud metadata & link-local (IPv4 & IPv6)
+        assert!(validate_resolved_ip("169.254.169.254".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("169.254.169.254".parse().unwrap(), true).is_err());
+        assert!(validate_resolved_ip("169.254.0.1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("fe80::1".parse().unwrap(), false).is_err());
+
+        // RFC 1918 private, CGNAT, ULA
+        assert!(validate_resolved_ip("10.0.0.1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("172.16.0.1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("192.168.1.1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("100.64.0.1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("fc00::1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("fd12:3456::1".parse().unwrap(), false).is_err());
+
+        // Unspecified, multicast, broadcast
+        assert!(validate_resolved_ip("0.0.0.0".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("0.1.2.3".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("::".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("224.0.0.1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("255.255.255.255".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("ff02::1".parse().unwrap(), false).is_err());
+
+        // IPv4-mapped IPv6 always blocked (even when allow_loopback is true)
+        assert!(validate_resolved_ip("::ffff:169.254.169.254".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("::ffff:10.0.0.1".parse().unwrap(), false).is_err());
+        assert!(validate_resolved_ip("::ffff:127.0.0.1".parse().unwrap(), true).is_err());
+        assert!(validate_resolved_ip("::ffff:8.8.8.8".parse().unwrap(), false).is_err());
+
+        // Mixed DNS answer list must fail if ANY address is disallowed
+        let mixed = vec![
+            SocketAddr::new("8.8.8.8".parse().unwrap(), 443),
+            SocketAddr::new("169.254.169.254".parse().unwrap(), 443),
+        ];
+        assert!(validate_resolved_addrs(mixed, false).is_err());
+        assert!(validate_resolved_addrs(Vec::<SocketAddr>::new(), false).is_err());
+    }
+
+    #[tokio::test]
+    async fn custom_dns_resolver_blocks_rebound_metadata_and_private_ips_before_http_connect() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Start a local TCP listener to prove a malicious DNS answer pointing to loopback is
+        // blocked BEFORE any TCP connection is ever accepted.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback trap");
+        let trap_port = listener.local_addr().unwrap().port();
+        listener
+            .set_nonblocking(true)
+            .expect("set trap listener nonblocking");
+        let accepted = Arc::new(AtomicBool::new(false));
+
+        // 1. Remote hostname resolving to cloud metadata 169.254.169.254
+        let meta_resolver = Arc::new(SafeVlmDnsResolver::with_lookup(false, |_| {
+            Ok(vec![SocketAddr::new("169.254.169.254".parse().unwrap(), 0)])
+        }));
+        let meta_client = build_vlm_http_client_with_resolver(5, "sk-test", meta_resolver)
+            .expect("build client with metadata resolver");
+        let err = meta_client
+            .post("https://169.254.169.254.nip.io/v1/chat/completions")
+            .send()
+            .await
+            .expect_err("metadata DNS resolution must be blocked");
+        let policy_msg = extract_endpoint_policy_from_error(&err)
+            .expect("underlying error must be ExtractError::EndpointPolicy");
+        assert!(
+            policy_msg.contains("169.254.0.0/16") || policy_msg.contains("link-local"),
+            "unexpected policy message: {policy_msg}"
+        );
+
+        // 2. Remote hostname resolving to unauthorized loopback (DNS rebinding to 127.0.0.1)
+        let loopback_resolver = Arc::new(SafeVlmDnsResolver::with_lookup(false, |_| {
+            Ok(vec![SocketAddr::new("127.0.0.1".parse().unwrap(), 0)])
+        }));
+        let loopback_client = build_vlm_http_client_with_resolver(5, "sk-test", loopback_resolver)
+            .expect("build client with loopback resolver");
+        let err = loopback_client
+            .post(format!(
+                "http://rebind.attacker.example:{trap_port}/v1/chat/completions"
+            ))
+            .send()
+            .await
+            .expect_err("remote hostname resolving to loopback must be blocked");
+        let policy_msg = extract_endpoint_policy_from_error(&err)
+            .expect("loopback rebind must fail with ExtractError::EndpointPolicy");
+        assert!(
+            policy_msg.contains("loopback"),
+            "unexpected loopback policy message: {policy_msg}"
+        );
+        if listener.accept().is_ok() {
+            accepted.store(true, Ordering::SeqCst);
+        }
+        assert!(
+            !accepted.load(Ordering::SeqCst),
+            "TCP connection must never reach the target socket when DNS validation blocks it"
+        );
     }
 }

@@ -71,12 +71,26 @@ enum Commands {
     },
 }
 
+fn ensure_svg_tree<'a>(
+    cache: &'a mut Option<pid_pipeline::SvgTree>,
+    svg: &str,
+) -> Result<&'a pid_pipeline::SvgTree> {
+    if cache.is_none() {
+        let tree = pid_pipeline::parse_svg_tree(svg)?;
+        return Ok(cache.insert(tree));
+    }
+    cache
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Falha interna ao acessar cache de árvore SVG"))
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Commands::Parse { input, output } => {
             let (modelo, ignoradas) = carregar_modelo(&input)?;
-            std::fs::write(&output, serde_json::to_string_pretty(&modelo)?)?;
+            let json = serde_json::to_string_pretty(&modelo)?;
+            pid_pipeline::write_file_atomic(Path::new(&output), json.as_bytes())?;
             println!(
                 "Parse: {} -> {} ({} instrumentos, {} duplicadas ignoradas)",
                 input,
@@ -113,17 +127,15 @@ fn main() -> Result<()> {
                         pid_report::csv_escape(&dec)
                     ));
                 }
-                std::fs::write(&output, csv)?;
+                pid_pipeline::write_file_atomic(Path::new(&output), csv.as_bytes())?;
             } else {
-                std::fs::write(
-                    &output,
-                    format!(
-                        "total_tags={} mapped_tags={} coverage={:.2}%\n",
-                        total,
-                        mapped,
-                        report.coverage_percent()
-                    ),
-                )?;
+                let txt = format!(
+                    "total_tags={} mapped_tags={} coverage={:.2}%\n",
+                    total,
+                    mapped,
+                    report.coverage_percent()
+                );
+                pid_pipeline::write_file_atomic(Path::new(&output), txt.as_bytes())?;
             }
             println!(
                 "Report: {} -> {} (coverage: {:.2}%)",
@@ -250,13 +262,7 @@ fn main() -> Result<()> {
                 write(svg_path, rendered.svg.as_bytes())?;
             }
             if let Some(ref png_path) = export_png {
-                let tree = match cached_tree.as_ref() {
-                    Some(t) => t,
-                    None => {
-                        cached_tree = Some(pid_pipeline::parse_svg_tree(&rendered.svg)?);
-                        cached_tree.as_ref().unwrap()
-                    }
-                };
+                let tree = ensure_svg_tree(&mut cached_tree, &rendered.svg)?;
                 let lower = png_path.to_ascii_lowercase();
                 let bytes = if lower.contains("3072") || lower.contains("pivision") {
                     pid_pipeline::rasterize_pivision_3072_png(tree)?
@@ -266,13 +272,7 @@ fn main() -> Result<()> {
                 write(png_path, &bytes)?;
             }
             if let Some(ref jpg_path) = export_jpg {
-                let tree = match cached_tree.as_ref() {
-                    Some(t) => t,
-                    None => {
-                        cached_tree = Some(pid_pipeline::parse_svg_tree(&rendered.svg)?);
-                        cached_tree.as_ref().unwrap()
-                    }
-                };
+                let tree = ensure_svg_tree(&mut cached_tree, &rendered.svg)?;
                 let lower = jpg_path.to_ascii_lowercase();
                 let bytes = if lower.contains("3072") || lower.contains("pivision") {
                     pid_pipeline::rasterize_pivision_3072_jpg(tree)?
