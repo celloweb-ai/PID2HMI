@@ -81,3 +81,21 @@ Conforme a **Regra 5**, estes crates **não** foram removidos nesta entrega porq
    - **Biblioteca externa `pdfium.dll` / `libpdfium.so`:** sem `PID2HMI_PDFIUM_SHA256` definido, o carregamento dinâmico não valida assinatura digital da DLL externa fornecida pelo operador.
    - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `NÃO EXECUTADO` neste ambiente automatizado.
    - **Avisos `unmaintained` / `unsound` transitivos no `cargo-audit`:** `cargo-audit` reportou 0 vulnerabilidades de segurança em ambos os lockfiles; permanecem avisos informativos de crates transitivos upstream (ex.: `chrono`, `ttf-parser`, `zbus`/`zvariant`, `heapless` via ecossistema Tauri/PDFium) monitorados periodicamente.
+
+---
+
+## 8. Fechamento dos Resíduos da Auditoria & Melhorias HMI/OCR `v0.15.6` (`fix/audit-residuals-v0.15.6`)
+
+1. **Itens residuais encerrados (`P2H-R1` a `P2H-R5`):**
+   - **`P2H-R1` (Persistência sem descarte silencioso):** todas as gravações de `TagDatabase` (`upsert_tag_record`, `delete_tag_record`, `import_xlsx_smart_inner`, `commit_xlsx_import`, `import_json_smart_inner`) propagam falhas de I/O ao usuário sem mutar o estado em memória antes do sucesso em disco; `clear_session` e `set_auto_assign_settings` registram avisos explícitos no log e mantêm `has_unsaved_changes = true` em falha de disco.
+   - **`P2H-R2` (Anti-SSRF pós-resolução DNS no VLM):** `SafeVlmDnsResolver` resolve e valida todos os `SocketAddr` com `validate_resolved_ip` antes da conexão HTTP, bloqueando DNS rebinding para metadata (`169.254.0.0/16`), RFC 1918, CGNAT, link-local, ULA, multicast, unspecified, IPv4-mapped IPv6 e loopback não autorizado.
+   - **`P2H-R3` (Versionamento unificado):** todos os 13 crates do workspace `pid2hmi` herdam `version.workspace = true` (`0.15.6`) sincronizado com `pid-desktop` e `docs/RELEASE_PROCEDURE.md`.
+   - **`P2H-R4` (Zero `.unwrap()` em produção + escrita atômica na CLI):** `pid-cli` utiliza `ensure_svg_tree` e `pid_pipeline::write_file_atomic`, zerando `.unwrap()` em código Rust de produção em todo o monorepo.
+   - **`P2H-R5` (Gancho condicional Authenticode):** `release-on-tag.yml` assina binários e instaladores Windows com `signtool.exe` (SHA-256 + carimbo RFC 3161) antes do `SHA256SUMS.txt` quando `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD` estão configurados, emitindo aviso explícito e prosseguindo sem falha quando ausentes.
+2. **Melhorias de fidelidade HMI / OCR incorporadas na `v0.15.6`:**
+   - Remoção automática de frases genéricas (`TITLE:`, `PIPING AND INSTRUMENTATION DIAGRAM`, `DIAGRAMA DE TUBULAÇÃO E INSTRUMENTAÇÃO`) do título exibido; preservação de conexões instrumento → linha após confirmação de topologia e OCR; supressão de duplicação do tag no rodapé dos cartões; posicionamento da legenda de PSV (`SET PEND.` / setpoint) livre da linha de flare; e extração espacial de alarmes `L`/`LL`/`H`/`HH` e sugestões `PSD`/`ESD`/`F&G` do desenho PDF/OCR com confirmação manual explícita (`SEG-P01` preservado).
+3. **Limitações remanescentes:**
+   - **Segredos de certificado Authenticode:** enquanto `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD` não forem configurados nos Secrets do GitHub, os artefatos publicados continuarão não assinados (com aviso explícito no log do workflow).
+   - **Confirmação humana obrigatória para `PSD`/`ESD`/`F&G` (`SEG-P01`):** por requisito estrito de segurança de processo, chamadas `PSD`/`ESD`/`F&G` detectadas automaticamente no desenho PDF/OCR entram como `SuggestedPending` e só renderizam badges estáticos e linhas de intertravamento após confirmação explícita do revisor (**Confirmar PSD/ESD** na Revisão, Prévia ou Exportação).
+   - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `NÃO EXECUTADO` no pipeline automatizado.
+

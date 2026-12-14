@@ -314,9 +314,44 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `não executado`, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
 - **Teste interativo de CSP em janela WebView2 Windows ao vivo:** a política CSP foi ativada em `tauri.conf.json` com diretivas compatíveis com Vite, Tailwind, worker local de `pdfjs-dist` (`worker-src 'self' blob:`), `wasm-unsafe-eval`, `data:`/`blob:` e `ipc:`; recomenda-se conferência visual rápida na abertura do binário Windows gerado.
 
+---
 
+## 11. Fechamento Residual da Auditoria & Correções Visuais/OCR `v0.15.6` (`P2H-R1..R5`)
 
+- **Commit base:** `3f768a7` (`v0.15.5`)
+- **Branch de execução:** `fix/audit-residuals-v0.15.6` (código verificado em `73f0243bc3578f98d79e4a40271f885469e49a70`)
+- **Escopo:**
+  - **Itens residuais da auditoria (`P2H-R1..R5`):**
+    - `P2H-R1` (Média): eliminação das 7 ocorrências de `let _ =` em persistência de base de tags e sessão em `pid2hmi/apps/pid-desktop/src-tauri/src/lib.rs`, propagando falhas de gravação em `tags_db.json` e registrando aviso explícito + `has_unsaved_changes = true` em falhas de sessão (`persistence_tests::*`).
+    - `P2H-R2` (Média): extração de `validate_resolved_ip` e implementação de `SafeVlmDnsResolver` (`reqwest::dns::Resolve`) em `pid2hmi/crates/pid_pipeline/src/stage2_extract.rs`, validando todos os `SocketAddr` pós-DNS e fixando o IP validado contra DNS rebinding / metadata / RFC 1918 / link-local / ULA / IPv4-mapped IPv6.
+    - `P2H-R3` (Baixa): adoção da Opção A de versionamento unificado do monorepo (`[workspace.package] version = "0.15.6"` em `pid2hmi/Cargo.toml` e `version.workspace = true` nos 13 crates internos, alinhado ao desktop Tauri v2 e `docs/RELEASE_PROCEDURE.md`).
+    - `P2H-R4` (Baixa): eliminação dos 2 últimos `.unwrap()` em `pid2hmi/crates/pid-cli/src/main.rs` via `ensure_svg_tree` e adoção de `pid_pipeline::write_file_atomic` em `Parse` e `Report` (**contagem global de `.unwrap()` em Rust de produção = `0`**; **contagem de `unsafe` em produção = `0`**).
+    - `P2H-R5` (Baixa): passo condicional de assinatura Authenticode (`signtool.exe` SHA-256 + RFC 3161) em `.github/workflows/release-on-tag.yml` antes do empacotamento ZIP portátil e do `SHA256SUMS.txt`, com fallback limpo (`Unsigned build — Authenticode secrets not configured`) e documentação em `docs/RELEASE_PROCEDURE.md`.
+  - **Correções visuais, OCR, alarmes e segurança na tela Experion 4K:**
+    - Limpeza automática de cabeçalhos/rótulos genéricos (`TITLE:`, `PIPING AND INSTRUMENTATION DIAGRAM`, `DIAGRAMA DE TUBULAÇÃO E INSTRUMENTAÇÃO`, `P&ID`) via `clean_pid_display_title` no extrator de selo PDF, exportador e cabeçalho SVG.
+    - Preservação de conexões hidráulicas instrumento → linha (`PROCESS_LINE`) após `confirm_topology` e após `ocr_pdf_tiles` / `augment_pdf_from_words`, além de independência por eixo em `project_coord_bounds` e separação de `suction_row0_max_x` em `stage3_layout.rs`.
+    - Supressão de repetição do identificador completo do instrumento no rodapé dos cartões (`format_card_transmitter_label` em `stage5_svg.rs`) e reposicionamento da legenda de PSV (`SET PEND.` / setpoint em `PSV_CAPTION_DY = 34.0`) abaixo da linha horizontal de flare (`Y_FLARE`), com rótulos de tubulação renderizados ao final de `layer-pipes`.
+    - Extração espacial de chamadas adjacentes de alarme (`L`, `LL`, `H`, `HH`, `PAL`, `PAH`, `PALL`, `PAHH`, `PSH`, `PSHH`, etc., com propagação entre tags irmãos da mesma malha) e chamadas de segurança (`PSD`, `ESD`, `FGS`/`F&G` como `SuggestedPending`, respeitando `SEG-P01`), roteamento automático de linhas tracejadas de intertravamento confirmado para válvulas de bloqueio da mesma malha (`SDV`/`ESDV`/`BDV`/`XV`/`SOV`) e ação explícita de confirmação manual **Confirmar PSD/ESD** na Revisão, Prévia e Exportação.
+- **Nota de preservação histórica:** As Seções 1–10 acima permanecem integralmente preservadas.
 
+### 11.1. Comandos e Gates Executados (`v0.15.6`)
 
+| # | Comando / Gate | Exit Code | Ambiente / Evidência | Resultado Real |
+| --- | --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Local + CI `#49415629657` | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | Local + CI `#49415629657` (Linux & Windows MSVC) | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | CI `#49415629657` (Linux & Windows MSVC) | **235 passed, 0 failed, 1 ignored** (inclui `validate_resolved_ip_*`, `custom_dns_resolver_blocks_*`, `clean_pid_display_title_*`, `svg_suppresses_duplicate_card_tags_*`, `multi_row_suction_*`, `confirmed_psd_and_esd_route_interlock_signals_*`) |
+| 4 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Local + CI `#49415637403` | Formatação conforme |
+| 5 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | CI `#49415637403` (Linux & Windows MSVC) | 0 warnings, 0 erros |
+| 6 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | CI `#49415637403` (Linux & Windows MSVC) | **77 passed, 0 failed, 1 ignored** (inclui `persistence_tests::*`, `extracts_titleblock_stripping_*`, `extracts_nearby_l_ll_h_hh_alarms_*`, `confirm_topology_and_post_ocr_augment_*`, `confirm_pending_safety_suggestions_*`, `seg_p02_*`, `top_p02_*`, `alm_p01_and_exp_p01_*`) |
+| 7 | `npm --prefix pid2hmi/apps/pid-desktop run build` (`tsc -b && vite build`) | `0` | Local + CI `#49415637403` | Build concluído (`pid2hmi-desktop@0.15.6`, 1652 módulos) |
+| 8 | `cargo deny --locked` + `cargo audit` + `npm audit --audit-level=high` | `0` | Local + CI `#49415629657` & `#49415637403` | **0 vulnerabilidades** em ambos os lockfiles Rust e em `package-lock.json` |
+| 9 | Build instaladores Windows Tauri v2 (NSIS `.exe`, WiX `.msi`, `-portable.zip`, `SHA256SUMS.txt`) | `0` | CI `#49415637403` (`windows-latest`) | Artefatos `0.15.6` gerados com sucesso |
+| 10 | Auditoria estática global de `.unwrap()` e `unsafe` em Rust de produção (fora de `#[cfg(test)]`) | `0` | Local (`pid2hmi/**/*.rs`) | **`.unwrap()` em produção = `0`** · **`unsafe` em produção = `0`** |
+
+### 11.2. Escopo Não Executado (`v0.15.6`)
+
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado` em ambiente automatizado, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+- **Execução real de assinatura Authenticode com certificado corporativo:** o gancho condicional `signtool.exe` em `release-on-tag.yml` foi validado estruturalmente e opera em modo degradado seguro (`::warning::Unsigned build — Authenticode secrets not configured`) até que os segredos `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD` sejam provisionados no repositório.
 
 
