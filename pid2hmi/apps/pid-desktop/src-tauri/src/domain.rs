@@ -958,12 +958,16 @@ pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) ->
             let unit = catalog
                 .normalize(&rec.engineering_unit)
                 .unwrap_or_else(|| rec.engineering_unit.trim().to_string());
+            let (_, tag_prefix, _) = pid_pipeline::extract_isa_parts(&rec.tag);
+            let safety =
+                pid_pipeline::suggest_safety_heuristic(&tag_prefix, &rec.description, &layer);
             Instrument {
                 tag: rec.tag.clone(),
                 function: rec.function_tag().unwrap_or_default().to_string(),
                 unit,
                 description: rec.description.clone(),
                 alarms: rec.alarms.has_any().then(|| rec.alarms.clone()),
+                safety,
                 assignment_source: "tag_db".into(),
                 decision,
                 layer,

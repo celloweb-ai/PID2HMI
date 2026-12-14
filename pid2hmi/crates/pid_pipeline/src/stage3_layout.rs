@@ -7,8 +7,8 @@
 
 use crate::ir::{
     AttachmentRef, ConnectorDirection, EquipmentKind, EquipmentNode, FlowElementNode, HmiModel,
-    InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, ValveKind, ValveNode,
-    ZoneHint,
+    InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, SignalSafetyKind,
+    ValveKind, ValveNode, ZoneHint,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -116,6 +116,8 @@ pub struct PlacedValve {
     pub state_label_pos: Option<(f64, f64, Rect)>,
     pub spec_break_label: Option<PlacedFloatingLabel>,
     #[serde(default)]
+    pub safety_badge_rect: Option<Rect>,
+    #[serde(default)]
     pub is_vertical: bool,
 }
 
@@ -161,6 +163,8 @@ pub struct RoutedSignal {
     pub from_tag: String,
     pub to_tag: String,
     pub is_psd: bool,
+    #[serde(default)]
+    pub safety_kind: SignalSafetyKind,
     pub points: Vec<(f64, f64)>,
 }
 
@@ -1838,6 +1842,24 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
 
     // 7. Route Control Signals, Dual Impulse Taps, FE Links & VMS UCP Links
     let mut signals = Vec::new();
+    let inst_safety_by_tag: HashMap<&str, SignalSafetyKind> = instruments
+        .iter()
+        .map(|i| {
+            (
+                i.node.tag.as_str(),
+                i.node.effective_safety().signal_safety_kind(),
+            )
+        })
+        .collect();
+    let valve_safety_by_tag: HashMap<&str, SignalSafetyKind> = valves
+        .iter()
+        .map(|v| {
+            (
+                v.node.tag.as_str(),
+                v.node.effective_safety().signal_safety_kind(),
+            )
+        })
+        .collect();
 
     // 7a. Control Signals (e.g. FIC-103 -> FV-103): rises cleanly clear of valve chip/tag/body to dome_y and enters laterally,
     // or drops via a horizontal bus strictly ABOVE neighbor actuators when controller sits above the valve!
@@ -1897,10 +1919,23 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                     (vx, act_top_y),
                 ])
             };
+            let from_sk = inst_safety_by_tag
+                .get(sig.from_tag.as_str())
+                .copied()
+                .unwrap_or(SignalSafetyKind::Normal);
+            let to_sk = valve_safety_by_tag
+                .get(sig.to_tag.as_str())
+                .copied()
+                .unwrap_or(SignalSafetyKind::Normal);
+            let mut safety_kind = from_sk.merge(to_sk);
+            if safety_kind == SignalSafetyKind::Normal && sig.is_psd {
+                safety_kind = SignalSafetyKind::Psd;
+            }
             signals.push(RoutedSignal {
                 from_tag: sig.from_tag.clone(),
                 to_tag: sig.to_tag.clone(),
-                is_psd: sig.is_psd,
+                is_psd: sig.is_psd || safety_kind.is_shutdown(),
+                safety_kind,
                 points: pts,
             });
         }
@@ -1908,6 +1943,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
 
     // 7b. Instrument impulse taps (single OR dual for differential PD*) + explicit links (FE, VMS UCP)
     for inst in &instruments {
+        let inst_sk = inst.node.effective_safety().signal_safety_kind();
+        let inst_is_shutdown = inst.node.is_psd || inst_sk.is_shutdown();
         if inst.tap_points.len() == 2 {
             let (ux, uy) = inst.tap_points[0];
             let (dx, dy) = inst.tap_points[1];
@@ -1925,7 +1962,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             signals.push(RoutedSignal {
                 from_tag: format!("{}-UP", inst.node.tag),
                 to_tag: "UPSTREAM".to_string(),
-                is_psd: inst.node.is_psd,
+                is_psd: inst_is_shutdown,
+                safety_kind: inst_sk,
                 points: route_manhattan(&[
                     (left_src_x, src_y),
                     (left_src_x, bend_y),
@@ -1936,7 +1974,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             signals.push(RoutedSignal {
                 from_tag: format!("{}-DN", inst.node.tag),
                 to_tag: "DOWNSTREAM".to_string(),
-                is_psd: inst.node.is_psd,
+                is_psd: inst_is_shutdown,
+                safety_kind: inst_sk,
                 points: route_manhattan(&[
                     (right_src_x, src_y),
                     (right_src_x, bend_y),
@@ -1967,7 +2006,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 signals.push(RoutedSignal {
                     from_tag: inst.node.tag.clone(),
                     to_tag: "PROCESS_LINE".to_string(),
-                    is_psd: inst.node.is_psd,
+                    is_psd: inst_is_shutdown,
+                    safety_kind: inst_sk,
                     points: pts,
                 });
             }
@@ -1985,7 +2025,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                         (fx, fy + 16.0),
                     ])
                 } else {
-                    let bus_y = if inst.node.is_psd {
+                    let bus_y = if inst_is_shutdown {
                         inst.rect.max_y() + 56.0
                     } else {
                         inst.rect.max_y() + 34.0
@@ -2000,7 +2040,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 signals.push(RoutedSignal {
                     from_tag: inst.node.tag.clone(),
                     to_tag: target.clone(),
-                    is_psd: inst.node.is_psd,
+                    is_psd: inst_is_shutdown,
+                    safety_kind: inst_sk,
                     points: pts,
                 });
             } else if let Some(&nav_r) = nav_rect_by_tag.get(target) {
@@ -2008,7 +2049,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 signals.push(RoutedSignal {
                     from_tag: target.clone(),
                     to_tag: inst.node.tag.clone(),
-                    is_psd: inst.node.is_psd,
+                    is_psd: inst_is_shutdown,
+                    safety_kind: inst_sk,
                     points: route_manhattan(&[
                         (nav_r.max_x(), bus_y),
                         (inst.rect.cx(), bus_y),
@@ -2241,7 +2283,7 @@ pub(crate) fn build_placed_valve_ex(
     } else {
         Rect::new(cx - 26.0, cy - 20.0, 52.0, 40.0)
     };
-    let (actuator_rect, chip_rect) = match &node.kind {
+    let (mut actuator_rect, chip_rect) = match &node.kind {
         ValveKind::ShutdownActuated {
             fail_mode,
             size,
@@ -2414,6 +2456,25 @@ pub(crate) fn build_placed_valve_ex(
         }
     });
 
+    // Confirmed ESD/PSD/FGS badge on valves (NEVER rendered for unconfirmed heuristic suggestions).
+    // Positioned clear of the actuator stem / incoming vertical signal at x = cx and protected in Stage 4.
+    let safety_badge_rect = node.effective_safety().confirmed_badge_text().map(|txt| {
+        let bw = (estimate_text_width(&txt, 11.5, true) + 14.0).max(40.0);
+        let bh = 18.0;
+        let br = if is_vertical {
+            Rect::new(cx + 26.0, cy - 28.0, bw, bh)
+        } else if actuator_rect.is_some() {
+            Rect::new(cx + 26.0, cy - 64.0, bw, bh)
+        } else {
+            Rect::new(cx - bw * 0.5, cy - 42.0, bw, bh)
+        };
+        actuator_rect = Some(match actuator_rect {
+            Some(ar) => union_rect(ar, br),
+            None => br,
+        });
+        br
+    });
+
     PlacedValve {
         node: node.clone(),
         cx,
@@ -2427,6 +2488,7 @@ pub(crate) fn build_placed_valve_ex(
         label_rect,
         state_label_pos,
         spec_break_label,
+        safety_badge_rect,
         is_vertical,
     }
 }

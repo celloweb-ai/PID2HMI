@@ -11,10 +11,11 @@ use pid_pipeline::stage1_ingest::VectorMetadataHints;
 use pid_pipeline::{
     compute_layout, model_from_simple_instruments, reconcile_and_validate_models,
     render_experion_4k_svg, render_model_preview_sync, resolve_collisions,
-    suggest_safety_heuristic, AttachmentRef, EdgeDomain, FailMode, GraphEdge, GraphNode, HmiModel,
-    InstrumentNode, LaneHint, NodeSubtype, OverlayKind, PressureSetting, ProcessGraph,
-    SafetyClassification, SafetyConfirmation, SafetyFunction, SafetyProvenance,
-    SimpleInstrumentInput, TileKind, TopologyConfidence, ValveKind, ValveNode,
+    suggest_safety_heuristic, validate_export_pre_write, AttachmentRef, DisplayMetadata,
+    EdgeDomain, FailMode, GraphEdge, GraphNode, HmiModel, InstrumentNode, LaneHint, NodeSubtype,
+    OverlayKind, PressureSetting, ProcessGraph, SafetyClassification, SafetyConfirmation,
+    SafetyFunction, SafetyProvenance, SignalEdge, SimpleInstrumentInput, StructuredAlarmLimit,
+    StructuredAlarmLimits, TileKind, TopologyConfidence, ValveKind, ValveNode,
 };
 
 // ============================================================================
@@ -671,4 +672,225 @@ fn top_p02_unassociated_instruments_default_to_unassigned_without_phantom_taps()
         .find(|o| o.tag == "MOV-501" && o.kind == OverlayKind::ValveStatusChip)
         .expect("MOV-501 overlay chip");
     assert!(!chip.is_psd);
+}
+
+// ============================================================================
+// SEG-P05 — VALVE SAFETY BADGES, ESD/PSD VISUAL DISTINCTION & ALARM SETPOINTS
+// ============================================================================
+
+#[test]
+fn seg_p05_valve_badges_esd_psd_visual_distinction_and_numeric_alarm_setpoints() {
+    let esd_confirmed =
+        SafetyClassification::confirmed(vec![SafetyFunction::Esd], SafetyProvenance::ManualReview);
+    let psd_confirmed =
+        SafetyClassification::confirmed(vec![SafetyFunction::Psd], SafetyProvenance::ManualReview);
+    let esd_psd_confirmed = SafetyClassification::confirmed(
+        vec![SafetyFunction::Esd, SafetyFunction::Psd],
+        SafetyProvenance::SourceDocument,
+    );
+    let bdv_suggested = SafetyClassification::suggested(
+        SafetyFunction::Psd,
+        Some("Sugestão heurística pendente".into()),
+    );
+
+    let model = HmiModel {
+        metadata: DisplayMetadata {
+            title: "SAFETY PROCESS SCREEN".into(),
+            ..Default::default()
+        },
+        valves: vec![
+            ValveNode {
+                tag: "ESDV-101".into(),
+                kind: ValveKind::ShutdownActuated {
+                    fail_mode: "FC".into(),
+                    size: "6\"".into(),
+                    solenoid_tag: None,
+                },
+                line_ref: "6\"-P-101".into(),
+                lane_hint: LaneHint::Main,
+                order: 1,
+                normal_state: None,
+                spec_break: None,
+                safety: Some(esd_confirmed.clone()),
+            },
+            ValveNode {
+                tag: "SDV-102".into(),
+                kind: ValveKind::ShutdownActuated {
+                    fail_mode: "FC".into(),
+                    size: "4\"".into(),
+                    solenoid_tag: None,
+                },
+                line_ref: "4\"-P-102".into(),
+                lane_hint: LaneHint::Main,
+                order: 2,
+                normal_state: None,
+                spec_break: None,
+                safety: Some(psd_confirmed.clone()),
+            },
+            ValveNode {
+                tag: "BDV-103".into(),
+                kind: ValveKind::ShutdownActuated {
+                    fail_mode: "FO".into(),
+                    size: "2\"".into(),
+                    solenoid_tag: None,
+                },
+                line_ref: "2\"-FL-103".into(),
+                lane_hint: LaneHint::Flare,
+                order: 3,
+                normal_state: None,
+                spec_break: None,
+                safety: Some(bdv_suggested),
+            },
+        ],
+        instruments: vec![
+            InstrumentNode {
+                tag: "PI-101".into(),
+                transmitter_tag: Some("PIT-101".into()),
+                unit: "barg".into(),
+                alarms: vec!["PALL".into(), "PAL".into(), "PAH".into(), "PAHH".into()],
+                alarm_limits: Some(StructuredAlarmLimits {
+                    ll: Some(StructuredAlarmLimit::Value(1.5)),
+                    l: Some(StructuredAlarmLimit::Value(3.0)),
+                    h: Some(StructuredAlarmLimit::Value(12.0)),
+                    hh: Some(StructuredAlarmLimit::Value(15.0)),
+                    unit: "barg".into(),
+                    origin: "tag_db".into(),
+                }),
+                is_psd: true,
+                safety: Some(esd_psd_confirmed),
+                is_local_gauge: false,
+                detail_note: None,
+                linked_to: None,
+                attached_to: AttachmentRef::MainSuction,
+                controls_valve: Some("ESDV-101".into()),
+            },
+            InstrumentNode {
+                tag: "TI-102".into(),
+                transmitter_tag: Some("TT-102".into()),
+                unit: "°C".into(),
+                alarms: vec!["TALL".into(), "TAHH".into()],
+                alarm_limits: Some(StructuredAlarmLimits {
+                    ll: Some(StructuredAlarmLimit::Configured),
+                    l: None,
+                    h: None,
+                    hh: Some(StructuredAlarmLimit::Configured),
+                    unit: "°C".into(),
+                    origin: "pid".into(),
+                }),
+                is_psd: true,
+                safety: Some(psd_confirmed),
+                is_local_gauge: false,
+                detail_note: None,
+                linked_to: None,
+                attached_to: AttachmentRef::MainDischarge,
+                controls_valve: Some("SDV-102".into()),
+            },
+            InstrumentNode {
+                tag: "FI-103".into(),
+                transmitter_tag: Some("FT-103".into()),
+                unit: "m³/h".into(),
+                alarms: Vec::new(),
+                alarm_limits: None,
+                is_psd: false,
+                safety: Some(SafetyClassification::unknown()),
+                is_local_gauge: false,
+                detail_note: None,
+                linked_to: None,
+                attached_to: AttachmentRef::MainDischarge,
+                controls_valve: None,
+            },
+        ],
+        control_signals: vec![
+            SignalEdge {
+                from_tag: "PI-101".into(),
+                to_tag: "ESDV-101".into(),
+                label: String::new(),
+                is_psd: true,
+            },
+            SignalEdge {
+                from_tag: "TI-102".into(),
+                to_tag: "SDV-102".into(),
+                label: String::new(),
+                is_psd: true,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let mut plan = compute_layout(&model);
+    let audit = resolve_collisions(&mut plan);
+    let rendered = render_experion_4k_svg(&plan).expect("render ok");
+
+    // 1. Valve badges: confirmed ESDV-101 (ESD) + confirmed SDV-102 (PSD), NEVER unconfirmed BDV-103
+    assert!(
+        plan.valves
+            .iter()
+            .find(|v| v.node.tag == "ESDV-101")
+            .unwrap()
+            .safety_badge_rect
+            .is_some(),
+        "Confirmed ESD valve must allocate a safety_badge_rect"
+    );
+    assert!(
+        plan.valves
+            .iter()
+            .find(|v| v.node.tag == "SDV-102")
+            .unwrap()
+            .safety_badge_rect
+            .is_some(),
+        "Confirmed PSD valve must allocate a safety_badge_rect"
+    );
+    assert!(
+        plan.valves
+            .iter()
+            .find(|v| v.node.tag == "BDV-103")
+            .unwrap()
+            .safety_badge_rect
+            .is_none(),
+        "Unconfirmed SuggestedPending valve must NOT allocate a safety_badge_rect"
+    );
+    assert!(rendered.svg.contains(r#"data-safety-badge="ESD""#));
+    assert!(rendered.svg.contains(r#"data-safety-badge="PSD""#));
+    assert!(rendered.svg.contains(r#"data-safety-badge="ESD/PSD""#));
+    assert_eq!(
+        rendered.svg.matches("data-safety-badge=").count(),
+        4,
+        "Exactly 4 confirmed safety badges expected (ESDV-101, SDV-102, PI-101, TI-102)"
+    );
+
+    // 2. Distinct ISA-101 neutral palette between ESD and PSD headers, badges, and signal lines
+    assert!(rendered.svg.contains("fill=\"#4E3E40\"")); // ESD header
+    assert!(rendered.svg.contains("fill=\"#6A5A5A\"")); // PSD header
+    assert!(rendered.svg.contains("fill=\"#352B2D\"")); // ESD badge fill
+    assert!(rendered.svg.contains("fill=\"#463C3C\"")); // PSD badge fill
+    assert!(rendered.svg.contains(r#"data-signal-safety="esd""#));
+    assert!(rendered.svg.contains(r#"stroke-dasharray="14,4,4,4""#));
+    assert!(rendered.svg.contains(r#"data-signal-safety="psd""#));
+    assert!(rendered.svg.contains(r#"stroke-dasharray="10,5""#));
+    assert!(rendered.svg.contains(r#"data-signal-safety="normal""#));
+
+    // 3. Numeric LL/L/H/HH setpoints rendered in card footer & data attribute, while Configured stays bare ISA codes
+    assert!(
+        rendered
+            .svg
+            .contains(r#"data-alarm-limits="LL=1.5;L=3;H=12;HH=15""#),
+        "Structured numeric LL/L/H/HH limits must be exposed in data-alarm-limits"
+    );
+    assert!(
+        rendered.svg.contains("PALL:1.5/PAL:3/PAH:12/PAHH:15")
+            || rendered.svg.contains("LL:1.5/L:3/H:12/HH:15"),
+        "Experion card footer must render numeric LL/L/H/HH setpoints"
+    );
+    assert!(
+        rendered.svg.contains(">TALL/TAHH</text>"),
+        "Configured-without-setpoint alarms must remain bare ISA codes without invented numbers"
+    );
+
+    // 4. QA Gate approves cleanly (reconciles valve + instrument badges, 0 baked alarm colours, 0 overlaps)
+    let qa = validate_export_pre_write(&model, &plan, &audit, &rendered);
+    assert!(
+        qa.passed,
+        "QA Gate must approve confirmed ESD/PSD + numeric alarms screen; blocking={:?}",
+        qa.blocking_violations
+    );
 }

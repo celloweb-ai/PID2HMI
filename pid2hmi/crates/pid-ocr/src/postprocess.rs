@@ -273,8 +273,8 @@ pub fn fuse_overlapping_tile_spans_wbf(
             for m in &cluster.members {
                 let w = (m.confidence as f64).max(1e-4);
                 sum_w += w;
-                for i in 0..4 {
-                    acc[i] += m.bbox[i] * w;
+                for (i, acc_i) in acc.iter_mut().enumerate() {
+                    *acc_i += m.bbox[i] * w;
                 }
             }
             cluster.fused_bbox = [

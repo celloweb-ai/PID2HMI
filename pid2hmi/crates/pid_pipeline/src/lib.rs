@@ -31,9 +31,9 @@ pub use ir::{
     EquipmentKind, EquipmentNode, ExtractionCoverage, FailMode, FlowElementNode, HmiModel,
     InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, PipeEdge,
     PressureSetting, SafetyClassification, SafetyConfirmation, SafetyFunction, SafetyProvenance,
-    SignalEdge, SimpleInstrumentInput, StructuredAlarmLimit, StructuredAlarmLimits,
-    TopologyConfidence, TopologySource, TopologyVerification, ValveKind, ValveNode, ZoneHint,
-    DEMO_PROCESS_PUMP_JSON,
+    SignalEdge, SignalSafetyKind, SimpleInstrumentInput, StructuredAlarmLimit,
+    StructuredAlarmLimits, TopologyConfidence, TopologySource, TopologyVerification, ValveKind,
+    ValveNode, ZoneHint, DEMO_PROCESS_PUMP_JSON,
 };
 pub use process_graph::{
     AllowedSimplification, AllowedSimplificationEntry, EdgeDomain, GraphEdge, GraphNode,

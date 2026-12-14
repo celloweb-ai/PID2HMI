@@ -4,9 +4,14 @@
 //! strictly ordered in 9 `<g id="layer-...">` layers, validated with `quick-xml`, alongside
 //! the exact `OverlayManifest` (`*_overlay_map.json`) of all empty PI Vision value/status boxes.
 
+use crate::design_constants::{
+    CARD_HEADER_ESD_HEX, CARD_HEADER_FGS_HEX, CARD_HEADER_NORMAL_HEX, CARD_HEADER_PSD_HEX,
+    SAFETY_BADGE_ESD_HEX, SAFETY_BADGE_PSD_HEX, SIGNAL_STROKE_ESD_HEX, SIGNAL_STROKE_FGS_HEX,
+    SIGNAL_STROKE_NORMAL_HEX, SIGNAL_STROKE_PSD_HEX,
+};
 use crate::ir::{
     AttachmentRef, ConnectorDirection, EquipmentKind, PipeClass, SafetyClassification,
-    StructuredAlarmLimits, TopologyConfidence, TopologyVerification, ValveKind,
+    SignalSafetyKind, StructuredAlarmLimits, TopologyConfidence, TopologyVerification, ValveKind,
 };
 use crate::stage3_layout::{estimate_text_width, LayoutPlan, CANVAS_H, CANVAS_W, HEADER_H};
 use quick_xml::events::Event;
@@ -204,6 +209,82 @@ fn unique_svg_id(base: String, used: &mut HashSet<String>) -> String {
             return cand;
         }
         n += 1;
+    }
+}
+
+fn safety_header_fill(safety: &SafetyClassification) -> &'static str {
+    match safety.signal_safety_kind() {
+        SignalSafetyKind::Esd => CARD_HEADER_ESD_HEX,
+        SignalSafetyKind::Psd => CARD_HEADER_PSD_HEX,
+        SignalSafetyKind::Fgs => CARD_HEADER_FGS_HEX,
+        SignalSafetyKind::Normal => CARD_HEADER_NORMAL_HEX,
+    }
+}
+
+fn safety_badge_width(label: &str, is_compact: bool) -> f64 {
+    let fs = if is_compact { 10.5 } else { 12.5 };
+    let min_w = if is_compact { 38.0 } else { 44.0 };
+    let pad = if is_compact { 10.0 } else { 14.0 };
+    (estimate_text_width(label, fs, true) + pad).max(min_w)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_safety_badge(
+    svg: &mut String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    fs: f64,
+    label: &str,
+    safety: &SafetyClassification,
+) {
+    let is_esd = safety.is_confirmed_esd();
+    let fill = if is_esd {
+        SAFETY_BADGE_ESD_HEX
+    } else {
+        SAFETY_BADGE_PSD_HEX
+    };
+    let stroke_attr = if is_esd {
+        r##" stroke="#C6CCD1" stroke-width="1""##
+    } else {
+        ""
+    };
+    let text_fs = fit_font_size(label, fs, 8.5, (w - 6.0).max(24.0), true);
+    writeln!(
+        svg,
+        r##"      <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="2" fill="{fill}"{stroke} data-safety-badge="{lbl}"/>
+      <text x="{tx:.1}" y="{ty:.1}" text-anchor="middle" font-family="{font}" font-size="{tfs:.1}" font-weight="700" fill="#F2F4F6">{lbl}</text>"##,
+        x = x,
+        y = y,
+        w = w,
+        h = h,
+        fill = fill,
+        stroke = stroke_attr,
+        lbl = esc(label),
+        tx = x + w * 0.5,
+        ty = y + h * 0.74,
+        font = FONT_STACK,
+        tfs = text_fs,
+    )
+    .ok();
+}
+
+fn resolve_signal_style(
+    sig: &crate::stage3_layout::RoutedSignal,
+) -> (&'static str, &'static str, &'static str, &'static str) {
+    let kind = if sig.safety_kind != SignalSafetyKind::Normal {
+        sig.safety_kind
+    } else if sig.is_psd {
+        SignalSafetyKind::Psd
+    } else {
+        SignalSafetyKind::Normal
+    };
+    match kind {
+        SignalSafetyKind::Esd => (SIGNAL_STROKE_ESD_HEX, "3.2", "14,4,4,4", kind.as_str()),
+        SignalSafetyKind::Psd => (SIGNAL_STROKE_PSD_HEX, "2.8", "10,5", kind.as_str()),
+        SignalSafetyKind::Fgs => (SIGNAL_STROKE_FGS_HEX, "2.8", "6,4", kind.as_str()),
+        SignalSafetyKind::Normal => (SIGNAL_STROKE_NORMAL_HEX, "2.5", "10,7", kind.as_str()),
     }
 }
 
@@ -461,16 +542,19 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     }
     writeln!(svg, "  </g>").ok();
 
-    // 4. layer-signals (#4A525A 2.5px dashed "10,7")
+    // 4. layer-signals (BPCS normal dashed vs confirmed FGS / PSD / ESD distinct neutral line styles)
     writeln!(svg, r##"  <g id="layer-signals">"##).ok();
     for sig in &plan.signals {
         let pts_attr = format_points(&sig.points);
-        let stroke = if sig.is_psd { "#5A4B4B" } else { "#4A525A" };
+        let (stroke, sw, dash, safety_attr) = resolve_signal_style(sig);
         writeln!(
             svg,
-            r##"    <polyline points="{pts}" fill="none" stroke="{stroke}" stroke-width="2.5" stroke-dasharray="10,7" stroke-linejoin="miter"/>"##,
+            r##"    <polyline points="{pts}" fill="none" stroke="{stroke}" stroke-width="{sw}" stroke-dasharray="{dash}" stroke-linejoin="miter" data-signal-safety="{sattr}"/>"##,
             pts = pts_attr,
             stroke = stroke,
+            sw = sw,
+            dash = dash,
+            sattr = safety_attr,
         )
         .ok();
         if let Some(&(ex, ey)) = sig.points.last() {
@@ -943,18 +1027,28 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let r = pkg.rect;
         let nav_gid = unique_svg_id(format!("nav-{}", sanitize_id(&pkg.node.tag)), &mut used_ids);
         let eff_safety = pkg.node.effective_safety();
-        let badge_lbl = eff_safety.confirmed_badge_label();
+        let badge_lbl = eff_safety.confirmed_badge_text();
+        let badge_w = badge_lbl
+            .as_deref()
+            .map(|b| safety_badge_width(b, false))
+            .unwrap_or(0.0);
         let has_badge = badge_lbl.is_some();
-        let hdr_fill = if has_badge { "#6A5A5A" } else { "#555F69" };
-        let title_max_w = if has_badge { r.w - 72.0 } else { r.w - 24.0 };
+        let hdr_fill = safety_header_fill(&eff_safety);
+        let title_max_w = if has_badge {
+            (r.w - badge_w - 28.0).max(60.0)
+        } else {
+            r.w - 24.0
+        };
         let title_fs = fit_font_size(&pkg.node.title, 16.0, 12.0, title_max_w, true);
+        let safety_status = format!("{:?}", eff_safety.confirmation).to_ascii_lowercase();
         writeln!(
             svg,
-            r##"    <g id="{gid}">
+            r##"    <g id="{gid}" data-safety-status="{sstat}">
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="4" fill="url(#panel-btn)" stroke="#555F69" stroke-width="2.2"/>
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="32" rx="4" fill="{hdr}"/>
       <text x="{tx:.1}" y="{ty:.1}" font-family="{font}" font-size="{tfs:.1}" font-weight="700" fill="#F2F4F6">{title}</text>"##,
             gid = esc(&nav_gid),
+            sstat = esc(&safety_status),
             x = r.x,
             y = r.y,
             w = r.w,
@@ -968,19 +1062,17 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         )
         .ok();
 
-        if let Some(badge) = badge_lbl {
-            writeln!(
-                svg,
-                r##"      <rect x="{bx:.1}" y="{by:.1}" width="44" height="20" rx="2" fill="#463C3C"/>
-      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="13" font-weight="700" fill="#F2F4F6">{badge}</text>"##,
-                bx = r.max_x() - 50.0,
-                by = r.y + 6.0,
-                btx = r.max_x() - 28.0,
-                bty = r.y + 20.5,
-                font = FONT_STACK,
-                badge = esc(badge),
-            )
-            .ok();
+        if let Some(badge) = badge_lbl.as_deref() {
+            write_safety_badge(
+                &mut svg,
+                r.max_x() - badge_w - 6.0,
+                r.y + 6.0,
+                badge_w,
+                20.0,
+                13.0,
+                badge,
+                &eff_safety,
+            );
         }
 
         let sub_fs = fit_font_size(&pkg.node.subtitle, 14.0, 11.0, r.w - 24.0, true);
@@ -1127,7 +1219,14 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let cy = v.cy;
         let v_gid = unique_svg_id(format!("valve-{}", sanitize_id(&v.node.tag)), &mut used_ids);
         let v_safety = v.node.effective_safety();
-        writeln!(svg, r##"    <g id="{gid}">"##, gid = esc(&v_gid)).ok();
+        let v_safety_status = format!("{:?}", v_safety.confirmation).to_ascii_lowercase();
+        writeln!(
+            svg,
+            r##"    <g id="{gid}" data-safety-status="{sstat}">"##,
+            gid = esc(&v_gid),
+            sstat = esc(&v_safety_status),
+        )
+        .ok();
 
         match &v.node.kind {
             ValveKind::ManualIsolation => {
@@ -1659,6 +1758,11 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             }
         }
 
+        // Confirmed ESD/PSD/FGS badge on safety valves (NEVER rendered for unconfirmed suggestions)
+        if let (Some(badge), Some(br)) = (v_safety.confirmed_badge_text(), v.safety_badge_rect) {
+            write_safety_badge(&mut svg, br.x, br.y, br.w, br.h, 11.5, &badge, &v_safety);
+        }
+
         // Valve Tag (20px Bold)
         writeln!(
             svg,
@@ -1870,9 +1974,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             28.0
         };
         let val_pad = if is_compact { 5.0 } else { 10.0 };
-        let badge_lbl = eff_safety.confirmed_badge_label();
+        let badge_lbl = eff_safety.confirmed_badge_text();
         let has_badge = badge_lbl.is_some();
-        let tag_bar_fill = if has_badge { "#6A5A5A" } else { "#555F69" };
+        let tag_bar_fill = safety_header_fill(&eff_safety);
         let val_x = r.x + if is_compact { 8.0 } else { 10.0 };
         let val_y = r.y + tag_bar_h + val_pad;
         let unit_col_w = if is_compact {
@@ -1886,11 +1990,19 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         } else {
             44.0
         };
-        let alarms_str = inst.node.alarms.join("/");
+        let has_structured_alarms = inst
+            .node
+            .alarm_limits
+            .as_ref()
+            .is_some_and(StructuredAlarmLimits::has_any);
+        let has_any_alarms = has_structured_alarms || !inst.node.alarms.is_empty();
         let tx_raw = inst.node.transmitter_tag.as_deref().unwrap_or("");
 
         // Auto-fit and safely truncate tag so long area-prefixed tags never collide with confirmed safety badge
-        let badge_w = if is_compact { 38.0 } else { 44.0 };
+        let badge_w = badge_lbl
+            .as_deref()
+            .map(|b| safety_badge_width(b, is_compact))
+            .unwrap_or(0.0);
         let tag_avail_w = if has_badge {
             (r.w - badge_w - 20.0).max(40.0)
         } else {
@@ -1917,7 +2029,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         let unit_txt = truncate_to_width(&inst.node.unit, unit_fs, unit_avail_w, false);
 
         // Auto-fit bottom bar (alarms left + transmitter code right) with guaranteed separation
-        let tx_max_w = if alarms_str.is_empty() {
+        let tx_max_w = if !has_any_alarms {
             r.w - 18.0
         } else {
             (r.w * 0.34).max(46.0)
@@ -1936,15 +2048,39 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             estimate_text_width(&tx_txt, tx_fs, true) + 8.0
         };
         let alarms_avail_w = (r.w - 18.0 - tx_w).max(42.0);
+        // Prefer full ISA-prefixed alarm setpoints (`PALL:1.5/PAL:3/PAH:12/PAHH:15`); automatically
+        // fall back to compact level setpoints (`LL:1.5/L:3/H:12/HH:15`) if wider than footer width
+        // so all numeric LL/L/H/HH limits remain readable without clipping.
+        let alarms_str = if let Some(ref limits) = inst.node.alarm_limits {
+            if limits.has_any() {
+                let full = limits.format_display_line(&inst.node.tag);
+                if estimate_text_width(&full, 8.5, false) <= alarms_avail_w {
+                    full
+                } else {
+                    limits.format_compact_line()
+                }
+            } else {
+                inst.node.alarms.join("/")
+            }
+        } else {
+            inst.node.alarms.join("/")
+        };
         let alarms_fs = fit_font_size(
             &alarms_str,
             if is_compact { 11.5 } else { 13.5 },
-            8.5,
+            8.0,
             alarms_avail_w,
             false,
         );
         let alarms_txt = truncate_to_width(&alarms_str, alarms_fs, alarms_avail_w, false);
 
+        let alarm_limits_attr = inst
+            .node
+            .alarm_limits
+            .as_ref()
+            .filter(|l| l.has_any())
+            .map(|l| format!(r#" data-alarm-limits="{}""#, esc(&l.format_data_attr())))
+            .unwrap_or_default();
         let safety_status = format!("{:?}", eff_safety.confirmation).to_ascii_lowercase();
         let tag_baseline_y = if is_compact {
             r.y + tag_bar_h * 0.72
@@ -1953,13 +2089,14 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         };
         writeln!(
             svg,
-            r##"    <g id="{gid}" data-safety-status="{sstat}"{attach_attr}>
+            r##"    <g id="{gid}" data-safety-status="{sstat}"{attach_attr}{alarm_attr}>
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="3" fill="#E8EAEC" stroke="#6E767E" stroke-width="2"/>
       <rect x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{th:.1}" rx="3" fill="{bar}"/>
       <text x="{tx:.1}" y="{ty:.1}" font-family="{font}" font-size="{tfs:.1}" font-weight="700" fill="#F2F4F6">{tag}</text>"##,
             gid = esc(&inst_gid),
             sstat = esc(&safety_status),
             attach_attr = attach_attr,
+            alarm_attr = alarm_limits_attr,
             tag = esc(&tag_txt),
             x = r.x,
             y = r.y,
@@ -1974,7 +2111,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         )
         .ok();
 
-        if let Some(badge) = badge_lbl {
+        if let Some(badge) = badge_lbl.as_deref() {
             let badge_h = if is_compact {
                 (tag_bar_h - 6.0).max(15.0)
             } else {
@@ -1982,21 +2119,16 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             };
             let badge_y = r.y + (tag_bar_h - badge_h) * 0.5;
             let badge_fs = if is_compact { 10.5 } else { 12.5 };
-            writeln!(
-                svg,
-                r##"      <rect x="{bx:.1}" y="{by:.1}" width="{bw:.1}" height="{bh:.1}" rx="2" fill="#463C3C"/>
-      <text x="{btx:.1}" y="{bty:.1}" text-anchor="middle" font-family="{font}" font-size="{bfs:.1}" font-weight="700" fill="#F2F4F6">{badge}</text>"##,
-                bx = r.max_x() - badge_w - 5.0,
-                by = badge_y,
-                bw = badge_w,
-                bh = badge_h,
-                btx = r.max_x() - badge_w * 0.5 - 5.0,
-                bty = badge_y + badge_h * 0.74,
-                bfs = badge_fs,
-                font = FONT_STACK,
-                badge = esc(badge),
-            )
-            .ok();
+            write_safety_badge(
+                &mut svg,
+                r.max_x() - badge_w - 5.0,
+                badge_y,
+                badge_w,
+                badge_h,
+                badge_fs,
+                badge,
+                &eff_safety,
+            );
         }
 
         // PI Vision Live Value Placeholder — ALWAYS EMPTY (#F2F4F6, #9AA2AA 1.5px border)
