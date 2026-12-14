@@ -36,6 +36,7 @@ interface ExportStepProps {
   ) => Promise<boolean>;
   onLoadSampleDemo: () => Promise<void>;
   onConfirmTopology?: () => Promise<void>;
+  onConfirmPendingSafety?: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
   lang: Lang;
@@ -59,6 +60,7 @@ export function ExportStep({
   onExportExperionZip,
   onLoadSampleDemo,
   onConfirmTopology,
+  onConfirmPendingSafety,
   onNavigate,
   busy,
   lang,
@@ -1030,6 +1032,43 @@ export function ExportStep({
                     </button>
                   </div>
                 )}
+                {onConfirmPendingSafety && hasExportableContent && (() => {
+                  const pendingSafety = snapshot.project.instruments.filter(
+                    (i) =>
+                      i.decision !== "rejected" &&
+                      i.safety?.confirmation === "suggested_pending" &&
+                      Boolean(i.safety?.suggested_function)
+                  ).length;
+                  if (pendingSafety === 0) return null;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                      <span style={{ color: "var(--hmi-warning)" }}>
+                        {tr(
+                          lang,
+                          `${pendingSafety} sugestão(ões) de segurança PSD/ESD/F&G detectada(s) aguardando confirmação humana para exibição na tela.`,
+                          `${pendingSafety} PSD/ESD/F&G safety suggestion(s) awaiting human confirmation to render on screen.`
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void onConfirmPendingSafety()}
+                        title={tr(
+                          lang,
+                          "Confirmar manualmente os sinais de segurança PSD/ESD/F&G detectados no P&ID",
+                          "Manually confirm PSD/ESD/F&G safety signals detected on the P&ID"
+                        )}
+                        className="hmi-btn hmi-btn-emerald h-7 px-2.5 text-[11px]"
+                      >
+                        {tr(
+                          lang,
+                          `Confirmar PSD/ESD (${pendingSafety})`,
+                          `Confirm PSD/ESD (${pendingSafety})`
+                        )}
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })()}

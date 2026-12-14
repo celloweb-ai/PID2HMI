@@ -74,6 +74,8 @@ export const api = {
     call<AppSnapshot>("bulk_set_safety", { indices, safety }),
   confirmTopology: (note?: string | null) =>
     call<AppSnapshot>("confirm_topology", { note: note ?? null }),
+  confirmPendingSafetySuggestions: (note?: string | null) =>
+    call<AppSnapshot>("confirm_pending_safety_suggestions", { note: note ?? null }),
   pickAndLoadRegistry: () => call<AppSnapshot | null>("pick_and_load_registry"),
   pickAndLoadUnits: () => call<AppSnapshot | null>("pick_and_load_units"),
   exportProject: (target: ExportTarget, acceptedOnly: boolean) =>

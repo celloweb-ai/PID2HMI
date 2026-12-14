@@ -590,6 +590,21 @@ export function App() {
                 );
               });
             }}
+            onConfirmPendingSafety={async () => {
+              await runAction(async () => {
+                setSnapshot(
+                  await api.confirmPendingSafetySuggestions("Revisado na prévia Experion 4K")
+                );
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    "Sinais de segurança PSD/ESD/F&G confirmados manualmente.",
+                    "PSD/ESD/F&G safety signals explicitly confirmed."
+                  )
+                );
+              });
+            }}
             onNotify={notify}
             onLoadSampleDemo={handleLoadSampleDemo}
             onNavigate={setNav}
@@ -653,6 +668,21 @@ export function App() {
                     lang,
                     "Topologia confirmada manualmente pelo revisor.",
                     "Topology explicitly confirmed by reviewer."
+                  )
+                );
+              });
+            }}
+            onConfirmPendingSafety={async () => {
+              await runAction(async () => {
+                setSnapshot(
+                  await api.confirmPendingSafetySuggestions("Revisado antes da exportação")
+                );
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    "Sinais de segurança PSD/ESD/F&G confirmados manualmente.",
+                    "PSD/ESD/F&G safety signals explicitly confirmed."
                   )
                 );
               });

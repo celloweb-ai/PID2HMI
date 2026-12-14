@@ -26,14 +26,14 @@ pub use design_constants::{
     ROUTE_CLEARANCE_PX,
 };
 pub use ir::{
-    classify_pipe_class, extract_isa_parts, model_from_simple_instruments, normalize_tag_canonical,
-    sample_process_pump_model, suggest_safety_heuristic, AttachmentRef, DisplayMetadata,
-    EquipmentKind, EquipmentNode, ExtractionCoverage, FailMode, FlowElementNode, HmiModel,
-    InstrumentNode, LaneHint, NavPackageNode, OffPageConnector, PipeClass, PipeEdge,
-    PressureSetting, SafetyClassification, SafetyConfirmation, SafetyFunction, SafetyProvenance,
-    SignalEdge, SignalSafetyKind, SimpleInstrumentInput, StructuredAlarmLimit,
-    StructuredAlarmLimits, TopologyConfidence, TopologySource, TopologyVerification, ValveKind,
-    ValveNode, ZoneHint, DEMO_PROCESS_PUMP_JSON,
+    classify_pipe_class, clean_pid_display_title, extract_isa_parts, infer_tag_alarm_codes,
+    model_from_simple_instruments, normalize_tag_canonical, sample_process_pump_model,
+    suggest_safety_heuristic, AttachmentRef, DisplayMetadata, EquipmentKind, EquipmentNode,
+    ExtractionCoverage, FailMode, FlowElementNode, HmiModel, InstrumentNode, LaneHint,
+    NavPackageNode, OffPageConnector, PipeClass, PipeEdge, PressureSetting, SafetyClassification,
+    SafetyConfirmation, SafetyFunction, SafetyProvenance, SignalEdge, SignalSafetyKind,
+    SimpleInstrumentInput, StructuredAlarmLimit, StructuredAlarmLimits, TopologyConfidence,
+    TopologySource, TopologyVerification, ValveKind, ValveNode, ZoneHint, DEMO_PROCESS_PUMP_JSON,
 };
 pub use process_graph::{
     AllowedSimplification, AllowedSimplificationEntry, EdgeDomain, GraphEdge, GraphNode,
@@ -887,5 +887,285 @@ mod tests {
         assert!(rendered.svg.len() <= MAX_PI_VISION_SVG_BYTES);
         assert!(!rendered.svg.contains(">OPEN / CLS</text>"));
         assert!(!rendered.svg.contains(">% OP</text>"));
+    }
+
+    #[test]
+    fn clean_pid_display_title_strips_boilerplate_and_labels() {
+        assert_eq!(
+            clean_pid_display_title("TITLE: PIPING AND INSTRUMENTATION DIAGRAM 10 AI LI LING"),
+            "10 AI LI LING"
+        );
+        assert_eq!(
+            clean_pid_display_title("PIPING & INSTRUMENTATION DIAGRAM - FUEL GAS SCRUBBER"),
+            "FUEL GAS SCRUBBER"
+        );
+        assert_eq!(
+            clean_pid_display_title(
+                "DRAWING TITLE: DIAGRAMA DE TUBULAÇÃO E INSTRUMENTAÇÃO - SISTEMA DE DRENAGEM"
+            ),
+            "SISTEMA DE DRENAGEM"
+        );
+        assert_eq!(
+            clean_pid_display_title("P&ID - PRODUCED WATER TREATMENT"),
+            "PRODUCED WATER TREATMENT"
+        );
+        assert_eq!(
+            clean_pid_display_title("PIPING AND INSTRUMENTATION DIAGRAM"),
+            ""
+        );
+    }
+
+    #[test]
+    fn svg_suppresses_duplicate_card_tags_cleans_header_and_clears_psv_caption_from_flare_pipe() {
+        let mut model = sample_process_pump_model();
+        model.metadata.title =
+            "TITLE: PIPING AND INSTRUMENTATION DIAGRAM 10 AI LI LING".to_string();
+        model.instruments.push(InstrumentNode {
+            tag: "TI-1161-05".to_string(),
+            transmitter_tag: Some("TI-1161-05".to_string()),
+            unit: "degC".to_string(),
+            alarms: vec![],
+            alarm_limits: None,
+            is_psd: false,
+            safety: None,
+            is_local_gauge: false,
+            detail_note: None,
+            linked_to: None,
+            attached_to: AttachmentRef::MainSuction,
+            controls_valve: None,
+        });
+        model.instruments.push(InstrumentNode {
+            tag: "TIT-1161-10".to_string(),
+            transmitter_tag: Some("TI-1161-10".to_string()),
+            unit: "degC".to_string(),
+            alarms: vec![],
+            alarm_limits: None,
+            is_psd: false,
+            safety: None,
+            is_local_gauge: false,
+            detail_note: None,
+            linked_to: None,
+            attached_to: AttachmentRef::MainSuction,
+            controls_valve: None,
+        });
+        model.instruments.push(InstrumentNode {
+            tag: "PI-701".to_string(),
+            transmitter_tag: Some("PIT-701-REV".to_string()),
+            unit: "barg".to_string(),
+            alarms: vec![],
+            alarm_limits: None,
+            is_psd: false,
+            safety: None,
+            is_local_gauge: false,
+            detail_note: None,
+            linked_to: None,
+            attached_to: AttachmentRef::MainDischarge,
+            controls_valve: None,
+        });
+        // Add a PSV with pending setpoint on the flare line to verify caption clears Y_FLARE
+        model.valves.push(ValveNode {
+            tag: "PSV-3711-11A".to_string(),
+            kind: ValveKind::PressureSafetyAngle {
+                setpoint: String::new(),
+                setting: None,
+                note: None,
+            },
+            line_ref: "RELIEF HEADER".to_string(),
+            lane_hint: LaneHint::Flare,
+            order: 99,
+            normal_state: None,
+            spec_break: None,
+            safety: None,
+        });
+
+        let (plan, _audit, rendered) = render_model_preview_sync(&model).expect("render ok");
+
+        // Header must omit boilerplate phrase
+        assert!(
+            !rendered.svg.contains("PIPING AND INSTRUMENTATION DIAGRAM"),
+            "SVG header must not contain P&ID boilerplate"
+        );
+        assert!(rendered.svg.contains(">10 AI LI LING</text>"));
+
+        // TI-1161-05 must appear once (header only, not duplicated in footer)
+        assert_eq!(
+            rendered.svg.matches(">TI-1161-05</text>").count(),
+            1,
+            "TI-1161-05 must not be duplicated in card footer"
+        );
+        // TIT-1161-10 must not repeat redundant TI-1161-10 in card footer
+        assert_eq!(rendered.svg.matches(">TIT-1161-10</text>").count(), 1);
+        assert_eq!(
+            rendered.svg.matches(">TI-1161-10</text>").count(),
+            0,
+            "TIT-1161-10 footer must suppress redundant TI-1161-10"
+        );
+        // Distinct custom transmitter tag on PI-701 is still preserved
+        assert!(rendered.svg.contains(">PIT-701-REV</text>"));
+
+        // PSV tag sits cleanly above Y_FLARE and "SET PEND." caption sits cleanly below Y_FLARE (215)
+        let psv = plan
+            .valves
+            .iter()
+            .find(|v| v.node.tag == "PSV-3711-11A")
+            .expect("PSV-3711-11A placed");
+        assert!(
+            psv.label_y <= stage3_layout::Y_FLARE - 10.0,
+            "PSV tag baseline ({}) must clear Y_FLARE ({})",
+            psv.label_y,
+            stage3_layout::Y_FLARE
+        );
+        let caption_y = psv.label_y + 34.0;
+        assert!(
+            caption_y >= stage3_layout::Y_FLARE + 20.0,
+            "PSV caption baseline ({caption_y}) must sit cleanly below Y_FLARE ({})",
+            stage3_layout::Y_FLARE
+        );
+        assert!(rendered.svg.contains(">SET PEND.</text>"));
+    }
+
+    #[test]
+    fn multi_row_suction_preserves_discharge_left_process_line_taps() {
+        let mut inputs = Vec::new();
+        inputs.push(SimpleInstrumentInput {
+            tag: "P-101".to_string(),
+            description: "CENTRIFUGAL PUMP".to_string(),
+            x_norm: Some(0.48),
+            y_norm: Some(0.50),
+            ..Default::default()
+        });
+        // 8 suction instruments force multi-row suction placement below Y_MAIN
+        for i in 1..=8 {
+            inputs.push(SimpleInstrumentInput {
+                tag: format!("PI-10{i}"),
+                unit: "barg".to_string(),
+                attached_to: Some(AttachmentRef::MainSuction),
+                x_norm: Some(0.15 + (i as f64) * 0.03),
+                y_norm: Some(0.50),
+                ..Default::default()
+            });
+        }
+        // 2 discharge instruments (placed in g_discharge_left) must retain Y_MAIN tap connections
+        for i in 1..=2 {
+            inputs.push(SimpleInstrumentInput {
+                tag: format!("TI-20{i}"),
+                unit: "degC".to_string(),
+                attached_to: Some(AttachmentRef::MainDischarge),
+                x_norm: Some(0.62 + (i as f64) * 0.05),
+                y_norm: Some(0.50),
+                ..Default::default()
+            });
+        }
+        let model = model_from_simple_instruments("MULTI ROW SUCTION TEST", None, &inputs);
+        let (plan, _audit, _rendered) = render_model_preview_sync(&model).expect("render ok");
+        for tag in ["TI-201", "TI-202"] {
+            let inst = plan
+                .instruments
+                .iter()
+                .find(|p| p.node.tag == tag)
+                .expect("discharge instrument placed");
+            assert!(
+                !inst.tap_points.is_empty(),
+                "discharge-left instrument {tag} must keep its process line tap connection"
+            );
+            assert!(
+                plan.signals
+                    .iter()
+                    .any(|s| s.from_tag == tag && s.to_tag == "PROCESS_LINE"),
+                "discharge-left instrument {tag} must have a routed PROCESS_LINE signal"
+            );
+        }
+    }
+
+    #[test]
+    fn confirmed_psd_and_esd_route_interlock_signals_and_render_l_ll_h_hh_alarms() {
+        let psd_confirmed = SafetyClassification::confirmed(
+            vec![SafetyFunction::Psd],
+            SafetyProvenance::ManualReview,
+        );
+        let esd_confirmed = SafetyClassification::confirmed(
+            vec![SafetyFunction::Esd],
+            SafetyProvenance::ManualReview,
+        );
+        let inputs = vec![
+            SimpleInstrumentInput {
+                tag: "P-1161".into(),
+                description: "PROCESS PUMP".into(),
+                x_norm: Some(0.48),
+                y_norm: Some(0.50),
+                ..Default::default()
+            },
+            SimpleInstrumentInput {
+                tag: "PIT-1161-15".into(),
+                unit: "barg".into(),
+                alarm_limits: Some(StructuredAlarmLimits {
+                    ll: Some(StructuredAlarmLimit::Value(1.5)),
+                    l: Some(StructuredAlarmLimit::Value(3.0)),
+                    h: Some(StructuredAlarmLimit::Value(12.0)),
+                    hh: Some(StructuredAlarmLimit::Value(15.0)),
+                    unit: "barg".into(),
+                    origin: "pdf".into(),
+                }),
+                safety: Some(psd_confirmed.clone()),
+                x_norm: Some(0.28),
+                y_norm: Some(0.45),
+                ..Default::default()
+            },
+            SimpleInstrumentInput {
+                tag: "SDV-1161-15".into(),
+                safety: Some(psd_confirmed),
+                x_norm: Some(0.32),
+                y_norm: Some(0.50),
+                ..Default::default()
+            },
+            SimpleInstrumentInput {
+                tag: "PSHH-1161-20".into(),
+                unit: "barg".into(),
+                safety: Some(esd_confirmed.clone()),
+                x_norm: Some(0.68),
+                y_norm: Some(0.45),
+                ..Default::default()
+            },
+            SimpleInstrumentInput {
+                tag: "ESDV-1161-20".into(),
+                safety: Some(esd_confirmed),
+                x_norm: Some(0.72),
+                y_norm: Some(0.50),
+                ..Default::default()
+            },
+        ];
+
+        let model = model_from_simple_instruments("SAFETY & ALARMS TEST", None, &inputs);
+        assert!(
+            model
+                .control_signals
+                .iter()
+                .any(|s| s.from_tag == "PIT-1161-15" && s.to_tag == "SDV-1161-15" && s.is_psd),
+            "confirmed PSD loop PIT-1161-15 -> SDV-1161-15 must link automatically"
+        );
+        assert!(
+            model
+                .control_signals
+                .iter()
+                .any(|s| s.from_tag == "PSHH-1161-20" && s.to_tag == "ESDV-1161-20" && s.is_psd),
+            "confirmed ESD loop PSHH-1161-20 -> ESDV-1161-20 must link automatically"
+        );
+        let pshh = model
+            .instruments
+            .iter()
+            .find(|i| i.tag == "PSHH-1161-20")
+            .expect("PSHH-1161-20");
+        assert_eq!(pshh.alarms, vec!["PSHH".to_string()]);
+
+        let (_plan, _audit, rendered) = render_model_preview_sync(&model).expect("render ok");
+        assert!(rendered.svg.contains(r#"data-safety-badge="PSD""#));
+        assert!(rendered.svg.contains(r#"data-safety-badge="ESD""#));
+        assert!(rendered.svg.contains(r#"data-signal-safety="psd""#));
+        assert!(rendered.svg.contains(r#"data-signal-safety="esd""#));
+        assert!(
+            rendered.svg.contains("PALL:1.5/PAL:3/PAH:12/PAHH:15")
+                || rendered.svg.contains("LL:1.5/L:3/H:12/HH:15"),
+            "all 4 L/LL/H/HH alarm setpoints must appear in the rendered SVG card footer"
+        );
     }
 }

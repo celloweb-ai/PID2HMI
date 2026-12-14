@@ -237,8 +237,12 @@ fn instrument_alarm_codes(inst: &Instrument) -> Vec<String> {
                 format!("{pfx}HH")
             });
         }
+        if !out.is_empty() {
+            return out;
+        }
     }
-    out
+    let (_, letters, _) = pid_pipeline::extract_isa_parts(&inst.tag);
+    pid_pipeline::infer_tag_alarm_codes(&letters)
 }
 
 fn is_structural_process_tag(tag: &str) -> bool {
@@ -482,7 +486,18 @@ pub fn project_to_hmi_model(
         let default_demo_name = format!("{} ({})", base.metadata.title, base.metadata.primary_tag);
         let trimmed_name = project.name.trim();
         if !trimmed_name.is_empty() && trimmed_name != default_demo_name {
-            model.metadata.title = trimmed_name.to_ascii_uppercase();
+            let cleaned = pid_pipeline::clean_pid_display_title(trimmed_name);
+            let effective = if cleaned.is_empty() {
+                trimmed_name
+            } else {
+                cleaned.as_str()
+            };
+            model.metadata.title = effective.to_ascii_uppercase();
+        } else {
+            let cleaned_base = pid_pipeline::clean_pid_display_title(&model.metadata.title);
+            if !cleaned_base.is_empty() {
+                model.metadata.title = cleaned_base;
+            }
         }
 
         // TOP-P03: distingue contexto de revisão não iniciado (`!review_initialized && empty`)
@@ -636,6 +651,15 @@ pub fn project_to_hmi_model(
                 ),
                 _ => (None, None),
             };
+            let explicit_safety = if i.safety.confirmation
+                == pid_pipeline::SafetyConfirmation::Unverified
+                && i.safety.functions.is_empty()
+                && i.safety.suggested_function.is_none()
+            {
+                None
+            } else {
+                Some(i.safety.clone())
+            };
             pid_pipeline::SimpleInstrumentInput {
                 tag: i.tag.clone(),
                 function: i.function.clone(),
@@ -643,7 +667,7 @@ pub fn project_to_hmi_model(
                 description: i.description.clone(),
                 alarms: instrument_alarm_codes(i),
                 alarm_limits: to_structured_alarms(i),
-                safety: Some(i.safety.clone()),
+                safety: explicit_safety,
                 attached_to: Some(i.attached_to.clone()),
                 layer: i.layer.clone(),
                 x_norm,
@@ -652,7 +676,13 @@ pub fn project_to_hmi_model(
             }
         })
         .collect();
-    let display_title = strip_known_file_extension(&project.name);
+    let raw_title = strip_known_file_extension(&project.name);
+    let cleaned_title = pid_pipeline::clean_pid_display_title(raw_title);
+    let display_title = if cleaned_title.is_empty() {
+        raw_title
+    } else {
+        cleaned_title.as_str()
+    };
     pid_pipeline::model_from_simple_instruments(display_title, None, &inputs)
 }
 

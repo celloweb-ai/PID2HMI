@@ -51,6 +51,7 @@ interface PreviewStepProps {
     notice?: { kind: "info" | "success" | "error"; text: string }
   ) => void;
   onConfirmTopology?: () => Promise<void>;
+  onConfirmPendingSafety?: () => Promise<void>;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
   onLoadSampleDemo: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
@@ -80,6 +81,7 @@ export function PreviewStep({
   onUpdateInstrument,
   onSnapshotUpdated,
   onConfirmTopology,
+  onConfirmPendingSafety,
   onNotify,
   onLoadSampleDemo,
   onNavigate,
@@ -197,6 +199,7 @@ export function PreviewStep({
     hasAnything,
     acceptedOnly,
     snapshot.source_revision,
+    snapshot.topology_confidence,
     snapshot.project.instruments,
     snapshot.project.name,
   ]);
@@ -878,6 +881,37 @@ export function PreviewStep({
                       <span>{tr(lang, "Confirmar Topologia", "Confirm Topology")}</span>
                     </button>
                   )}
+
+                  {onConfirmPendingSafety && (() => {
+                    const pendingSafety = snapshot.project.instruments.filter(
+                      (i) =>
+                        i.decision !== "rejected" &&
+                        i.safety?.confirmation === "suggested_pending" &&
+                        Boolean(i.safety?.suggested_function)
+                    ).length;
+                    if (pendingSafety === 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => void onConfirmPendingSafety()}
+                        className="hmi-btn hmi-btn-emerald h-7 px-2.5 text-[11px]"
+                        title={tr(
+                          lang,
+                          "Confirmar manualmente as classificações de segurança PSD/ESD/F&G sugeridas no P&ID para exibir badges e intertravamentos na tela Experion 4K",
+                          "Manually confirm suggested PSD/ESD/F&G safety classifications from the P&ID to render badges and interlocks on the Experion 4K display"
+                        )}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>
+                          {tr(
+                            lang,
+                            `Confirmar PSD/ESD (${pendingSafety})`,
+                            `Confirm PSD/ESD (${pendingSafety})`
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })()}
                 </>
               )}
             </>

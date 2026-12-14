@@ -41,6 +41,7 @@ export type SafetyConfirmation =
 
 export interface SafetyClassification {
   functions: SafetyFunction[];
+  suggested_function?: SafetyFunction | null;
   provenance: SafetyProvenance;
   confirmation: SafetyConfirmation;
   note?: string | null;

@@ -260,6 +260,14 @@ fn extract_title_hint_from_text(cleaned: &str) -> Option<String> {
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
+    let pick_clean_line = |raw: &str| -> Option<String> {
+        let c = crate::ir::clean_pid_display_title(raw);
+        if c.chars().count() >= 6 && c.chars().filter(|ch| ch.is_alphabetic()).count() >= 4 {
+            Some(c)
+        } else {
+            None
+        }
+    };
     for (idx, line) in lines.iter().enumerate() {
         let up = line.to_uppercase();
         if let Some((head, tail)) = line.split_once(':') {
@@ -268,15 +276,14 @@ fn extract_title_hint_from_text(cleaned: &str) -> Option<String> {
                 head_up.as_str(),
                 "DRAWING TITLE" | "DOCUMENT TITLE" | "DWG TITLE" | "TITLE" | "TÍTULO" | "TITULO"
             ) {
-                let raw_rest = tail.trim();
-                if raw_rest.chars().count() >= 6 {
-                    return Some(raw_rest.to_string());
+                if let Some(c) = pick_clean_line(tail) {
+                    return Some(c);
                 }
-                if let Some(next) = lines.get(idx + 1) {
-                    if next.chars().count() >= 6
-                        && next.chars().filter(|c| c.is_alphabetic()).count() >= 4
-                    {
-                        return Some((*next).to_string());
+                for offset in 1..=2 {
+                    if let Some(next) = lines.get(idx + offset) {
+                        if let Some(c) = pick_clean_line(next) {
+                            return Some(c);
+                        }
                     }
                 }
             }
@@ -285,11 +292,11 @@ fn extract_title_hint_from_text(cleaned: &str) -> Option<String> {
             up.trim_end_matches(':').trim(),
             "DRAWING TITLE" | "DOCUMENT TITLE" | "DWG TITLE" | "TITLE" | "TÍTULO" | "TITULO"
         ) {
-            if let Some(next) = lines.get(idx + 1) {
-                if next.chars().count() >= 6
-                    && next.chars().filter(|c| c.is_alphabetic()).count() >= 4
-                {
-                    return Some((*next).to_string());
+            for offset in 1..=2 {
+                if let Some(next) = lines.get(idx + offset) {
+                    if let Some(c) = pick_clean_line(next) {
+                        return Some(c);
+                    }
                 }
             }
         }

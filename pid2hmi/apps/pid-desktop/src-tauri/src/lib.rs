@@ -1546,8 +1546,24 @@ pub(crate) fn apply_instrument_update(
     } else {
         inst.alarms.clone()
     };
-    let safety_changed = input
-        .safety
+    let normalized_input_safety = input.safety.as_ref().map(|next_s| {
+        let mut s_norm = next_s.clone();
+        if s_norm.confirmation == pid_pipeline::SafetyConfirmation::Confirmed
+            && s_norm.functions.is_empty()
+        {
+            if let Some(sf) = s_norm
+                .suggested_function
+                .take()
+                .or(inst.safety.suggested_function)
+            {
+                if sf != pid_pipeline::SafetyFunction::Unknown && !s_norm.functions.contains(&sf) {
+                    s_norm.functions.push(sf);
+                }
+            }
+        }
+        s_norm
+    });
+    let safety_changed = normalized_input_safety
         .as_ref()
         .is_some_and(|next_s| *next_s != inst.safety);
     let attach_changed = input
@@ -1563,8 +1579,8 @@ pub(crate) fn apply_instrument_update(
     inst.unit = next_unit;
     inst.description = next_desc;
     inst.alarms = next_alarms;
-    if let Some(next_safety) = &input.safety {
-        inst.safety = next_safety.clone();
+    if let Some(next_safety) = normalized_input_safety {
+        inst.safety = next_safety;
     }
     if let Some(next_attached) = &input.attached_to {
         inst.attached_to = next_attached.clone();
@@ -1605,7 +1621,23 @@ pub(crate) fn apply_bulk_safety(
     let mut count = 0usize;
     for &idx in indices {
         if let Some(inst) = project.instruments.get_mut(idx) {
-            inst.safety = safety.clone();
+            let mut next_s = safety.clone();
+            if next_s.confirmation == pid_pipeline::SafetyConfirmation::Confirmed
+                && next_s.functions.is_empty()
+            {
+                if let Some(sf) = next_s
+                    .suggested_function
+                    .take()
+                    .or(inst.safety.suggested_function)
+                {
+                    if sf != pid_pipeline::SafetyFunction::Unknown
+                        && !next_s.functions.contains(&sf)
+                    {
+                        next_s.functions.push(sf);
+                    }
+                }
+            }
+            inst.safety = next_s;
             inst.assignment_source = "manual".into();
             count += 1;
         }
@@ -1721,24 +1753,113 @@ async fn bulk_set_safety(
     Ok(s.snapshot())
 }
 
+/// Sincroniza os vínculos hidráulicos (`attached_to`) materializados no `HmiModel` de volta
+/// para `project.instruments` quando o instrumento ainda estiver `Unassigned`, evitando que
+/// renderizações posteriores (ou merges de OCR) sobrescrevam as conexões de processo para
+/// `Unassigned` e movam os instrumentos para a zona auxiliar sem ligação à linha.
+fn sync_materialized_attachments_to_project(project: &mut Project, model: &pid_pipeline::HmiModel) {
+    let by_tag: HashMap<String, pid_pipeline::AttachmentRef> = model
+        .instruments
+        .iter()
+        .filter(|n| !matches!(n.attached_to, pid_pipeline::AttachmentRef::Unassigned))
+        .map(|n| {
+            (
+                pid_pipeline::normalize_tag_canonical(&n.tag),
+                n.attached_to.clone(),
+            )
+        })
+        .collect();
+    if by_tag.is_empty() {
+        return;
+    }
+    for inst in &mut project.instruments {
+        if matches!(inst.attached_to, pid_pipeline::AttachmentRef::Unassigned) {
+            let key = pid_pipeline::normalize_tag_canonical(&inst.tag);
+            if let Some(att) = by_tag.get(&key) {
+                inst.attached_to = att.clone();
+            }
+        }
+    }
+}
+
+fn confirm_topology_inner(state: &mut BackendState, note: Option<String>) -> Result<(), String> {
+    if state.experion_model.is_none() {
+        if state.project.instruments.is_empty() {
+            return Err("Nenhum modelo ou tag carregado para confirmar topologia.".into());
+        }
+        let materialized = export::project_to_hmi_model(&state.project, false, None);
+        sync_materialized_attachments_to_project(&mut state.project, &materialized);
+        state.experion_model = Some(materialized);
+    } else if let Some(ref model) = state.experion_model {
+        sync_materialized_attachments_to_project(&mut state.project, model);
+    }
+    if let Some(ref mut model) = state.experion_model {
+        model.confirm_topology(note);
+    }
+    state.mark_dirty_and_autosave();
+    state.log("Topologia confirmada explicitamente pelo revisor de engenharia.");
+    Ok(())
+}
+
 #[tauri::command]
 async fn confirm_topology(
     note: Option<String>,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    if s.experion_model.is_none() {
-        if s.project.instruments.is_empty() {
-            return Err("Nenhum modelo ou tag carregado para confirmar topologia.".into());
+    confirm_topology_inner(&mut s, note)?;
+    Ok(s.snapshot())
+}
+
+fn confirm_pending_safety_suggestions_inner(
+    state: &mut BackendState,
+    note: Option<String>,
+) -> usize {
+    let mut confirmed_count = 0usize;
+    for inst in &mut state.project.instruments {
+        if inst.decision == ReviewDecision::Rejected {
+            continue;
         }
-        let materialized = export::project_to_hmi_model(&s.project, false, None);
-        s.experion_model = Some(materialized);
+        if inst.safety.confirmation == pid_pipeline::SafetyConfirmation::SuggestedPending
+            && inst.safety.suggested_function.is_some()
+        {
+            inst.safety.confirm_suggestion(note.clone());
+            inst.assignment_source = "manual".into();
+            confirmed_count += 1;
+        }
     }
-    if let Some(ref mut model) = s.experion_model {
-        model.confirm_topology(note.clone());
+    if confirmed_count > 0 {
+        state.project.review_initialized = true;
+        if let Some(prev_model) = state.experion_model.take() {
+            sync_materialized_attachments_to_project(&mut state.project, &prev_model);
+            let was_topo_confirmed =
+                prev_model.topology_confidence == pid_pipeline::TopologyConfidence::Confirmed;
+            let prev_reviewer = prev_model.topology_verification.reviewed_by.clone();
+            let mut next_model = if prev_model.process_graph.is_some() {
+                export::project_to_hmi_model(&state.project, false, Some(&prev_model))
+            } else {
+                export::project_to_hmi_model(&state.project, false, None)
+            };
+            if was_topo_confirmed {
+                next_model.confirm_topology(prev_reviewer);
+            }
+            state.experion_model = Some(next_model);
+        }
+        state.mark_dirty_and_autosave();
+        state.log(format!(
+            "Classificação de segurança PSD/ESD/F&G confirmada manualmente em {confirmed_count} tag(s)."
+        ));
     }
-    s.mark_dirty_and_autosave();
-    s.log("Topologia confirmada explicitamente pelo revisor de engenharia.");
+    confirmed_count
+}
+
+#[tauri::command]
+async fn confirm_pending_safety_suggestions(
+    note: Option<String>,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<AppSnapshot, String> {
+    let mut s = state.0.write().await;
+    confirm_pending_safety_suggestions_inner(&mut s, note);
     Ok(s.snapshot())
 }
 
@@ -2468,6 +2589,20 @@ fn apply_augmented_project(
     let prev_name = state.project.name.clone();
     let added = pdf::merge_extracted_into_project(&mut state.project, incoming);
     let title_updated = state.project.name != prev_name;
+    if title_updated {
+        let cleaned = pid_pipeline::clean_pid_display_title(&state.project.name);
+        if !cleaned.is_empty() {
+            state.project.name = cleaned;
+        }
+    }
+    if added > 0 {
+        // Recomputa vínculos hidráulicos/espaciais no próximo render Experion 4K para que
+        // tanto os tags prévios quanto os recém-recuperados pelo OCR recebam conexões de linha
+        // em vez de herdarem um `experion_model` obsoleto com `AttachmentRef::Unassigned`.
+        if let Some(prev_model) = state.experion_model.take() {
+            sync_materialized_attachments_to_project(&mut state.project, &prev_model);
+        }
+    }
     if added > 0 && state.auto_assign_on_import {
         let options = state.auto_assign_options();
         let (assigned, report) = domain::auto_assign_hmi_and_units(
@@ -2685,6 +2820,7 @@ pub fn run() {
             bulk_set_decision,
             bulk_set_safety,
             confirm_topology,
+            confirm_pending_safety_suggestions,
             pick_and_load_registry,
             pick_and_load_units,
             export_project,
@@ -2938,6 +3074,228 @@ mod persistence_tests {
         );
 
         let _ = std::fs::remove_dir_all(&occupied);
+    }
+
+    #[test]
+    fn confirm_topology_and_post_ocr_augment_preserve_process_line_connections() {
+        let tmp = unique_occupied_dir("ocr_conn");
+        let mut state = test_backend_state(tmp.join("tags_db.json"), tmp.join("session.json"));
+        state.auto_assign_on_import = true;
+        state.project = Project {
+            name: "TITLE: PIPING AND INSTRUMENTATION DIAGRAM 10 AI LI LING".to_string(),
+            instruments: vec![
+                domain::Instrument {
+                    tag: "P-1161".to_string(),
+                    description: "CENTRIFUGAL PUMP".to_string(),
+                    decision: ReviewDecision::Accepted,
+                    x: Some(500.0),
+                    y: Some(400.0),
+                    ..Default::default()
+                },
+                domain::Instrument {
+                    tag: "TI-1161-05".to_string(),
+                    function: "TI-1161-05".to_string(),
+                    unit: "degC".to_string(),
+                    decision: ReviewDecision::Accepted,
+                    x: Some(200.0),
+                    y: Some(400.0),
+                    ..Default::default()
+                },
+                domain::Instrument {
+                    tag: "PIT-1161-15".to_string(),
+                    function: "PI-1161-15".to_string(),
+                    unit: "barg".to_string(),
+                    decision: ReviewDecision::Accepted,
+                    x: Some(780.0),
+                    y: Some(400.0),
+                    ..Default::default()
+                },
+            ],
+            review_initialized: true,
+        };
+
+        // 1. Confirm topology — materialized attachments must sync back to state.project.instruments
+        confirm_topology_inner(&mut state, Some("revisado".to_string()))
+            .expect("confirm_topology must succeed");
+        let ti = state
+            .project
+            .instruments
+            .iter()
+            .find(|i| i.tag == "TI-1161-05")
+            .expect("TI-1161-05 present");
+        assert_eq!(ti.attached_to, pid_pipeline::AttachmentRef::MainSuction);
+        let pit = state
+            .project
+            .instruments
+            .iter()
+            .find(|i| i.tag == "PIT-1161-15")
+            .expect("PIT-1161-15 present");
+        assert_eq!(pit.attached_to, pid_pipeline::AttachmentRef::MainDischarge);
+
+        // Rendering right after confirm_topology must preserve process-line connections AND suppress duplicate card IDs
+        let model_after_confirm =
+            export::project_to_hmi_model(&state.project, false, state.experion_model.as_ref());
+        let (plan_confirm, _audit, rendered_confirm) =
+            pid_pipeline::render_model_preview_sync(&model_after_confirm).expect("render ok");
+        assert!(
+            plan_confirm
+                .signals
+                .iter()
+                .any(|s| s.from_tag == "TI-1161-05" && s.to_tag == "PROCESS_LINE"),
+            "TI-1161-05 must keep PROCESS_LINE connection after confirm_topology"
+        );
+        assert!(
+            plan_confirm
+                .signals
+                .iter()
+                .any(|s| s.from_tag == "PIT-1161-15" && s.to_tag == "PROCESS_LINE"),
+            "PIT-1161-15 must keep PROCESS_LINE connection after confirm_topology"
+        );
+        assert_eq!(
+            rendered_confirm.svg.matches(">TI-1161-05</text>").count(),
+            1
+        );
+        assert_eq!(
+            rendered_confirm.svg.matches(">PI-1161-15</text>").count(),
+            0
+        );
+        assert!(!rendered_confirm
+            .svg
+            .contains("PIPING AND INSTRUMENTATION DIAGRAM"));
+
+        // 2. Simulate OCR discovering additional instruments after topology confirmation
+        let incoming = Project {
+            name: "TITLE: PIPING AND INSTRUMENTATION DIAGRAM 10 AI LI LING".to_string(),
+            instruments: vec![
+                domain::Instrument {
+                    tag: "PDI-1161-08".to_string(),
+                    unit: "bar".to_string(),
+                    decision: ReviewDecision::Pending,
+                    x: Some(260.0),
+                    y: Some(410.0),
+                    ..Default::default()
+                },
+                domain::Instrument {
+                    tag: "TIT-1161-10".to_string(),
+                    unit: "degC".to_string(),
+                    decision: ReviewDecision::Pending,
+                    x: Some(820.0),
+                    y: Some(410.0),
+                    ..Default::default()
+                },
+            ],
+            review_initialized: false,
+        };
+        let aug = apply_augmented_project(&mut state, incoming, "Windows OCR", 42);
+        assert_eq!(aug.added_tags, 2);
+        assert!(
+            state.experion_model.is_none(),
+            "stale experion_model must be cleared when OCR adds new tags"
+        );
+
+        let model_after_ocr =
+            export::project_to_hmi_model(&state.project, false, state.experion_model.as_ref());
+        let (plan_ocr, _audit, _rendered_ocr) =
+            pid_pipeline::render_model_preview_sync(&model_after_ocr).expect("render ok");
+        for tag in ["TI-1161-05", "PIT-1161-15", "TIT-1161-10"] {
+            assert!(
+                plan_ocr
+                    .signals
+                    .iter()
+                    .any(|s| s.from_tag == tag && s.to_tag == "PROCESS_LINE"),
+                "instrument {tag} must have a PROCESS_LINE connection after OCR"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn confirm_pending_safety_suggestions_renders_psd_esd_badges_interlocks_and_alarms() {
+        let tmp = unique_occupied_dir("safety_confirm");
+        let mut state = test_backend_state(tmp.join("tags_db.json"), tmp.join("session.json"));
+        state.project = Project {
+            name: "FUEL GAS SCRUBBER".to_string(),
+            instruments: vec![
+                domain::Instrument {
+                    tag: "V-3419".to_string(),
+                    description: "SCRUBBER VESSEL".to_string(),
+                    decision: ReviewDecision::Accepted,
+                    x: Some(500.0),
+                    y: Some(400.0),
+                    ..Default::default()
+                },
+                domain::Instrument {
+                    tag: "PIT-3419-01".to_string(),
+                    unit: "barg".to_string(),
+                    alarms: Some(pid_tags::AlarmLimits {
+                        ll: Some(pid_tags::AlarmLimit::Configured),
+                        l: Some(pid_tags::AlarmLimit::Configured),
+                        h: Some(pid_tags::AlarmLimit::Configured),
+                        hh: Some(pid_tags::AlarmLimit::Configured),
+                    }),
+                    decision: ReviewDecision::Accepted,
+                    x: Some(260.0),
+                    y: Some(400.0),
+                    safety: pid_pipeline::SafetyClassification::suggested(
+                        pid_pipeline::SafetyFunction::Psd,
+                        Some("PSD no P&ID".into()),
+                    ),
+                    ..Default::default()
+                },
+                domain::Instrument {
+                    tag: "SDV-3419-01".to_string(),
+                    decision: ReviewDecision::Accepted,
+                    x: Some(320.0),
+                    y: Some(420.0),
+                    safety: pid_pipeline::SafetyClassification::suggested(
+                        pid_pipeline::SafetyFunction::Psd,
+                        Some("SDV no P&ID".into()),
+                    ),
+                    ..Default::default()
+                },
+                domain::Instrument {
+                    tag: "TIT-3419-02".to_string(),
+                    unit: "degC".to_string(),
+                    decision: ReviewDecision::Accepted,
+                    x: Some(760.0),
+                    y: Some(400.0),
+                    safety: pid_pipeline::SafetyClassification::suggested(
+                        pid_pipeline::SafetyFunction::Esd,
+                        Some("ESD no P&ID".into()),
+                    ),
+                    ..Default::default()
+                },
+                domain::Instrument {
+                    tag: "ESDV-3419-02".to_string(),
+                    decision: ReviewDecision::Accepted,
+                    x: Some(820.0),
+                    y: Some(420.0),
+                    safety: pid_pipeline::SafetyClassification::suggested(
+                        pid_pipeline::SafetyFunction::Esd,
+                        Some("ESDV no P&ID".into()),
+                    ),
+                    ..Default::default()
+                },
+            ],
+            review_initialized: true,
+        };
+
+        let confirmed =
+            confirm_pending_safety_suggestions_inner(&mut state, Some("revisor".into()));
+        assert_eq!(confirmed, 4);
+
+        let model =
+            export::project_to_hmi_model(&state.project, false, state.experion_model.as_ref());
+        let (_plan, _audit, rendered) =
+            pid_pipeline::render_model_preview_sync(&model).expect("render ok");
+        assert!(rendered.svg.contains(r#"data-safety-badge="PSD""#));
+        assert!(rendered.svg.contains(r#"data-safety-badge="ESD""#));
+        assert!(rendered.svg.contains(r#"data-signal-safety="psd""#));
+        assert!(rendered.svg.contains(r#"data-signal-safety="esd""#));
+        assert!(rendered.svg.contains(">PALL/PAL/PAH/PAHH</text>"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
 

@@ -11,6 +11,7 @@
 use crate::ir::ValveKind;
 use crate::stage3_layout::{
     estimate_text_width, text_rect, LayoutPlan, Rect, MIN_DATA_BOX_GAP, MIN_MOTOR_LATERAL_GAP,
+    PSV_CAPTION_DY,
 };
 use serde::{Deserialize, Serialize};
 
@@ -156,8 +157,14 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                 v.label_anchor = "start".to_string();
                 let tag_r = text_rect(v.label_x, v.label_y, &v.node.tag, 20.0, true, "start");
                 v.label_rect = if let Some(sp_line) = v.node.kind.psv_display_caption() {
-                    let sp_r =
-                        text_rect(v.label_x, v.label_y + 18.0, &sp_line, 14.0, false, "start");
+                    let sp_r = text_rect(
+                        v.label_x,
+                        v.label_y + PSV_CAPTION_DY,
+                        &sp_line,
+                        14.0,
+                        false,
+                        "start",
+                    );
                     union_rect(tag_r, sp_r)
                 } else {
                     tag_r

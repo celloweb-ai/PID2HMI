@@ -881,9 +881,26 @@ pub fn auto_assign_hmi_and_units(
                 inst.description = tag_rec.description.clone();
                 db_changed = true;
             }
-            if inst.alarms.is_none() && tag_rec.alarms.has_any() {
-                inst.alarms = Some(tag_rec.alarms.clone());
-                db_changed = true;
+            if tag_rec.alarms.has_any() {
+                let dst = inst
+                    .alarms
+                    .get_or_insert_with(pid_tags::AlarmLimits::default);
+                for (dst_lim, src_lim) in [
+                    (&mut dst.ll, &tag_rec.alarms.ll),
+                    (&mut dst.l, &tag_rec.alarms.l),
+                    (&mut dst.h, &tag_rec.alarms.h),
+                    (&mut dst.hh, &tag_rec.alarms.hh),
+                ] {
+                    if let Some(src) = src_lim {
+                        let should_upgrade = dst_lim.is_none()
+                            || (matches!(dst_lim, Some(pid_tags::AlarmLimit::Configured))
+                                && matches!(src, pid_tags::AlarmLimit::Value(_)));
+                        if should_upgrade {
+                            *dst_lim = Some(src.clone());
+                            db_changed = true;
+                        }
+                    }
+                }
             }
             if db_changed {
                 inst.assignment_source = combine_source(&inst.assignment_source, "tag_db");
@@ -971,6 +988,19 @@ pub fn auto_assign_hmi_and_units(
             if h_changed {
                 inst.assignment_source = combine_source(&inst.assignment_source, "isa_heuristic");
                 used_heuristic = true;
+            }
+        }
+
+        // Sugestão heurística pendente de segurança (PSD/ESD/F&G) quando ainda não verificado (SEG-P01: nunca confirma sozinho)
+        if inst.safety.confirmation == pid_pipeline::SafetyConfirmation::Unverified
+            && inst.safety.functions.is_empty()
+            && inst.safety.suggested_function.is_none()
+        {
+            let (_, letters, _) = pid_pipeline::extract_isa_parts(&inst.tag);
+            let suggested =
+                pid_pipeline::suggest_safety_heuristic(&letters, &inst.description, &inst.layer);
+            if suggested.confirmation == pid_pipeline::SafetyConfirmation::SuggestedPending {
+                inst.safety = suggested;
             }
         }
 

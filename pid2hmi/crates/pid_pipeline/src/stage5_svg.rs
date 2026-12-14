@@ -13,7 +13,9 @@ use crate::ir::{
     AttachmentRef, ConnectorDirection, EquipmentKind, PipeClass, SafetyClassification,
     SignalSafetyKind, StructuredAlarmLimits, TopologyConfidence, TopologyVerification, ValveKind,
 };
-use crate::stage3_layout::{estimate_text_width, LayoutPlan, CANVAS_H, CANVAS_W, HEADER_H};
+use crate::stage3_layout::{
+    estimate_text_width, LayoutPlan, CANVAS_H, CANVAS_W, HEADER_H, PSV_CAPTION_DY,
+};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
@@ -501,20 +503,6 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             )
             .ok();
         }
-
-        if let Some(lbl) = &pipe.label {
-            writeln!(
-                svg,
-                r##"    <text x="{x:.1}" y="{y:.1}" text-anchor="{anchor}" font-family="{font}" font-size="{fs:.1}" font-weight="700" fill="#2A3036">{txt}</text>"##,
-                x = lbl.x,
-                y = lbl.y,
-                anchor = esc(&lbl.anchor),
-                font = FONT_STACK,
-                fs = lbl.font_size,
-                txt = esc(&lbl.text),
-            )
-            .ok();
-        }
     }
     // Non-connecting orthogonal crossing hops (visual bridge over vertical line so lack of connection is unambiguous)
     for &(hx, hy) in &plan.line_hops {
@@ -539,6 +527,22 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             jy = jy,
         )
         .ok();
+    }
+    // Render pipe line-number labels last within layer-pipes so no subsequent pipe polyline paints over them
+    for pipe in &plan.pipes {
+        if let Some(lbl) = &pipe.label {
+            writeln!(
+                svg,
+                r##"    <text x="{x:.1}" y="{y:.1}" text-anchor="{anchor}" font-family="{font}" font-size="{fs:.1}" font-weight="700" fill="#2A3036">{txt}</text>"##,
+                x = lbl.x,
+                y = lbl.y,
+                anchor = esc(&lbl.anchor),
+                font = FONT_STACK,
+                fs = lbl.font_size,
+                txt = esc(&lbl.text),
+            )
+            .ok();
+        }
     }
     writeln!(svg, "  </g>").ok();
 
@@ -1645,7 +1649,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         svg,
                         r##"      <text x="{lx:.1}" y="{sy:.1}" text-anchor="{la}" font-family="{font}" font-size="14" font-weight="600" fill="#3A424A">{sp}</text>"##,
                         lx = v.label_x,
-                        sy = v.label_y + 18.0,
+                        sy = v.label_y + PSV_CAPTION_DY,
                         la = esc(&v.label_anchor),
                         font = FONT_STACK,
                         sp = esc(&sp_line),
@@ -1996,7 +2000,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             .as_ref()
             .is_some_and(StructuredAlarmLimits::has_any);
         let has_any_alarms = has_structured_alarms || !inst.node.alarms.is_empty();
-        let tx_raw = inst.node.transmitter_tag.as_deref().unwrap_or("");
+        let tx_owned =
+            format_card_transmitter_label(&inst.node.tag, inst.node.transmitter_tag.as_deref());
+        let tx_raw = tx_owned.as_str();
 
         // Auto-fit and safely truncate tag so long area-prefixed tags never collide with confirmed safety badge
         let badge_w = badge_lbl
@@ -2306,9 +2312,15 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             m.revision.trim()
         )
     };
+    let clean_hdr_title = crate::ir::clean_pid_display_title(&m.title);
+    let display_hdr_title = if clean_hdr_title.is_empty() {
+        m.title.as_str()
+    } else {
+        clean_hdr_title.as_str()
+    };
     let mod_fs = fit_font_size(&m.module_code, 15.0, 11.0, 192.0, true);
     let ptag_fs = fit_font_size(&m.primary_tag, 18.0, 12.0, 192.0, true);
-    let title_fs = fit_font_size(&m.title, 38.0, 22.0, 2200.0, true);
+    let title_fs = fit_font_size(display_hdr_title, 38.0, 22.0, 2200.0, true);
     let ptag_y = if m.module_code.trim().is_empty() {
         58.0
     } else {
@@ -2338,7 +2350,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
         tfs = title_fs,
         module = esc(&m.module_code),
         ptag = esc(&m.primary_tag),
-        title = esc(&m.title),
+        title = esc(display_hdr_title),
         hsub = esc(&header_subtitle),
         doc = esc(&m.doc_number),
         rsub = esc(&right_sub),
@@ -2460,6 +2472,37 @@ fn render_equipment_label(
         sub = esc(&sub_txt),
     )
     .ok();
+}
+
+/// Formats the optional transmitter/function label shown in the card footer without ever
+/// duplicating the instrument's own tag or loop identifier (e.g., `TI-1161-05` inside
+/// `TI-1161-05`, or `PI-1161-15` inside `PIT-1161-15`).
+fn format_card_transmitter_label(tag: &str, transmitter_tag: Option<&str>) -> String {
+    let Some(raw) = transmitter_tag.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    let tag_norm = crate::ir::normalize_tag_canonical(tag);
+    let tx_norm = crate::ir::normalize_tag_canonical(raw);
+    if tx_norm.is_empty() || tx_norm == tag_norm {
+        return String::new();
+    }
+    let (_, tag_letters, tag_suffix) = crate::ir::extract_isa_parts(&tag_norm);
+    let (_, tx_letters, tx_suffix) = crate::ir::extract_isa_parts(&tx_norm);
+    if !tx_suffix.is_empty() && !tag_suffix.is_empty() && tx_suffix == tag_suffix {
+        if tx_letters.is_empty()
+            || tx_letters == tag_letters
+            || tag_letters == format!("{tx_letters}T")
+        {
+            return String::new();
+        }
+        if tx_letters.len() <= 5 {
+            return tx_letters;
+        }
+    }
+    if tx_suffix.is_empty() && tx_letters == tag_letters {
+        return String::new();
+    }
+    raw.to_string()
 }
 
 fn format_points(points: &[(f64, f64)]) -> String {

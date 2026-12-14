@@ -396,6 +396,22 @@ pub fn suggest_safety_heuristic(
             ),
         );
     }
+    if matches!(
+        pref.as_str(),
+        "FD" | "GD" | "GDI" | "GDIT" | "SD" | "SDI" | "HD" | "HDI" | "GAHH" | "GSHH"
+    ) || pref.starts_with("FGS")
+        || desc_up.contains("FGS")
+        || desc_up.contains("F&G")
+        || desc_up.contains("FIRE & GAS")
+        || desc_up.contains("FIRE AND GAS")
+        || layer_up.contains("FGS")
+        || layer_up.contains("F&G")
+    {
+        return SafetyClassification::suggested(
+            SafetyFunction::Fgs,
+            Some("Sugestão heurística pendente (texto/tag F&G — requer confirmação humana)".into()),
+        );
+    }
     SafetyClassification::unknown()
 }
 
@@ -1308,6 +1324,165 @@ pub fn classify_pipe_class(line_number: &str, service_code: &str, dest_hint: &st
     PipeClass::MainProcess
 }
 
+/// Strips title-block field prefixes (`TITLE:`, `DRAWING TITLE:`, `TÍTULO:`) and generic
+/// P&ID boilerplate phrases (`PIPING AND INSTRUMENTATION DIAGRAM`, `P&ID`,
+/// `DIAGRAMA DE TUBULAÇÃO E INSTRUMENTAÇÃO`, etc.) so only the process description remains.
+pub fn clean_pid_display_title(raw: &str) -> String {
+    let mut s = raw
+        .replace(['|', '_'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    const LABEL_PREFIXES: &[&str] = &[
+        "DRAWING TITLE",
+        "DOCUMENT TITLE",
+        "DWG TITLE",
+        "DOC TITLE",
+        "TÍTULO DO DESENHO",
+        "TITULO DO DESENHO",
+        "TÍTULO",
+        "TITULO",
+        "TITLE",
+    ];
+    loop {
+        let trimmed = s.trim_start_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ':' | '-' | '–' | '—' | '/' | '.')
+        });
+        let up = trimmed.to_uppercase();
+        let mut matched_len: Option<usize> = None;
+        for prefix in LABEL_PREFIXES {
+            if up.starts_with(prefix) {
+                let Some(rest) = trimmed.get(prefix.len()..) else {
+                    continue;
+                };
+                if rest.is_empty()
+                    || rest.starts_with(':')
+                    || rest.starts_with('-')
+                    || rest.starts_with('–')
+                    || rest.starts_with('—')
+                    || rest.starts_with(' ')
+                {
+                    // Require explicit separator (`:` / `-` / `–` / `—`) for bare `TITLE`
+                    // so legitimate titles starting with "Title ..." aren't eaten unexpectedly
+                    // unless followed by `:` or a P&ID boilerplate phrase.
+                    let has_sep = rest.trim_start().starts_with(':')
+                        || rest.trim_start().starts_with('-')
+                        || rest.trim_start().starts_with('–')
+                        || rest.trim_start().starts_with('—');
+                    if *prefix != "TITLE"
+                        || has_sep
+                        || rest.trim().to_uppercase().starts_with("PIPING")
+                        || rest.trim().to_uppercase().starts_with("P&ID")
+                        || rest.trim().to_uppercase().starts_with("DIAGRAMA")
+                    {
+                        matched_len = Some(prefix.len());
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(len) = matched_len {
+            s = trimmed
+                .get(len..)
+                .unwrap_or("")
+                .trim_start_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, ':' | '-' | '–' | '—' | '/')
+                })
+                .to_string();
+        } else {
+            s = trimmed.to_string();
+            break;
+        }
+    }
+
+    const BOILERPLATE_PHRASES: &[&str] = &[
+        "PIPING AND INSTRUMENTATION DIAGRAM",
+        "PIPING & INSTRUMENTATION DIAGRAM",
+        "PIPING AND INSTRUMENT DIAGRAM",
+        "PIPING & INSTRUMENT DIAGRAM",
+        "PROCESS AND INSTRUMENTATION DIAGRAM",
+        "PROCESS & INSTRUMENTATION DIAGRAM",
+        "DIAGRAMA DE TUBULAÇÃO E INSTRUMENTAÇÃO",
+        "DIAGRAMA DE TUBULACAO E INSTRUMENTACAO",
+        "P&I DIAGRAM",
+    ];
+    for phrase in BOILERPLATE_PHRASES {
+        let phrase_chars: Vec<char> = phrase.chars().collect();
+        let plen = phrase_chars.len();
+        loop {
+            let chars: Vec<char> = s.chars().collect();
+            let up_chars: Vec<char> = chars
+                .iter()
+                .map(|c| c.to_uppercase().next().unwrap_or(*c))
+                .collect();
+            if up_chars.len() < plen {
+                break;
+            }
+            let mut found_at: Option<usize> = None;
+            for start in 0..=(up_chars.len() - plen) {
+                if up_chars[start..start + plen] == phrase_chars[..] {
+                    let left_ok = start == 0 || !chars[start - 1].is_alphanumeric();
+                    let end = start + plen;
+                    let right_ok = end == chars.len() || !chars[end].is_alphanumeric();
+                    if left_ok && right_ok {
+                        found_at = Some(start);
+                        break;
+                    }
+                }
+            }
+            if let Some(start) = found_at {
+                let before: String = chars[..start].iter().collect();
+                let after: String = chars[start + plen..].iter().collect();
+                s = format!("{before} {after}")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+            } else {
+                break;
+            }
+        }
+    }
+
+    // Strip leading "P&ID" / "P & ID" when followed by a separator or descriptive text
+    loop {
+        let trimmed = s.trim_start_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ':' | '-' | '–' | '—' | '/' | '.')
+        });
+        let up = trimmed.to_uppercase();
+        let strip_len = if up.starts_with("P&ID") {
+            Some(4)
+        } else if up.starts_with("P & ID") {
+            Some(6)
+        } else {
+            None
+        };
+        if let Some(len) = strip_len {
+            let rest = &trimmed[len..];
+            if rest.is_empty()
+                || rest.starts_with(' ')
+                || rest.starts_with('-')
+                || rest.starts_with(':')
+                || rest.starts_with('/')
+                || rest.starts_with('–')
+                || rest.starts_with('—')
+            {
+                s = rest.to_string();
+                continue;
+            }
+        }
+        s = trimmed.to_string();
+        break;
+    }
+
+    s.trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ':' | '-' | '–' | '—' | '/' | '.' | ',')
+    })
+    .split_whitespace()
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 /// Extracts `(area_prefix, isa_letters, loop_suffix)` from a canonicalized engineering tag.
 /// Handles standard tags (`PI-1211-05`, `FIC-101A`), area-prefixed tags (`10-PAHH-1150A1-01`,
 /// `10-XV-1001`), and unhyphenated tags (`PI101`, `XV1001`).
@@ -1495,38 +1670,25 @@ fn concise_transmitter_code(tag_prefix: &str, fn_up: &str) -> Option<String> {
     }
 }
 
-/// Infers explicit ISA alarm/trip codes directly from a tag prefix (e.g. `PAHH` -> `["PAHH"]`)
-/// when no external Tag DB limits were provided.
-fn infer_tag_alarm_codes(prefix: &str) -> Vec<String> {
-    if matches!(
-        prefix,
-        "PAHH"
-            | "PAH"
-            | "PAL"
-            | "PALL"
-            | "TAHH"
-            | "TAH"
-            | "TAL"
-            | "TALL"
-            | "LAHH"
-            | "LAH"
-            | "LAL"
-            | "LALL"
-            | "FAHH"
-            | "FAH"
-            | "FAL"
-            | "FALL"
-            | "VAHH"
-            | "VAH"
-            | "XAHH"
-            | "AAHH"
-            | "AAH"
-            | "PDAHH"
-            | "PDAH"
-            | "PDAL"
-            | "PDALL"
-    ) {
-        vec![prefix.to_string()]
+/// Infers explicit ISA alarm/trip codes directly from a tag prefix (e.g. `PAHH` -> `["PAHH"]`,
+/// `PSHH` -> `["PSHH"]`, `LSL` -> `["LSL"]`) when no external Tag DB limits were provided.
+/// Excludes `ZS*` valve position switches and `HS*` hand switches so travel/hand contacts are
+/// not mislabeled as analog process alarms.
+pub fn infer_tag_alarm_codes(prefix: &str) -> Vec<String> {
+    let up = prefix.trim().to_ascii_uppercase();
+    if up.len() < 3 || up.starts_with("ZS") || up.starts_with("HS") || up.ends_with('V') {
+        return Vec::new();
+    }
+    let is_alarm_or_switch = up.ends_with("AHH")
+        || up.ends_with("ALL")
+        || up.ends_with("AH")
+        || up.ends_with("AL")
+        || up.ends_with("SHH")
+        || up.ends_with("SLL")
+        || up.ends_with("SH")
+        || up.ends_with("SL");
+    if is_alarm_or_switch {
+        vec![up]
     } else {
         Vec::new()
     }
@@ -2103,6 +2265,52 @@ pub fn model_from_simple_instruments(
             }) {
                 inst.linked_to = Some(matched_fe.tag.clone());
                 inst.attached_to = AttachmentRef::MainDischarge;
+            }
+        }
+
+        // Link confirmed PSD / ESD / FGS trip instruments to same-loop shutdown/solenoid valves
+        // (`SDV`, `ESDV`, `BDV`, `XV`, `SSV`, `ESV`, `SOV`) so safety interlock dashed lines render
+        // cleanly without ever fabricating interlocks on unconfirmed tags (SEG-P01).
+        if inst.controls_valve.is_none() {
+            let inst_sk = inst.effective_safety().signal_safety_kind();
+            const SHUTDOWN_VALVE_PREFIXES: &[&str] =
+                &["ESDV", "ESV", "SDV", "BDV", "SSV", "XV", "SOV"];
+            let matched_sdv = valves
+                .iter()
+                .find(|v| {
+                    let (v_area, v_pref, v_suf) = extract_isa_parts(&v.tag);
+                    let v_sk = v.effective_safety().signal_safety_kind();
+                    (inst_sk != SignalSafetyKind::Normal || v_sk != SignalSafetyKind::Normal)
+                        && SHUTDOWN_VALVE_PREFIXES.contains(&v_pref.as_str())
+                        && (v_area == inst_area || v_area.is_none() || inst_area.is_none())
+                        && v_suf == suffix
+                })
+                .or_else(|| {
+                    let inst_has_letter = suffix.chars().any(|c| c.is_ascii_alphabetic());
+                    if inst_has_letter {
+                        return None;
+                    }
+                    valves.iter().find(|v| {
+                        let (v_area, v_pref, v_suf) = extract_isa_parts(&v.tag);
+                        let v_sk = v.effective_safety().signal_safety_kind();
+                        let v_has_letter = v_suf.chars().any(|c| c.is_ascii_alphabetic());
+                        !v_has_letter
+                            && (inst_sk != SignalSafetyKind::Normal
+                                || v_sk != SignalSafetyKind::Normal)
+                            && SHUTDOWN_VALVE_PREFIXES.contains(&v_pref.as_str())
+                            && v_area == inst_area
+                            && loop_stem(&v_suf) == stem
+                    })
+                });
+            if let Some(sdv) = matched_sdv {
+                let eff_sk = inst_sk.merge(sdv.effective_safety().signal_safety_kind());
+                inst.controls_valve = Some(sdv.tag.clone());
+                model.control_signals.push(SignalEdge {
+                    from_tag: inst.tag.clone(),
+                    to_tag: sdv.tag.clone(),
+                    label: eff_sk.as_str().to_ascii_uppercase(),
+                    is_psd: eff_sk.is_shutdown(),
+                });
             }
         }
     }

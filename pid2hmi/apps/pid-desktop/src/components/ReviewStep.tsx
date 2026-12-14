@@ -1295,7 +1295,9 @@ export function ReviewStep({
                     }}
                     className="neu-badge font-mono-tech px-2 py-0.5 text-[10px] font-bold uppercase"
                   >
-                    {editSafety.confirmation}
+                    {editSafety.confirmation === "suggested_pending" && editSafety.suggested_function
+                      ? `${tr(lang, "sugestão", "suggested")}: ${editSafety.suggested_function.toUpperCase()}`
+                      : editSafety.confirmation}
                   </span>
                 </div>
 
@@ -1366,8 +1368,18 @@ export function ReviewStep({
                       disabled={!ready}
                       title={tr(lang, "Confirmar manualmente a classificação de segurança sugerida", "Manually confirm the suggested safety classification")}
                       onClick={() => {
+                        const nextFns = [...editSafety.functions.filter((f) => f !== "unknown")];
+                        if (
+                          editSafety.suggested_function &&
+                          editSafety.suggested_function !== "unknown" &&
+                          !nextFns.includes(editSafety.suggested_function)
+                        ) {
+                          nextFns.push(editSafety.suggested_function);
+                        }
                         const confirmed: SafetyClassification = {
                           ...editSafety,
+                          functions: nextFns,
+                          suggested_function: null,
                           provenance: "manual_review",
                           confirmation: "confirmed",
                         };
@@ -1376,7 +1388,9 @@ export function ReviewStep({
                       }}
                       className="hmi-btn hmi-btn-emerald h-7 px-2.5 text-[11px]"
                     >
-                      {tr(lang, "Confirmar sugestão", "Confirm suggestion")}
+                      {editSafety.suggested_function
+                        ? `${tr(lang, "Confirmar sugestão", "Confirm suggestion")} (${editSafety.suggested_function.toUpperCase()})`
+                        : tr(lang, "Confirmar sugestão", "Confirm suggestion")}
                     </button>
                     <button
                       type="button"
@@ -1385,6 +1399,7 @@ export function ReviewStep({
                       onClick={() => {
                         const rejected: SafetyClassification = {
                           functions: [],
+                          suggested_function: null,
                           provenance: "manual_review",
                           confirmation: "rejected",
                           note: editSafety.note ?? null,
@@ -1399,33 +1414,70 @@ export function ReviewStep({
                   </div>
                 )}
 
-                {onBulkSafety && filtered.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[10.5px]">
-                    <button
-                      type="button"
-                      disabled={!ready}
-                      title={tr(lang, "Remover a classificação de segurança em lote de todos os tags filtrados", "Bulk-clear safety classification on all filtered tags")}
-                      onClick={() =>
-                        void onBulkSafety(
-                          filtered.map(({ index }) => index),
-                          {
-                            functions: [],
-                            provenance: "manual_review",
-                            confirmation: "unverified",
-                            note: null,
+                {onBulkSafety && filtered.length > 1 && (() => {
+                  const pendingSuggestedIndices = filtered
+                    .filter(
+                      ({ inst }) =>
+                        inst.safety?.confirmation === "suggested_pending" &&
+                        Boolean(inst.safety?.suggested_function)
+                    )
+                    .map(({ index }) => index);
+                  return (
+                    <div className="flex flex-wrap items-center gap-2 pt-1 text-[10.5px]">
+                      {pendingSuggestedIndices.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={!ready}
+                          title={tr(
+                            lang,
+                            "Confirmar em lote todas as sugestões PSD/ESD/F&G nos tags filtrados",
+                            "Bulk-confirm all PSD/ESD/F&G suggestions across filtered tags"
+                          )}
+                          onClick={() =>
+                            void onBulkSafety(pendingSuggestedIndices, {
+                              functions: [],
+                              suggested_function: null,
+                              provenance: "manual_review",
+                              confirmation: "confirmed",
+                              note: null,
+                            })
                           }
-                        )
-                      }
-                      className="hmi-btn h-7 px-2.5 text-[10.5px]"
-                    >
-                      {tr(
-                        lang,
-                        `Limpar segurança nos ${filtered.length} filtrados`,
-                        `Clear safety on ${filtered.length} filtered`
+                          className="hmi-btn hmi-btn-emerald h-7 px-2.5 text-[10.5px]"
+                        >
+                          {tr(
+                            lang,
+                            `Confirmar PSD/ESD sugeridos (${pendingSuggestedIndices.length})`,
+                            `Confirm suggested PSD/ESD (${pendingSuggestedIndices.length})`
+                          )}
+                        </button>
                       )}
-                    </button>
-                  </div>
-                )}
+                      <button
+                        type="button"
+                        disabled={!ready}
+                        title={tr(lang, "Remover a classificação de segurança em lote de todos os tags filtrados", "Bulk-clear safety classification on all filtered tags")}
+                        onClick={() =>
+                          void onBulkSafety(
+                            filtered.map(({ index }) => index),
+                            {
+                              functions: [],
+                              suggested_function: null,
+                              provenance: "manual_review",
+                              confirmation: "unverified",
+                              note: null,
+                            }
+                          )
+                        }
+                        className="hmi-btn h-7 px-2.5 text-[10.5px]"
+                      >
+                        {tr(
+                          lang,
+                          `Limpar segurança nos ${filtered.length} filtrados`,
+                          `Clear safety on ${filtered.length} filtered`
+                        )}
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 <div>
                   <label

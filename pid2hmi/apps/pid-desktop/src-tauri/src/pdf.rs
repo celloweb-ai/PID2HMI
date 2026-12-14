@@ -388,8 +388,33 @@ fn is_glued_alarm_or_note_token(token: &str) -> bool {
             | "XAH"
             | "XALL"
             | "XAHH"
+            | "PDAL"
+            | "PDAH"
+            | "PDALL"
+            | "PDAHH"
+            | "PSL"
+            | "PSH"
+            | "PSLL"
+            | "PSHH"
+            | "TSL"
+            | "TSH"
+            | "TSLL"
+            | "TSHH"
+            | "LSL"
+            | "LSH"
+            | "LSLL"
+            | "LSHH"
+            | "FSL"
+            | "FSH"
+            | "FSLL"
+            | "FSHH"
+            | "HH"
+            | "LL"
             | "PSD"
             | "ESD"
+            | "FGS"
+            | "F&G"
+            | "SIS"
             | "NOTE"
             | "NOTES"
             | "VC1"
@@ -407,12 +432,25 @@ fn is_glued_alarm_or_note_token(token: &str) -> bool {
 /// `HPL-1196B-20BARG16` -> `HPL-1196B`; `HPL-1440D-1025X` -> `HPL-1440D`).
 ///
 /// Política de segurança (SEG-P01): mesmo que o sufixo colado contenha `PSD`, `ESD`, `HH` ou `LL`,
-/// esta função NUNCA confirma classificação de segurança PSD/ESD — apenas limpa o identificador e
-/// registra eventuais códigos de alarme como `AlarmLimit::Configured` (`"X"`).
+/// esta função NUNCA confirma classificação de segurança PSD/ESD — apenas limpa o identificador,
+/// registra eventuais códigos de alarme como `AlarmLimit::Configured` (`"X"`) e retorna sugestão
+/// pendente (`Option<SafetyFunction>`) para revisão humana explícita.
 pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::AlarmLimits>) {
+    let (clean, alarms, _) = strip_glued_tag_suffix_with_safety(tag);
+    (clean, alarms)
+}
+
+pub(crate) fn strip_glued_tag_suffix_with_safety(
+    tag: &str,
+) -> (
+    String,
+    Option<pid_tags::AlarmLimits>,
+    Option<pid_pipeline::SafetyFunction>,
+) {
     let mut clean = tag.trim().to_ascii_uppercase();
     let mut limits = pid_tags::AlarmLimits::default();
     let mut has_alarm = false;
+    let mut glued_safety: Option<pid_pipeline::SafetyFunction> = None;
 
     // 0. Remove sigla de sistema colada na frente de prefixo composto SHX (`VMSTI/VI/KI-12` -> `TI/VI/KI-12`).
     for sys in ["VMS", "DCS", "UCP", "SIS", "PLC"] {
@@ -451,14 +489,26 @@ pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::Ala
 
     // 2. Remove sufixos colados sem espaço no segmento final (ordem do mais longo ao mais curto).
     const GLUED_ALARMS: &[(&str, &str)] = &[
+        ("PDALL", "LL"),
+        ("PDAHH", "HH"),
+        ("PDSLL", "LL"),
+        ("PDSHH", "HH"),
         ("PALL", "LL"),
         ("PAHH", "HH"),
+        ("PSLL", "LL"),
+        ("PSHH", "HH"),
         ("TALL", "LL"),
         ("TAHH", "HH"),
+        ("TSLL", "LL"),
+        ("TSHH", "HH"),
         ("LALL", "LL"),
         ("LAHH", "HH"),
+        ("LSLL", "LL"),
+        ("LSHH", "HH"),
         ("FALL", "LL"),
         ("FAHH", "HH"),
+        ("FSLL", "LL"),
+        ("FSHH", "HH"),
         ("AALL", "LL"),
         ("AAHH", "HH"),
         ("VALL", "LL"),
@@ -469,14 +519,28 @@ pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::Ala
         ("ZAHH", "HH"),
         ("XALL", "LL"),
         ("XAHH", "HH"),
+        ("GAHH", "HH"),
+        ("GSHH", "HH"),
+        ("PDAL", "L"),
+        ("PDAH", "H"),
+        ("PDSL", "L"),
+        ("PDSH", "H"),
         ("PAL", "L"),
         ("PAH", "H"),
+        ("PSL", "L"),
+        ("PSH", "H"),
         ("TAL", "L"),
         ("TAH", "H"),
+        ("TSL", "L"),
+        ("TSH", "H"),
         ("LAL", "L"),
         ("LAH", "H"),
+        ("LSL", "L"),
+        ("LSH", "H"),
         ("FAL", "L"),
         ("FAH", "H"),
+        ("FSL", "L"),
+        ("FSH", "H"),
         ("AAL", "L"),
         ("AAH", "H"),
         ("VAL", "L"),
@@ -487,8 +551,13 @@ pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::Ala
         ("ZAH", "H"),
         ("XAL", "L"),
         ("XAH", "H"),
+        ("GAL", "L"),
+        ("GAH", "H"),
+        ("GSH", "H"),
     ];
-    const GLUED_NOTES: &[&str] = &["NOTES", "NOTE", "PSD", "ESD", "VC1", "VC2", "VC3", "VC4"];
+    const GLUED_NOTES: &[&str] = &[
+        "NOTES", "NOTE", "ESD", "PSD", "FGS", "SIS", "VC1", "VC2", "VC3", "VC4",
+    ];
 
     let valid_remaining_tail = |rem: &str| -> bool {
         let bytes = rem.as_bytes();
@@ -511,6 +580,20 @@ pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::Ala
             for &note in GLUED_NOTES {
                 if let Some(rem) = cur_tail.strip_suffix(note) {
                     if rem.bytes().take_while(|b| b.is_ascii_digit()).count() >= 2 {
+                        match note {
+                            "ESD" => glued_safety = Some(pid_pipeline::SafetyFunction::Esd),
+                            "PSD" | "SIS" => {
+                                if glued_safety != Some(pid_pipeline::SafetyFunction::Esd) {
+                                    glued_safety = Some(pid_pipeline::SafetyFunction::Psd);
+                                }
+                            }
+                            "FGS" => {
+                                if glued_safety.is_none() {
+                                    glued_safety = Some(pid_pipeline::SafetyFunction::Fgs);
+                                }
+                            }
+                            _ => {}
+                        }
                         cur_tail = rem;
                         peeled = true;
                         peeled_any = true;
@@ -548,10 +631,12 @@ pub(crate) fn strip_glued_tag_suffix(tag: &str) -> (String, Option<pid_tags::Ala
                 }
                 has_alarm = true;
             }
+        } else {
+            glued_safety = None;
         }
     }
 
-    (clean, has_alarm.then_some(limits))
+    (clean, has_alarm.then_some(limits), glued_safety)
 }
 
 /// Normaliza sufixos industriais estendidos que complementam `pid_isa::parse_tag`:
@@ -839,16 +924,70 @@ fn merge_alarm_limits(
     }
 }
 
+fn intrinsic_alarm_limits_for_tag(tag: &str) -> Option<pid_tags::AlarmLimits> {
+    let (_, letters, _) = pid_pipeline::extract_isa_parts(tag);
+    if letters.len() < 3
+        || letters.starts_with("ZS")
+        || letters.starts_with("HS")
+        || letters.ends_with('V')
+    {
+        return None;
+    }
+    let mut lim = pid_tags::AlarmLimits::default();
+    if letters.ends_with("AHH") || letters.ends_with("SHH") {
+        lim.hh = Some(pid_tags::AlarmLimit::Configured);
+    } else if letters.ends_with("ALL") || letters.ends_with("SLL") {
+        lim.ll = Some(pid_tags::AlarmLimit::Configured);
+    } else if letters.ends_with("AH") || letters.ends_with("SH") {
+        lim.h = Some(pid_tags::AlarmLimit::Configured);
+    } else if letters.ends_with("AL") || letters.ends_with("SL") {
+        lim.l = Some(pid_tags::AlarmLimit::Configured);
+    } else {
+        return None;
+    }
+    Some(lim)
+}
+
+fn merge_pending_safety(
+    target: &mut pid_pipeline::SafetyClassification,
+    incoming: pid_pipeline::SafetyClassification,
+) {
+    if target.confirmation == pid_pipeline::SafetyConfirmation::Unverified
+        && target.functions.is_empty()
+        && target.suggested_function.is_none()
+        && (incoming.suggested_function.is_some()
+            || incoming.confirmation != pid_pipeline::SafetyConfirmation::Unverified)
+    {
+        *target = incoming;
+    }
+}
+
 fn emit(
     p: &mut Project,
     seen: &mut HashMap<String, usize>,
     tag: String,
     s: PdfSource,
 ) -> Result<(), String> {
-    let (tag, stripped_alarms) = strip_glued_tag_suffix(&tag);
+    let (tag, stripped_alarms, glued_safety) = strip_glued_tag_suffix_with_safety(&tag);
+    let mut initial_alarms = stripped_alarms;
+    merge_alarm_limits(&mut initial_alarms, intrinsic_alarm_limits_for_tag(&tag));
+    let (_, letters, _) = pid_pipeline::extract_isa_parts(&tag);
+    let initial_safety = if let Some(sf) = glued_safety {
+        pid_pipeline::SafetyClassification::suggested(
+            sf,
+            Some(
+                "Sinal de segurança colado à tag no P&ID — requer confirmação humana (SEG-P01)"
+                    .into(),
+            ),
+        )
+    } else {
+        pid_pipeline::suggest_safety_heuristic(&letters, "", "")
+    };
+
     if let Some(&i) = seen.get(&tag) {
         p.instruments[i].pdf_sources.push(s);
-        merge_alarm_limits(&mut p.instruments[i].alarms, stripped_alarms);
+        merge_alarm_limits(&mut p.instruments[i].alarms, initial_alarms);
+        merge_pending_safety(&mut p.instruments[i].safety, initial_safety);
     } else {
         if p.instruments.len() >= MAX_CANDIDATES {
             return Err(format!(
@@ -861,7 +1000,7 @@ fn emit(
             function: String::new(),
             unit: String::new(),
             description: String::new(),
-            alarms: stripped_alarms,
+            alarms: initial_alarms,
             assignment_source: String::new(),
             decision: crate::domain::ReviewDecision::Pending,
             layer: format!("PDF page {} — pt, top-left", s.page),
@@ -869,6 +1008,7 @@ fn emit(
             x: Some(s.bbox[0]),
             y: Some(s.bbox[1]),
             pdf_sources: vec![s],
+            safety: initial_safety,
             ..Default::default()
         });
     }
@@ -1629,12 +1769,40 @@ fn is_generic_pid_subtitle(text: &str) -> bool {
     )
 }
 
+fn is_prefixed_titleblock_anchor(text: &str) -> bool {
+    let up = text
+        .trim()
+        .to_uppercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    const PREFIXED_LABELS: &[&str] = &[
+        "TITLE:",
+        "DRAWING TITLE:",
+        "DWG TITLE:",
+        "DOCUMENT TITLE:",
+        "DOC TITLE:",
+        "TITULO:",
+        "TÍTULO:",
+        "TITULO DO DESENHO:",
+        "TÍTULO DO DESENHO:",
+        "TITLE -",
+        "DRAWING TITLE -",
+        "DOCUMENT TITLE -",
+        "TITLE PIPING",
+        "TITLE P&ID",
+        "TITLE DIAGRAMA",
+    ];
+    PREFIXED_LABELS.iter().any(|p| up.starts_with(p))
+}
+
 fn normalize_extracted_title(raw: &str) -> Option<String> {
-    let cleaned = raw
+    let collapsed = raw
         .replace(['|', '_'], " ")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
+    let cleaned = pid_pipeline::clean_pid_display_title(&collapsed);
     let trimmed = cleaned
         .trim_matches(|c: char| c == ':' || c == '-' || c == '/' || c == '.' || c.is_whitespace())
         .trim();
@@ -1863,9 +2031,18 @@ pub fn extract_titleblock_title(pages: &[ExtractedPage]) -> Option<String> {
     }
 
     // Strategy A: Explicit "TITLE" / "DRAWING TITLE" / "TÍTULO" anchor label inside titleblock
+    // (either standalone label or inline-prefixed like "TITLE: PIPING AND INSTRUMENTATION DIAGRAM ...")
     for anchor in &segments {
-        if !is_titleblock_anchor_label(&anchor.text) {
+        let exact_anchor = is_titleblock_anchor_label(&anchor.text);
+        let prefixed_anchor = !exact_anchor && is_prefixed_titleblock_anchor(&anchor.text);
+        if !exact_anchor && !prefixed_anchor {
             continue;
+        }
+        // If anchor segment itself carries inline text after "TITLE:", strip boilerplate and use it if descriptive
+        if prefixed_anchor {
+            if let Some(norm) = normalize_extracted_title(&anchor.text) {
+                return Some(norm);
+            }
         }
         // First check same-line right-hand value (e.g., "TITLE: FUEL GAS SYSTEM")
         if let Some(inline) = segments.iter().find(|s| {
@@ -2424,10 +2601,13 @@ pub fn extract_project_from_pages_labeled(
             used_words.insert(j);
         }
 
-        // Passo final da página: associa unidades de engenharia explícitas escritas próximas aos
-        // instrumentos no P&ID (normalizadas contra o catálogo canônico, preservando bar ≠ barg ≠ bara).
+        // Passo final da página: associa unidades de engenharia explícitas, indicadores de alarme
+        // (L, LL, H, HH, PAH, PAHH, PAL, PALL, etc.) e chamadas de segurança (PSD, ESD, F&G)
+        // escritos próximos às bolhas no P&ID.
         attach_nearby_pdf_units(&mut p, page_idx_1, &words, &used_words);
+        attach_nearby_pdf_alarms_and_safety(&mut p, page_idx_1, size, &words, &used_words);
     }
+    propagate_same_loop_alarms(&mut p);
 
     if p.instruments.is_empty() {
         if let Some(&pg) = diag.outlined_pages.first() {
@@ -2611,6 +2791,369 @@ fn attach_nearby_pdf_units(
     }
 }
 
+#[derive(Debug, Clone)]
+struct NearbyAlarmCallout {
+    limits: pid_tags::AlarmLimits,
+    var_filter: Option<char>,
+    cx: f64,
+    cy: f64,
+    max_dx: f64,
+    max_dy: f64,
+}
+
+fn parse_optional_setpoint_number(raw: &str) -> Option<f64> {
+    let trimmed = raw
+        .trim()
+        .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | ';' | ':' | '='));
+    if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let norm = if trimmed.contains(',') && !trimmed.contains('.') {
+        trimmed.replace(',', ".")
+    } else {
+        trimmed.to_string()
+    };
+    norm.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn parse_single_alarm_code(code: &str) -> Option<(&'static str, Option<char>, bool)> {
+    let up = code.trim().to_ascii_uppercase();
+    match up.as_str() {
+        "LL" => return Some(("LL", None, true)),
+        "HH" => return Some(("HH", None, true)),
+        "L" => return Some(("L", None, false)),
+        "H" => return Some(("H", None, false)),
+        "ALL" | "SLL" => return Some(("LL", None, true)),
+        "AHH" | "SHH" => return Some(("HH", None, true)),
+        "AL" | "SL" => return Some(("L", None, true)),
+        "AH" | "SH" => return Some(("H", None, true)),
+        _ => {}
+    }
+    if up.len() < 3 || up.starts_with("ZS") || up.starts_with("HS") || up.ends_with('V') {
+        return None;
+    }
+    let var_char = up.chars().next().filter(|c| c.is_ascii_alphabetic());
+    if up.ends_with("AHH") || up.ends_with("SHH") {
+        Some(("HH", var_char, true))
+    } else if up.ends_with("ALL") || up.ends_with("SLL") {
+        Some(("LL", var_char, true))
+    } else if up.ends_with("AH") || up.ends_with("SH") {
+        Some(("H", var_char, true))
+    } else if up.ends_with("AL") || up.ends_with("SL") {
+        Some(("L", var_char, true))
+    } else {
+        None
+    }
+}
+
+fn parse_pdf_alarm_callout_token(
+    raw: &str,
+    trailing_num: Option<f64>,
+) -> Option<(pid_tags::AlarmLimits, Option<char>, bool, bool)> {
+    let cleaned = raw
+        .trim()
+        .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | ';'));
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (code_part, inline_val, used_trailing) =
+        if let Some((lhs, rhs)) = cleaned.split_once(['=', ':']) {
+            (lhs.trim(), parse_optional_setpoint_number(rhs), false)
+        } else {
+            (cleaned, None, false)
+        };
+    let parts: Vec<&str> = code_part
+        .split(['/', '+'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+
+    let mut limits = pid_tags::AlarmLimits::default();
+    let mut var_filter: Option<char> = None;
+    let mut all_explicit = true;
+    for p in &parts {
+        let (lvl, vf, is_explicit) = parse_single_alarm_code(p)?;
+        if let Some(c) = vf {
+            if var_filter.is_some_and(|prev| prev != c) {
+                return None;
+            }
+            var_filter = Some(c);
+        }
+        if !is_explicit && parts.len() == 1 {
+            all_explicit = false;
+        }
+        let lim_val = if parts.len() == 1 {
+            inline_val
+                .or(trailing_num)
+                .map(pid_tags::AlarmLimit::Value)
+                .unwrap_or(pid_tags::AlarmLimit::Configured)
+        } else {
+            pid_tags::AlarmLimit::Configured
+        };
+        match lvl {
+            "LL" => limits.ll = Some(lim_val),
+            "L" => limits.l = Some(lim_val),
+            "H" => limits.h = Some(lim_val),
+            "HH" => limits.hh = Some(lim_val),
+            _ => {}
+        }
+    }
+    let consumed_trailing = parts.len() == 1 && inline_val.is_none() && trailing_num.is_some();
+    Some((
+        limits,
+        var_filter,
+        all_explicit,
+        used_trailing || consumed_trailing,
+    ))
+}
+
+fn parse_pdf_safety_callout_token(raw: &str) -> Option<pid_pipeline::SafetyFunction> {
+    let up = raw
+        .trim()
+        .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | ';' | ':' | '.'))
+        .to_ascii_uppercase();
+    match up.as_str() {
+        "ESD" | "ESD-1" | "ESD-2" | "ESD-01" | "ESD-02" | "ESD1" | "ESD2" | "ESD-0" => {
+            Some(pid_pipeline::SafetyFunction::Esd)
+        }
+        "PSD" | "PSD-1" | "PSD-2" | "PSD-01" | "PSD-02" | "PSD1" | "PSD2" | "SIS" => {
+            Some(pid_pipeline::SafetyFunction::Psd)
+        }
+        "FGS" | "F&G" => Some(pid_pipeline::SafetyFunction::Fgs),
+        _ => None,
+    }
+}
+
+fn attach_nearby_pdf_alarms_and_safety(
+    project: &mut Project,
+    page_idx_1: usize,
+    page_size: [f64; 2],
+    words: &[Word],
+    used_words: &HashSet<usize>,
+) {
+    let pw = page_size[0];
+    let ph = page_size[1];
+    let mut alarm_callouts: Vec<NearbyAlarmCallout> = Vec::new();
+    let mut safety_callouts: Vec<(pid_pipeline::SafetyFunction, f64, f64)> = Vec::new();
+
+    let mut skip_next = false;
+    for (idx, w) in words.iter().enumerate() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if used_words.contains(&idx) || w.is_vertical() {
+            continue;
+        }
+        let text = w.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let cx = (w.b[0] + w.b[2]) * 0.5;
+        let cy = (w.b[1] + w.b[3]) * 0.5;
+
+        // Ignore drawing border grid markers and right-hand titleblock/general-notes legend area
+        if pw > 300.0 && ph > 300.0 {
+            let near_border = cx <= 36.0 || cx >= pw - 36.0 || cy <= 36.0 || cy >= ph - 36.0;
+            let in_titleblock = cx >= pw * 0.52 && cy >= ph * 0.74;
+            let in_notes_column = pw >= 1000.0 && cx >= pw * 0.82 && cy < ph * 0.74;
+            if near_border || in_titleblock || in_notes_column {
+                continue;
+            }
+        }
+
+        if let Some(sf) = parse_pdf_safety_callout_token(text) {
+            safety_callouts.push((sf, cx, cy));
+            continue;
+        }
+
+        let next_num = if idx + 1 < words.len()
+            && !used_words.contains(&(idx + 1))
+            && !words[idx + 1].is_vertical()
+        {
+            let nw = &words[idx + 1];
+            let same_line = (((nw.b[1] + nw.b[3]) * 0.5) - cy).abs() <= 8.0;
+            let close_x = nw.b[0] >= w.b[2] - 2.0 && nw.b[0] - w.b[2] <= 18.0;
+            if same_line && close_x {
+                parse_optional_setpoint_number(&nw.text)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some((limits, var_filter, is_explicit, consumed_next)) =
+            parse_pdf_alarm_callout_token(text, next_num)
+        {
+            if consumed_next {
+                skip_next = true;
+            }
+            let (max_dx, max_dy) = if is_explicit {
+                (92.0, 56.0)
+            } else {
+                // Single-letter H / L callouts only bind when right next to an instrument bubble
+                (40.0, 28.0)
+            };
+            alarm_callouts.push(NearbyAlarmCallout {
+                limits,
+                var_filter,
+                cx,
+                cy,
+                max_dx,
+                max_dy,
+            });
+        }
+    }
+
+    // 1. Bind each alarm callout to its nearest compatible analog/switch instrument on the page
+    for callout in alarm_callouts {
+        let mut best_idx: Option<(f64, usize)> = None;
+        for (i_idx, inst) in project.instruments.iter().enumerate() {
+            let (_, letters, _) = pid_pipeline::extract_isa_parts(&inst.tag);
+            if letters.is_empty()
+                || letters.len() == 1
+                || letters.ends_with('V')
+                || matches!(
+                    letters.as_str(),
+                    "FE" | "FO" | "RO" | "ZSO" | "ZSC" | "HS" | "TW" | "TE"
+                )
+            {
+                continue;
+            }
+            if let Some(req_var) = callout.var_filter {
+                if letters.chars().next() != Some(req_var) {
+                    continue;
+                }
+            }
+            let Some(src) = inst.pdf_sources.iter().find(|s| s.page == page_idx_1) else {
+                continue;
+            };
+            let icx = (src.bbox[0] + src.bbox[2]) * 0.5;
+            let icy = (src.bbox[1] + src.bbox[3]) * 0.5;
+            let dx = callout.cx - icx;
+            let dy = callout.cy - icy;
+            if dx.abs() <= callout.max_dx && dy.abs() <= callout.max_dy {
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist <= 96.0 && best_idx.is_none_or(|(bd, _)| dist < bd) {
+                    best_idx = Some((dist, i_idx));
+                }
+            }
+        }
+        if let Some((_, win_idx)) = best_idx {
+            merge_alarm_limits(
+                &mut project.instruments[win_idx].alarms,
+                Some(callout.limits),
+            );
+        }
+    }
+
+    // 2. Bind each PSD / ESD / F&G callout as a non-confirming pending suggestion (SEG-P01)
+    for (sf, sx, sy) in safety_callouts {
+        let mut best_idx: Option<(f64, usize)> = None;
+        for (i_idx, inst) in project.instruments.iter().enumerate() {
+            let (_, letters, _) = pid_pipeline::extract_isa_parts(&inst.tag);
+            if letters.len() <= 1 || matches!(letters.as_str(), "FE" | "FO" | "RO" | "PG" | "TG") {
+                continue;
+            }
+            let Some(src) = inst.pdf_sources.iter().find(|s| s.page == page_idx_1) else {
+                continue;
+            };
+            let icx = (src.bbox[0] + src.bbox[2]) * 0.5;
+            let icy = (src.bbox[1] + src.bbox[3]) * 0.5;
+            let dx = sx - icx;
+            let dy = sy - icy;
+            if dx.abs() <= 105.0 && dy.abs() <= 68.0 {
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist <= 112.0 && best_idx.is_none_or(|(bd, _)| dist < bd) {
+                    best_idx = Some((dist, i_idx));
+                }
+            }
+        }
+        if let Some((_, win_idx)) = best_idx {
+            let suggested = pid_pipeline::SafetyClassification::suggested(
+                sf,
+                Some(
+                    "Sinal de segurança detectado próximo ao tag no desenho P&ID — requer confirmação humana (SEG-P01)"
+                        .into(),
+                ),
+            );
+            merge_pending_safety(&mut project.instruments[win_idx].safety, suggested);
+        }
+    }
+}
+
+/// Propaga níveis de alarme (`LL`, `L`, `H`, `HH`) de tags dedicados de alarme/chave (`PAHH-1161-15`,
+/// `PAL-1161-15`, `PSHH-1161-15`, etc.) para o transmissor/indicador/controlador irmão da mesma malha
+/// (`PIT-1161-15`, `PI-1161-15`, `PIC-1161-15`), preservando `SEG-P01` (nunca altera `safety`).
+fn propagate_same_loop_alarms(project: &mut Project) {
+    let mut by_loop: HashMap<(Option<String>, char, String), pid_tags::AlarmLimits> =
+        HashMap::new();
+    for inst in &project.instruments {
+        let Some(ref al) = inst.alarms else {
+            continue;
+        };
+        if !al.has_any() {
+            continue;
+        }
+        let (area, letters, suffix) = pid_pipeline::extract_isa_parts(&inst.tag);
+        if suffix.is_empty()
+            || letters.len() < 3
+            || letters.starts_with("ZS")
+            || letters.starts_with("HS")
+            || letters.ends_with('V')
+        {
+            continue;
+        }
+        let is_alarm_or_switch = letters.ends_with("AHH")
+            || letters.ends_with("ALL")
+            || letters.ends_with("AH")
+            || letters.ends_with("AL")
+            || letters.ends_with("SHH")
+            || letters.ends_with("SLL")
+            || letters.ends_with("SH")
+            || letters.ends_with("SL");
+        if !is_alarm_or_switch {
+            continue;
+        }
+        let Some(var_c) = letters.chars().next() else {
+            continue;
+        };
+        let entry = by_loop.entry((area, var_c, suffix)).or_default();
+        let mut opt = Some(entry.clone());
+        merge_alarm_limits(&mut opt, Some(al.clone()));
+        if let Some(merged) = opt {
+            *entry = merged;
+        }
+    }
+    if by_loop.is_empty() {
+        return;
+    }
+    for inst in &mut project.instruments {
+        let (area, letters, suffix) = pid_pipeline::extract_isa_parts(&inst.tag);
+        if suffix.is_empty() || letters.len() < 2 || letters.ends_with('V') {
+            continue;
+        }
+        let is_primary_loop_tag = letters.ends_with('I')
+            || letters.ends_with("IT")
+            || letters.ends_with('T')
+            || letters.ends_with("IC")
+            || letters.ends_with('C');
+        if !is_primary_loop_tag {
+            continue;
+        }
+        let Some(var_c) = letters.chars().next() else {
+            continue;
+        };
+        if let Some(loop_alarms) = by_loop.get(&(area, var_c, suffix)) {
+            merge_alarm_limits(&mut inst.alarms, Some(loop_alarms.clone()));
+        }
+    }
+}
+
 /// Mescla instrumentos recém-extraídos (ex.: via camada `pdf.js` ou OCR nativo em tiles) no
 /// `Project` ativo sem duplicar tags ou ocorrências espaciais já existentes.
 /// Retorna a quantidade de tags novos adicionados.
@@ -2638,6 +3181,8 @@ pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> 
                     existing.assignment_source = inst.assignment_source;
                 }
             }
+            merge_alarm_limits(&mut existing.alarms, inst.alarms);
+            merge_pending_safety(&mut existing.safety, inst.safety);
             for src in inst.pdf_sources {
                 let dup_loc = existing.pdf_sources.iter().any(|s| {
                     s.page == src.page
@@ -2656,6 +3201,7 @@ pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> 
             added_tags += 1;
         }
     }
+    propagate_same_loop_alarms(target);
     added_tags
 }
 
@@ -3686,5 +4232,159 @@ mod tests {
         assert_eq!(pit.unit, "barg");
         assert_eq!(pit.assignment_source, "pdf_drawing");
         assert_eq!(vit.unit, "mm/s rms");
+    }
+
+    #[test]
+    fn extracts_titleblock_stripping_inline_title_label_and_pid_boilerplate() {
+        let page = ExtractedPage {
+            width: 2384.0,
+            height: 1684.0,
+            words: vec![
+                word_box("TI-1161-05", 400.0, 500.0, 460.0, 512.0),
+                word_box("TITLE:", 1720.0, 1435.0, 1762.0, 1448.0),
+                word_box("PIPING", 1768.0, 1435.0, 1815.0, 1448.0),
+                word_box("AND", 1821.0, 1435.0, 1850.0, 1448.0),
+                word_box("INSTRUMENTATION", 1856.0, 1435.0, 1985.0, 1448.0),
+                word_box("DIAGRAM", 1991.0, 1435.0, 2055.0, 1448.0),
+                word_box("10", 2061.0, 1435.0, 2078.0, 1448.0),
+                word_box("AI", 2084.0, 1435.0, 2100.0, 1448.0),
+                word_box("LI", 2106.0, 1435.0, 2120.0, 1448.0),
+                word_box("LING", 2126.0, 1435.0, 2162.0, 1448.0),
+            ],
+            annotation_words: 0,
+            total_paths: 0,
+            short_paths: 0,
+            ocr_reason: None,
+        };
+
+        let title = extract_titleblock_title(&[page]).expect("cleaned titleblock title expected");
+        assert_eq!(title, "10 AI LI LING");
+    }
+
+    #[test]
+    fn extracts_titleblock_skipping_generic_pid_subtitle_line_below_title_anchor() {
+        let page = ExtractedPage {
+            width: 2384.0,
+            height: 1684.0,
+            words: vec![
+                word_box("PIT-1161-15", 400.0, 500.0, 460.0, 512.0),
+                word_box("TITLE:", 1720.0, 1410.0, 1762.0, 1418.0),
+                word_box("PIPING", 1768.0, 1410.0, 1815.0, 1418.0),
+                word_box("AND", 1821.0, 1410.0, 1850.0, 1418.0),
+                word_box("INSTRUMENTATION", 1856.0, 1410.0, 1985.0, 1418.0),
+                word_box("DIAGRAM", 1991.0, 1410.0, 2055.0, 1418.0),
+                word_box("FUEL", 1720.0, 1440.0, 1765.0, 1453.0),
+                word_box("GAS", 1772.0, 1440.0, 1805.0, 1453.0),
+                word_box("SCRUBBER", 1812.0, 1440.0, 1900.0, 1453.0),
+            ],
+            annotation_words: 0,
+            total_paths: 0,
+            short_paths: 0,
+            ocr_reason: None,
+        };
+
+        let title = extract_titleblock_title(&[page]).expect("specific subtitle expected");
+        assert_eq!(title, "FUEL GAS SCRUBBER");
+    }
+
+    #[test]
+    fn extracts_nearby_l_ll_h_hh_alarms_and_pending_psd_esd_hints_without_auto_confirming() {
+        let page = ExtractedPage {
+            width: 2384.0,
+            height: 1684.0,
+            words: vec![
+                //PIT-1161-15 with nearby PAL/PALL, PAH, and PAHH=18.5 + nearby PSD callout
+                word_box("PIT-1161-15", 300.0, 400.0, 368.0, 412.0),
+                word_box("PAL/PALL", 374.0, 392.0, 425.0, 402.0),
+                word_box("PAH", 374.0, 406.0, 398.0, 416.0),
+                word_box("PAHH=18.5", 374.0, 420.0, 434.0, 430.0),
+                word_box("PSD", 310.0, 372.0, 335.0, 382.0),
+                // TIT-1161-10 with bare H and LL right next to bubble + ESD callout
+                word_box("TIT-1161-10", 700.0, 400.0, 768.0, 412.0),
+                word_box("H", 772.0, 400.0, 780.0, 410.0),
+                word_box("LL", 772.0, 414.0, 786.0, 424.0),
+                word_box("ESD", 710.0, 372.0, 736.0, 382.0),
+                // Same-loop dedicated switch LSHH-1161-20 propagating HH to LIT-1161-20
+                word_box("LIT-1161-20", 1050.0, 400.0, 1118.0, 412.0),
+                word_box("LSHH-1161-20", 1050.0, 455.0, 1126.0, 467.0),
+                // Shutdown valves get SuggestedPending PSD/ESD
+                word_box("SDV-1161-15", 480.0, 500.0, 548.0, 512.0),
+                word_box("ESDV-1161-10", 860.0, 500.0, 936.0, 512.0),
+            ],
+            annotation_words: 0,
+            total_paths: 0,
+            short_paths: 0,
+            ocr_reason: None,
+        };
+
+        let p = extract_project_from_pages("alarms-safety.pdf", vec![page])
+            .expect("alarm and safety extraction must succeed");
+
+        let pit = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "PIT-1161-15")
+            .expect("PIT-1161-15");
+        let pit_al = pit.alarms.as_ref().expect("PIT-1161-15 alarms populated");
+        assert_eq!(pit_al.ll, Some(pid_tags::AlarmLimit::Configured));
+        assert_eq!(pit_al.l, Some(pid_tags::AlarmLimit::Configured));
+        assert_eq!(pit_al.h, Some(pid_tags::AlarmLimit::Configured));
+        assert_eq!(pit_al.hh, Some(pid_tags::AlarmLimit::Value(18.5)));
+        assert_eq!(
+            pit.safety.confirmation,
+            pid_pipeline::SafetyConfirmation::SuggestedPending
+        );
+        assert_eq!(
+            pit.safety.suggested_function,
+            Some(pid_pipeline::SafetyFunction::Psd)
+        );
+        assert!(
+            !pit.safety.is_confirmed_shutdown(),
+            "SEG-P01: nearby PSD text must remain SuggestedPending until human confirmation"
+        );
+
+        let tit = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "TIT-1161-10")
+            .expect("TIT-1161-10");
+        let tit_al = tit.alarms.as_ref().expect("TIT-1161-10 alarms populated");
+        assert_eq!(tit_al.h, Some(pid_tags::AlarmLimit::Configured));
+        assert_eq!(tit_al.ll, Some(pid_tags::AlarmLimit::Configured));
+        assert_eq!(
+            tit.safety.suggested_function,
+            Some(pid_pipeline::SafetyFunction::Esd)
+        );
+        assert!(!tit.safety.is_confirmed_shutdown());
+
+        let lit = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "LIT-1161-20")
+            .expect("LIT-1161-20");
+        assert_eq!(
+            lit.alarms.as_ref().and_then(|a| a.hh.clone()),
+            Some(pid_tags::AlarmLimit::Configured),
+            "same-loop LSHH-1161-20 must propagate HH alarm level to LIT-1161-20"
+        );
+
+        let sdv = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "SDV-1161-15")
+            .expect("SDV-1161-15");
+        assert_eq!(
+            sdv.safety.suggested_function,
+            Some(pid_pipeline::SafetyFunction::Psd)
+        );
+        let esdv = p
+            .instruments
+            .iter()
+            .find(|i| i.tag == "ESDV-1161-10")
+            .expect("ESDV-1161-10");
+        assert_eq!(
+            esdv.safety.suggested_function,
+            Some(pid_pipeline::SafetyFunction::Esd)
+        );
     }
 }

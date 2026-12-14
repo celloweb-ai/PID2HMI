@@ -20,6 +20,11 @@ pub use crate::design_constants::{
     Y_FLARE, Y_MAIN, Y_RECYCLE, ZONE_GUTTER,
 };
 
+/// Vertical baseline offset from a PSV tag (`cy - 12`) to its setpoint/status caption (`cy + 22`),
+/// placing the caption cleanly below the horizontal flare header (`y = cy`) so the pipe never
+/// cuts through `"SET PEND."` or the relief setpoint.
+pub(crate) const PSV_CAPTION_DY: f64 = 34.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f64,
@@ -1123,6 +1128,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     } else {
         z_main.min_x() + 28.0
     };
+    let mut suction_row0_max_x = suction_cursor_x;
     let mut suction_row = 0usize;
     let mut used_filter_dp = false;
     let suction_limit_x = (primary_suction_x - 16.0).max(z_main.min_x() + DATA_BOX_W + 48.0);
@@ -1248,6 +1254,9 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             tap_points: taps,
             zone_bounds: (z_main.min_x() + 24.0, z_main.max_x() - 24.0),
         });
+        if snap_filter || suction_row == 0 {
+            suction_row0_max_x = suction_row0_max_x.max(rect.max_x() + 20.0);
+        }
         suction_cursor_x = if suction_row == 0 {
             suction_cursor_x.max(rect.max_x() + 20.0)
         } else {
@@ -1255,8 +1264,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         };
     }
 
-    // 5d. Discharge-left instruments right after N2 inside zone-main-process
-    let mut disch_left_x = suction_cursor_x.max(primary_discharge_x + 35.0);
+    // 5d. Discharge-left instruments right after N2 inside zone-main-process (row 0 above Y_MAIN)
+    let mut disch_left_x = suction_row0_max_x.max(primary_discharge_x + 35.0);
     for inst in &g_discharge_left {
         if disch_left_x + DATA_BOX_W > z_main.max_x() - 18.0 {
             deferred_unassigned.push(*inst);
@@ -2444,12 +2453,14 @@ pub(crate) fn build_placed_valve_ex(
         ValveKind::ManualIsolation | ValveKind::CheckNonReturn => (None, None),
     };
 
-    // Position PSV tag at cx ± 32, cy - 10 (clear of both body_rect cx ± 26 and relief zone header bar!)
+    // Position PSV tag above the horizontal flare header (cy - 12) and setpoint caption cleanly
+    // below the flare header (label_y + PSV_CAPTION_DY = cy + 22) so the pipe at y = cy never
+    // cuts through "SET PEND." or the relief setpoint.
     let (label_x, label_y, label_anchor) = match &node.kind {
         ValveKind::PressureSafetyAngle { .. } if psv_right_text => {
-            (cx + 32.0, cy - 10.0, "start".to_string())
+            (cx + 32.0, cy - 12.0, "start".to_string())
         }
-        ValveKind::PressureSafetyAngle { .. } => (cx - 32.0, cy - 10.0, "end".to_string()),
+        ValveKind::PressureSafetyAngle { .. } => (cx - 32.0, cy - 12.0, "end".to_string()),
         _ if is_vertical => (cx + 28.0, cy + 6.0, "start".to_string()),
         _ => (cx, cy + 40.0, "middle".to_string()),
     };
@@ -2460,7 +2471,7 @@ pub(crate) fn build_placed_valve_ex(
             if let Some(sp_line) = node.kind.psv_display_caption() {
                 let sp_rect = text_rect(
                     label_x,
-                    label_y + 18.0,
+                    label_y + PSV_CAPTION_DY,
                     &sp_line,
                     14.0,
                     false,
