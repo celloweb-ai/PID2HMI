@@ -497,7 +497,7 @@ mod tests {
         for i in 0..archive.len() {
             let f = archive.by_index(i).expect("zip entry");
             assert!(f.size() > 0);
-            names.push(f.name().to_string());
+            names.push(f.name().expect("zip entry name").into_owned());
         }
         assert!(names.contains(&"P-101A_Experion_4K.svg".to_string()));
         assert!(names.contains(&"P-101A_Experion_4K.png".to_string()));

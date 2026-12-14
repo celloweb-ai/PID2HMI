@@ -1246,8 +1246,10 @@ fn neu_01_to_neu_04_neutrality_self_test_and_full_distributed_scan() {
                             if entry.read_to_string(&mut xml).is_ok()
                                 && !find_prohibited_matches(&xml, &patterns).is_empty()
                             {
-                                violations
-                                    .push(format!("xlsx entry violation: {rel}::{}", entry.name()));
+                                violations.push(format!(
+                                    "xlsx entry violation: {rel}::{}",
+                                    entry.name().unwrap_or_default()
+                                ));
                             }
                         }
                     }
