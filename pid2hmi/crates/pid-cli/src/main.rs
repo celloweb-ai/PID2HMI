@@ -1,4 +1,4 @@
-//! CLI do PID2HMI: conversor de P&ID (DXF/DWG/PDF/Imagem/JSON) para telas sinóticas
+//! CLI do PID2HMI: conversor de P&ID (DXF/DWG/PDF/JSON) para telas sinóticas
 //! Honeywell Experion PKS 4K compatíveis como fundo estático no AVEVA PI Vision (SVG, PNG, JPG, ZIP).
 
 use anyhow::Result;
@@ -41,7 +41,7 @@ enum Commands {
     },
     /// Gera tela Experion PKS 4K + AVEVA PI Vision (.zip, .svg, .png ou .jpg)
     Experion {
-        /// Arquivo de entrada: JSON (HmiModel), DXF, DWG, PDF ou Imagem (omitir para usar modelo demo P-101A)
+        /// Arquivo de entrada: JSON (HmiModel), DXF, DWG ou PDF (imagens raster exigem OCR/VLM no app Desktop; omitir para demo P-101A)
         #[arg(short, long)]
         input: Option<String>,
         /// Caminho de saída (.zip pacote completo, .svg 4K, .png ou .jpg)
@@ -312,7 +312,7 @@ fn cad_bounds(instruments: &[Instrument]) -> (f64, f64, f64, f64) {
         min_y = min_y.min(i.y);
         max_y = max_y.max(i.y);
     }
-    if !min_x.is_finite() {
+    if !min_x.is_finite() || !max_x.is_finite() || !min_y.is_finite() || !max_y.is_finite() {
         (0.0, 1.0, 0.0, 1.0)
     } else {
         (min_x, max_x, min_y, max_y)

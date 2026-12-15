@@ -308,10 +308,13 @@ impl HmiRules {
             )
     }
 
-    /// Identifica se uma tag corresponde a uma válvula/atuador de segurança
-    /// (`BDV`, `SDV`, `ESDV`, `FGS`, `UZ`, `XV`), inclusive com prefixo numérico de unidade
-    /// (ex.: `10-SDV-2401`), e devolve o rótulo de atuador neutralizado
-    /// (`ESD`, `PSD` ou `FGS`) que deve ser preservado com preenchimento neutro `#CECECE`.
+    /// Identifica se uma tag pertence a uma família de atuadores/detectores de segurança
+    /// candidatos (`BDV`, `SDV`, `ESDV`, `ESV`, `UZ`, `FGS`), inclusive com prefixo numérico de unidade
+    /// (ex.: `10-SDV-2401`), devolvendo o rótulo candidato (`ESD`, `PSD` ou `FGS`).
+    ///
+    /// **SEG-P01:** Este método é puramente auxiliar de auditoria/neutralização visual (`#CECECE`) e
+    /// **NUNCA** confirma automaticamente PSD/ESD no modelo sinótico; `XV` genérica é excluída para
+    /// não fabricar classificação PSD a partir de válvula liga-desliga comum.
     pub fn safety_actuator_label(&self, tag: &str) -> Option<&'static str> {
         let upper = tag.trim().to_ascii_uppercase();
         let mut parts = upper.split('-');
@@ -324,7 +327,7 @@ impl HmiRules {
         if prefix == "ESDV" || prefix == "ESV" || prefix == "BDV" || prefix == "UZ" {
             return Some("ESD");
         }
-        if prefix == "SDV" || prefix == "XV" {
+        if prefix == "SDV" {
             return Some("PSD");
         }
         if self
@@ -337,6 +340,64 @@ impl HmiRules {
             return Some("FGS");
         }
         None
+    }
+
+    /// Indica se o tag/função representa uma válvula ou elemento discreto que não exige
+    /// unidade de engenharia (EU) contínua na auditoria `missing_eu_count`.
+    pub fn is_discrete_valve_or_actuator_tag(&self, tag: &str) -> bool {
+        let upper = tag.trim().to_ascii_uppercase();
+        if upper == "VALVE" {
+            return true;
+        }
+        let mut parts = upper.split('-');
+        let first = parts.next().unwrap_or(upper.as_str());
+        let prefix = if !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit()) {
+            parts.next().unwrap_or(first)
+        } else {
+            first
+        };
+        matches!(
+            prefix,
+            "XV" | "HV"
+                | "MOV"
+                | "AOV"
+                | "SOV"
+                | "SDV"
+                | "BDV"
+                | "ESDV"
+                | "ESV"
+                | "SSV"
+                | "UZ"
+                | "FV"
+                | "PV"
+                | "LV"
+                | "TV"
+                | "CV"
+                | "PCV"
+                | "FCV"
+                | "LCV"
+                | "TCV"
+                | "PDV"
+                | "PDCV"
+                | "PSV"
+                | "PRV"
+                | "PSE"
+                | "RD"
+                | "NRV"
+                | "CHV"
+                | "CHK"
+                | "BV"
+                | "GV"
+                | "MV"
+                | "ZS"
+                | "ZSC"
+                | "ZSO"
+                | "ZSL"
+                | "ZSH"
+                | "HS"
+                | "XY"
+                | "UY"
+        )
     }
 
     /// Extrai o código de área de processo (2 dígitos) de uma tag (ex.: `PIT-2401` -> área `24`)
@@ -405,7 +466,11 @@ impl HmiRules {
             }
 
             if unit.trim().is_empty() {
-                if self.safety_actuator_label(display_tag).is_none() {
+                if self.safety_actuator_label(tag).is_none()
+                    && self.safety_actuator_label(display_tag).is_none()
+                    && !self.is_discrete_valve_or_actuator_tag(tag)
+                    && !self.is_discrete_valve_or_actuator_tag(display_tag)
+                {
                     missing_eu_count += 1;
                 }
             } else if !self.is_whitelisted_unit(unit) {

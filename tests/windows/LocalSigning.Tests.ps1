@@ -158,7 +158,7 @@ Describe 'PID2HMI Windows Local Test Signing (Mocked Suite - 18 Scenarios)' {
         $status.State | Should Be 'Expired'
         $status.IsValid | Should Be $false
 
-        $code = Invoke-InitializeLocalSigning -ErrorAction SilentlyContinue
+        $code = Invoke-InitializeLocalSigning 2>$null
         $code | Should Be 1
         Assert-MockCalled New-ManagedSelfSignedCertificate -Times 0 -Scope It
     }
@@ -257,7 +257,7 @@ Describe 'PID2HMI Windows Local Test Signing (Mocked Suite - 18 Scenarios)' {
         Mock Test-IsInteractiveSession { return $false }
         Mock Read-OperatorConfirmation { throw 'Should never prompt in non-interactive mode' }
 
-        $code = Invoke-InitializeLocalSigning -ErrorAction SilentlyContinue
+        $code = Invoke-InitializeLocalSigning 2>$null
         $code | Should Be 2
         Assert-MockCalled Install-ManagedCertificateToCurrentUserRoot -Times 0 -Scope It
         Assert-MockCalled Read-OperatorConfirmation -Times 0 -Scope It
@@ -303,7 +303,7 @@ Describe 'PID2HMI Windows Local Test Signing (Mocked Suite - 18 Scenarios)' {
         }
         Mock Invoke-ExternalProcess { throw 'Build should not run when trust is missing' }
 
-        $code = Invoke-BuildLocalSigned -ErrorAction SilentlyContinue
+        $code = Invoke-BuildLocalSigned 2>$null
         $code | Should Be 3
         Assert-MockCalled Install-ManagedCertificateToCurrentUserRoot -Times 0 -Scope It
         Assert-MockCalled Invoke-ExternalProcess -Times 0 -Scope It
@@ -323,19 +323,22 @@ Describe 'PID2HMI Windows Local Test Signing (Mocked Suite - 18 Scenarios)' {
             return $null
         }
         Mock Find-SignToolPath { return 'C:\MockSDK\signtool.exe' }
+        Mock Find-NodeExePath { return 'C:\MockNode\node.exe' }
         Mock Invoke-ExternalProcess {
             return [pscustomobject]@{ ExitCode = 42; StdOut = ''; StdErr = 'SignTool Error: signing failed' }
         }
 
-        $code = Invoke-BuildLocalSigned -SkipPortable -SkipVerify -ErrorAction SilentlyContinue
+        $code = Invoke-BuildLocalSigned -SkipPortable -SkipVerify 2>$null
         $code | Should Be 42
         Assert-MockCalled Invoke-ExternalProcess -Times 1 -Scope It
     }
 
-    It '12 - Suporta caminhos com espacos e caracteres Unicode sem corrupcao' {
-        $unicodeDir = Join-Path $script:TestSigningDir 'Projeto Area Termica (Acao) - Joao'
+    It '12 - Suporta caminhos com espacos e caracteres Unicode reais sem corrupcao' {
+        $unicodeFolderName = ('Projeto ' + [char]0x00C1 + 'rea T' + [char]0x00E9 + 'rmica (A' + [char]0x00E7 + [char]0x00E3 + 'o) - Jo' + [char]0x00E3 + 'o')
+        $unicodeExeName = ('PID2HMI Vers' + [char]0x00E3 + 'o ' + [char]0x00D3 + 'tima.exe')
+        $unicodeDir = Join-Path $script:TestSigningDir $unicodeFolderName
         New-Item -ItemType Directory -Path $unicodeDir -Force | Out-Null
-        $fakeExe = Join-Path $unicodeDir 'PID2HMI Versao Otima.exe'
+        $fakeExe = Join-Path $unicodeDir $unicodeExeName
         Set-Content -LiteralPath $fakeExe -Value 'MOCK-PE' -Encoding ASCII
         $fakeSignTool = Join-Path $unicodeDir 'Ferramenta SignTool v10\signtool.exe'
         $thumb = 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC'
@@ -450,7 +453,8 @@ Describe 'PID2HMI Windows Local Test Signing (Mocked Suite - 18 Scenarios)' {
 
         $pkgPath = Join-Path $script:RepoRoot 'pid2hmi\apps\pid-desktop\package.json'
         $pkg = ([System.IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
-        $pkg.scripts.build | Should Be 'tsc -b && vite build'
+        $pkg.scripts.build | Should Match 'vite build'
+        $pkg.scripts.build | Should Not Match 'windows:signing'
         $pkg.scripts.tauri | Should Be 'tauri'
         # npm signing init script must NEVER auto-pass -TrustCurrentUser
         $pkg.scripts.'windows:signing:init' | Should Not Match 'TrustCurrentUser'
@@ -473,14 +477,17 @@ Describe 'PID2HMI Windows Local Test Signing (Mocked Suite - 18 Scenarios)' {
         }) | Out-Null
 
         $script:ObservedTempConfig = ''
+        $script:ObservedFilePath = ''
         Mock Get-ManagedCertificateFromStore {
             param($StoreName, $Thumbprint)
             if ($Thumbprint -eq $thumb -and ($StoreName -eq 'My' -or $StoreName -eq 'Root')) { return $mockCert }
             return $null
         }
         Mock Find-SignToolPath { return 'C:\MockSDK\signtool.exe' }
+        Mock Find-NodeExePath { return 'C:\MockNode\node.exe' }
         Mock Invoke-ExternalProcess {
             param($FilePath, $ArgumentList, $WorkingDirectory)
+            $script:ObservedFilePath = $FilePath
             $cfgIdx = [array]::IndexOf($ArgumentList, '--config')
             if ($cfgIdx -ge 0) {
                 $script:ObservedTempConfig = $ArgumentList[$cfgIdx + 1]
@@ -490,6 +497,7 @@ Describe 'PID2HMI Windows Local Test Signing (Mocked Suite - 18 Scenarios)' {
 
         $code = Invoke-BuildLocalSigned -Bundles @('nsis') -SkipPortable -SkipVerify
         $code | Should Be 0
+        $script:ObservedFilePath | Should Be 'C:\MockNode\node.exe'
 
         $hashAfter = (Get-FileHash -LiteralPath $tauriConfPath -Algorithm SHA256).Hash
         $hashAfter | Should Be $hashBefore
@@ -510,5 +518,129 @@ Describe 'PID2HMI Windows Local Test Signing (Mocked Suite - 18 Scenarios)' {
         $wfContent | Should Match ([regex]::Escape('PID2HMI\s*-\s*Testes'))
         $wfContent | Should Match 'PID2HMI_LOCAL_TEST_THUMBPRINT'
         $wfContent | Should Match 'subject -eq \$issuer'
+    }
+
+    It '19 - Renovacao (-Renew) cria e valida novo certificado ANTES de remover o antigo de Root e My' {
+        $oldThumb = '1111222233334444555566667777888899990000'
+        $newThumb = 'AAAABBBBCCCCDDDDEEEEFFFF0000111122223333'
+        $oldCert = New-MockCertificateObject -Thumbprint $oldThumb
+        $newCert = New-MockCertificateObject -Thumbprint $newThumb
+        $script:RenewStores = @{
+            My               = @{ $oldThumb = $oldCert }
+            Root             = @{ $oldThumb = $oldCert }
+            TrustedPublisher = @{}
+        }
+        $script:OrderLog = @()
+
+        Write-LocalSigningMetadata -Metadata ([pscustomobject]@{
+            schemaVersion = 1; managedBy = 'PID2HMI-LocalTestSigning'; thumbprint = $oldThumb
+            subject = 'CN=PID2HMI - Testes Locais'; trustedRootInstalled = $true; trustedPublisherInstalled = $false
+        }) | Out-Null
+
+        Mock New-ManagedSelfSignedCertificate {
+            $script:OrderLog += 'CreateNew'
+            $script:RenewStores['My'][$newThumb] = $newCert
+            return $newCert
+        }
+        Mock Get-ManagedCertificateFromStore {
+            param($StoreName, $Thumbprint)
+            if ($script:RenewStores[$StoreName].ContainsKey($Thumbprint)) { return $script:RenewStores[$StoreName][$Thumbprint] }
+            return $null
+        }
+        Mock Remove-ManagedCertificateFromStore {
+            param($StoreName, $Thumbprint)
+            $script:OrderLog += "Remove:${StoreName}:${Thumbprint}"
+            if ($script:RenewStores[$StoreName].ContainsKey($Thumbprint)) {
+                $script:RenewStores[$StoreName].Remove($Thumbprint)
+                return $true
+            }
+            return $false
+        }
+
+        $code = Invoke-InitializeLocalSigning -Renew -NoTrustPrompt
+        $code | Should Be 0
+        $script:OrderLog[0] | Should Be 'CreateNew'
+        $script:RenewStores['Root'].ContainsKey($oldThumb) | Should Be $false
+        $script:RenewStores['My'].ContainsKey($oldThumb) | Should Be $false
+        $script:RenewStores['My'].ContainsKey($newThumb) | Should Be $true
+    }
+
+    It '20 - -Bundles none assina executavel via signtool e empacota ZIP portatil com LICENSE e THIRD-PARTY-NOTICES' {
+        $thumb = '2020202020202020202020202020202020202020'
+        $mockCert = New-MockCertificateObject -Thumbprint $thumb
+        $fakeReleaseDir = Join-Path $script:TestSigningDir 'target\release'
+        New-Item -ItemType Directory -Path $fakeReleaseDir -Force | Out-Null
+        $fakeExe = Join-Path $fakeReleaseDir 'pid-desktop.exe'
+        Set-Content -LiteralPath $fakeExe -Value 'MOCK-EXE' -Encoding ASCII
+        $outDir = Join-Path $script:TestSigningDir 'out-portable'
+
+        $zipPath = New-LocalSignedPortablePackage -DesktopDir (Get-DesktopAppDir) -TargetReleaseDir $fakeReleaseDir -OutputDir $outDir
+        Test-Path -LiteralPath $zipPath | Should Be $true
+
+        $extractDir = Join-Path $script:TestSigningDir 'unzipped'
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+        @(Get-ChildItem -LiteralPath $extractDir -Recurse -Filter 'PID2HMI.exe').Count | Should Be 1
+        @(Get-ChildItem -LiteralPath $extractDir -Recurse -Filter 'LICENSE.txt').Count | Should Be 1
+        @(Get-ChildItem -LiteralPath $extractDir -Recurse -Filter 'THIRD-PARTY-NOTICES.txt').Count | Should Be 1
+    }
+
+    It '21 - Test-SingleArtifactSignature diferencia HashMismatch/null-cert de Unsigned e honra timestamp RFC3161' {
+        $fakeExe = Join-Path $script:TestSigningDir 'tampered.exe'
+        Set-Content -LiteralPath $fakeExe -Value 'TAMPERED' -Encoding ASCII
+        $thumb = '2121212121212121212121212121212121212121'
+
+        Mock Invoke-AuthenticodeCheck {
+            return [pscustomobject]@{ Status = 'HashMismatch'; StatusMessage = 'Hash mismatch'; SignerCertificate = $null }
+        }
+        $resTampered = Test-SingleArtifactSignature -ArtifactType 'MainExecutable' -FilePath $fakeExe -ExpectedThumbprint $thumb
+        $resTampered.Status | Should Be 'InvalidSignature'
+        $resTampered.Passed | Should Be $false
+
+        Mock Invoke-AuthenticodeCheck {
+            return [pscustomobject]@{ Status = 'UnknownError'; StatusMessage = 'Corrupt ASN.1'; SignerCertificate = $null }
+        }
+        $resCorrupt = Test-SingleArtifactSignature -ArtifactType 'MainExecutable' -FilePath $fakeExe -ExpectedThumbprint $thumb
+        $resCorrupt.Status | Should Be 'InvalidSignature'
+        $resCorrupt.Passed | Should Be $false
+
+        $expiredCert = New-MockCertificateObject -Thumbprint $thumb -NotBefore (Get-Date).AddYears(-2) -NotAfter (Get-Date).AddDays(-10)
+        $tsaCert = New-MockCertificateObject -Thumbprint '9898989898989898989898989898989898989898' -Subject 'CN=Mock TSA'
+        Mock Invoke-AuthenticodeCheck {
+            return [pscustomobject]@{ Status = 'Valid'; StatusMessage = 'Valid with RFC3161 timestamp'; SignerCertificate = $expiredCert; TimeStamperCertificate = $tsaCert }
+        }
+        $resTimestamped = Test-SingleArtifactSignature -ArtifactType 'MainExecutable' -FilePath $fakeExe -ExpectedThumbprint $thumb
+        $resTimestamped.Status | Should Be 'Valid'
+        $resTimestamped.Passed | Should Be $true
+    }
+
+    It '22 - Metadados parciais sem campos opcionais nao falham sob Set-StrictMode -Version Latest' {
+        $thumb = '2222222222222222222222222222222222222222'
+        $mockCert = New-MockCertificateObject -Thumbprint $thumb
+        Write-LocalSigningMetadata -Metadata ([pscustomobject]@{
+            managedBy  = 'PID2HMI-LocalTestSigning'
+            thumbprint = $thumb
+        }) | Out-Null
+
+        Mock Get-ManagedCertificateFromStore {
+            param($StoreName, $Thumbprint)
+            if ($StoreName -eq 'My' -and $Thumbprint -eq $thumb) { return $mockCert }
+            return $null
+        }
+
+        $status = Get-ManagedCertificateStatus
+        $status.IsValid | Should Be $true
+        $status.Thumbprint | Should Be $thumb
+    }
+}
+
+Describe 'PID2HMI run-ps.mjs Security Allowlist' {
+    It '23 - run-ps.mjs bloqueia path traversal e scripts fora da allowlist' {
+        $runPsPath = Join-Path $script:WinScriptsDir 'run-ps.mjs'
+        $nodeExe = Find-NodeExePath
+        if (-not [string]::IsNullOrWhiteSpace($nodeExe)) {
+            $res = Invoke-ExternalProcess -FilePath $nodeExe -ArgumentList @($runPsPath, '..\..\evil.ps1') -CaptureOutput
+            $res.ExitCode | Should Not Be 0
+            $res.StdErr | Should Match 'nao permitido'
+        }
     }
 }

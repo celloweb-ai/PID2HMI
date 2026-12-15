@@ -13,7 +13,7 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.8
-# Permissive licenses + MPL-2.0 (unmodified acadrust 0.6.9 dependency, file-level copyleft).
+# Permissive licenses + MPL-2.0 (unmodified acadrust 0.6.9 and option-ext 0.2.0 dependencies, file-level copyleft).
 # GPL / AGPL licenses are intentionally excluded and will fail CI.
 allow = [
     "MIT",

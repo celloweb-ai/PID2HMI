@@ -557,7 +557,10 @@ impl PressureSetting {
         // Case-insensitive strip of explicit SET / BURST prefixes (with optional `:`)
         let mut cleaned = trimmed;
         for kw in ["SET", "BURST"] {
-            if cleaned.len() >= kw.len() && cleaned[..kw.len()].eq_ignore_ascii_case(kw) {
+            if cleaned
+                .get(..kw.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(kw))
+            {
                 let rest = &cleaned[kw.len()..];
                 if rest.starts_with(':') || rest.starts_with(char::is_whitespace) {
                     cleaned = rest.trim_start_matches(':').trim();
@@ -633,7 +636,7 @@ impl PressureSetting {
     /// Returns `None` when no numeric setpoint was provided.
     pub fn formatted_value(&self) -> Option<String> {
         let v = self.value.filter(|v| v.is_finite())?;
-        let num_s = if (v - v.round()).abs() < 1e-6 {
+        let num_s = if (v - v.round()).abs() < 1e-6 && v.abs() < 1e15 {
             format!("{}", v.round() as i64)
         } else {
             let s = format!("{v:.3}");
@@ -1535,15 +1538,20 @@ pub fn clean_pid_display_title(raw: &str) -> String {
             c.is_whitespace() || matches!(c, ':' | '-' | '–' | '—' | '/' | '.')
         });
         let up = trimmed.to_uppercase();
-        let strip_len = if up.starts_with("P&ID") {
-            Some(4)
+        let strip_chars = if up.starts_with("P&ID") {
+            Some(4usize)
         } else if up.starts_with("P & ID") {
-            Some(6)
+            Some(6usize)
         } else {
             None
         };
-        if let Some(len) = strip_len {
-            let rest = &trimmed[len..];
+        if let Some(char_count) = strip_chars {
+            let byte_end = trimmed
+                .char_indices()
+                .nth(char_count)
+                .map(|(idx, _)| idx)
+                .unwrap_or(trimmed.len());
+            let rest = &trimmed[byte_end..];
             if rest.is_empty()
                 || rest.starts_with(' ')
                 || rest.starts_with('-')
@@ -2131,7 +2139,10 @@ pub fn model_from_simple_instruments(
         }
 
         // 1c. Shutdown / On-Off / Blowdown actuated valves — NEVER fabricate FC/FO without explicit evidence
-        if matches!(eff_prefix.as_str(), "XV" | "SDV" | "BDV" | "ESDV" | "SSV") {
+        if matches!(
+            eff_prefix.as_str(),
+            "XV" | "SDV" | "BDV" | "ESDV" | "ESV" | "SSV"
+        ) {
             let lane_hint = if eff_prefix == "BDV" || layer_up.contains("FLARE") {
                 LaneHint::Flare
             } else if layer_up.contains("RECYC") || desc_up.contains("RECYCLE") {
@@ -2166,7 +2177,17 @@ pub fn model_from_simple_instruments(
         // 2. Modulating control valves — NEVER fabricate FO without explicit evidence
         if matches!(
             eff_prefix.as_str(),
-            "FV" | "PV" | "LV" | "TV" | "CV" | "PCV" | "FCV" | "LCV" | "TCV" | "AOV"
+            "FV" | "PV"
+                | "LV"
+                | "TV"
+                | "CV"
+                | "PCV"
+                | "FCV"
+                | "LCV"
+                | "TCV"
+                | "PDV"
+                | "PDCV"
+                | "AOV"
         ) {
             let lane_hint = if layer_up.contains("RECYC")
                 || desc_up.contains("RECYCLE")
@@ -3216,4 +3237,78 @@ pub const DEMO_PROCESS_PUMP_JSON: &str = r##"{
 pub fn sample_process_pump_model() -> HmiModel {
     serde_json::from_str(DEMO_PROCESS_PUMP_JSON)
         .expect("embedded DEMO_PROCESS_PUMP_JSON must be valid HmiModel")
+}
+
+#[cfg(test)]
+mod v158_regression_tests {
+    use super::*;
+
+    #[test]
+    fn pressure_setting_parse_explicit_never_panics_on_multibyte_utf8() {
+        for raw in [
+            "Nm³/h",
+            "Sm³/h",
+            "kg/m³",
+            "ALÍVIO",
+            "É",
+            "SET: 14.5 barg",
+            "BURST 12 barg",
+        ] {
+            let parsed = PressureSetting::parse_explicit(raw);
+            assert!(parsed.is_some(), "expected Some for '{raw}'");
+        }
+        let giant = PressureSetting {
+            value: Some(1e20),
+            unit: "barg".into(),
+            legacy_raw: None,
+        };
+        let formatted = giant.formatted_value().expect("finite giant value");
+        assert!(!formatted.contains(&i64::MAX.to_string()));
+    }
+
+    #[test]
+    fn esv_pdv_pdcv_classify_as_valves_not_instruments() {
+        let inputs = vec![
+            SimpleInstrumentInput {
+                tag: "ESV-101".into(),
+                ..Default::default()
+            },
+            SimpleInstrumentInput {
+                tag: "PDV-102".into(),
+                ..Default::default()
+            },
+            SimpleInstrumentInput {
+                tag: "PDCV-103".into(),
+                ..Default::default()
+            },
+        ];
+        let model = model_from_simple_instruments("VALVE CLASSIFICATION", None, &inputs);
+        assert_eq!(model.valves.len(), 3);
+        assert!(model.instruments.is_empty());
+        assert!(matches!(
+            model.valves[0].kind,
+            ValveKind::ShutdownActuated { .. }
+        ));
+        assert!(matches!(
+            model.valves[1].kind,
+            ValveKind::ControlModulating { .. }
+        ));
+        assert!(matches!(
+            model.valves[2].kind,
+            ValveKind::ControlModulating { .. }
+        ));
+    }
+
+    #[test]
+    fn clean_pid_display_title_handles_unicode_without_slicing_panic() {
+        assert_eq!(
+            clean_pid_display_title("P&ID - Bombas de Água"),
+            "Bombas de Água"
+        );
+        assert_eq!(
+            clean_pid_display_title("p&id: Sistema de Alívio"),
+            "Sistema de Alívio"
+        );
+        let _ = clean_pid_display_title("ıstanbul P&ID");
+    }
 }

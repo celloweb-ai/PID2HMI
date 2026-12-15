@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Copy, Loader2, Undo2, X } from "lucide-react";
 import type { ActiveNav, AppSnapshot } from "../types";
 import { tr, type Lang } from "../i18n";
@@ -29,11 +29,21 @@ export function FooterBar({
   const { quality, tag_db_count, can_undo } = snapshot;
   const [expandedNotice, setExpandedNotice] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setExpandedNotice(false);
     setCopiedNotice(false);
   }, [notice?.text]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const stepIdx = WORKFLOW_ORDER.indexOf(active);
   const canGoBack = stepIdx > 0;
@@ -41,11 +51,20 @@ export function FooterBar({
   const isLongNotice = Boolean(notice && (notice.text.length > 90 || notice.kind === "error"));
 
   const handleCopyNotice = () => {
-    if (!notice || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(notice.text).then(() => {
-      setCopiedNotice(true);
-      window.setTimeout(() => setCopiedNotice(false), 1800);
-    });
+    if (!notice || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard
+      .writeText(notice.text)
+      .then(() => {
+        setCopiedNotice(true);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedNotice(false);
+        }, 1800);
+      })
+      .catch(() => {});
   };
 
   const defaultHint = tr(
@@ -220,6 +239,7 @@ export function FooterBar({
           {stepIdx === -1 && (
             <button
               type="button"
+              disabled={busy}
               onClick={() => onSelect("import")}
               title={tr(lang, "Retornar para a Etapa 1 (Importar P&ID) do fluxo principal", "Return to Step 1 (Import P&ID) of the main workflow")}
               className="hmi-btn h-8 px-3.5 text-xs"

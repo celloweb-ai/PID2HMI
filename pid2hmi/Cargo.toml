@@ -1,5 +1,5 @@
 # Política de versionamento (P2H-R3 — Opção A):
-# - Versão unificada do monorepo definida em `[workspace.package].version` (ex.: `0.15.7`),
+# - Versão unificada do monorepo definida em `[workspace.package].version` (ex.: `0.15.8`),
 #   herdada por todos os crates internos (`crates/pid-*`, `crates/pid_pipeline`) via
 #   `version.workspace = true`, em sincronia com `apps/pid-desktop` e a tag de release `vX.Y.Z`.
 # - Todos os crates internos mantêm `publish = false` (não publicados no crates.io).
@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.15.7"
+version = "0.15.8"
 
 [workspace.dependencies]
 anyhow = "1"

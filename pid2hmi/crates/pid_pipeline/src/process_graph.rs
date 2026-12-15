@@ -288,13 +288,22 @@ impl NodeSubtype {
     pub fn expected_tag_prefixes(self) -> &'static [&'static str] {
         match self {
             Self::Tank => &["TK", "T", "TANK", "D", "V", "S", "B"],
-            Self::VerticalVessel | Self::HorizontalVessel => {
-                &["V", "TK", "T", "TANK", "D", "VS", "DR", "S", "C", "R", "B"]
-            }
-            Self::CentrifugalPump => &["P", "PUMP", "PM", "PU", "G"],
-            Self::Compressor => &["K", "C", "COMP", "CP", "B", "BL"],
-            Self::HeatExchanger => &["E", "HX", "HE", "EX", "AC", "H", "HAP"],
-            Self::DuplexFilter => &["F", "FL", "STR", "S", "DF"],
+            Self::VerticalVessel | Self::HorizontalVessel => &[
+                "V", "TK", "T", "TANK", "D", "VS", "DR", "S", "C", "R", "B", "VES", "SEP", "DRUM",
+                "ZZZ", "MBD", "MBK", "MBS", "MBA", "MBV", "MBF", "MAJ",
+            ],
+            Self::CentrifugalPump => &[
+                "P", "PUMP", "PM", "PU", "G", "PBE", "PMP", "PBA", "PBB", "PBC", "PBD", "PBG",
+                "PAT",
+            ],
+            Self::Compressor => &[
+                "K", "C", "COMP", "CP", "B", "BL", "CMP", "CBA", "CBB", "CBC", "CBD", "CBE", "KBA",
+                "KBB", "KBC", "KBD", "KBE",
+            ],
+            Self::HeatExchanger => &[
+                "E", "HX", "HE", "EX", "AC", "H", "HAP", "HBG", "HPL", "HBE", "HBC", "HBA", "HCA",
+            ],
+            Self::DuplexFilter => &["F", "FL", "STR", "S", "DF", "FLT", "FIL", "SPS"],
             Self::GenericEquipment => &[],
             Self::ManualValve => &[
                 "HV", "V", "MV", "BV", "GV", "XV", "BYP", "VALVE", "BLOCK", "ISV", "IV",
@@ -303,8 +312,8 @@ impl NodeSubtype {
             Self::ShutdownValve => &["XV", "SDV", "BDV", "ESDV", "ESV", "SSV", "UV"],
             Self::Mov => &["MOV", "MV", "XV", "SDV", "BDV", "ESV", "UV"],
             Self::Aov => &[
-                "AOV", "FV", "FCV", "PV", "PCV", "LV", "LCV", "TV", "TCV", "CV", "XV", "HV", "AV",
-                "SDV", "BDV",
+                "AOV", "FV", "FCV", "PV", "PCV", "LV", "LCV", "TV", "TCV", "PDV", "PDCV", "CV",
+                "XV", "HV", "AV", "SDV", "BDV",
             ],
             Self::Psv => &["PSV", "PRV", "RV", "SV", "TSV"],
             Self::RuptureDisc => &["RD", "PSE", "BD", "RUP"],
@@ -313,13 +322,27 @@ impl NodeSubtype {
             }
             Self::OrificePlate | Self::Venturi => &["FE", "FO", "RO", "FI", "FT", "FQ"],
             Self::ConductivityCell => &["AT", "AE", "AI", "AC", "CELL", "CT", "CE", "COND"],
-            Self::FlowInstrument => &["FI", "FIC", "FT", "FC", "FQ", "FQI", "FR", "FS", "FY"],
-            Self::TempInstrument => &["TI", "TIC", "TT", "TC", "TE", "TR", "TS", "TY", "TDI"],
-            Self::PressureInstrument => &[
-                "PI", "PIC", "PT", "PC", "PR", "PS", "PY", "PDI", "PDIC", "PDT", "PDIT", "DPI",
+            Self::FlowInstrument => &[
+                "FI", "FIC", "FIT", "FT", "FC", "FQ", "FQI", "FR", "FS", "FY", "FG", "FE", "FAH",
+                "FAL", "FAHH", "FALL", "FSH", "FSL", "FSHH", "FSLL", "FDIT", "FDT", "FDR",
             ],
-            Self::LevelInstrument => &["LI", "LIC", "LT", "LC", "LR", "LS", "LY", "LG"],
-            Self::AnalyzerInstrument => &["AI", "AIC", "AT", "AC", "AE", "AR", "AS", "AY"],
+            Self::TempInstrument => &[
+                "TI", "TIC", "TIT", "TT", "TC", "TE", "TR", "TS", "TY", "TG", "TDI", "TDIT", "TDT",
+                "TDIC", "TDC", "TDR", "TAH", "TAL", "TAHH", "TALL", "TSH", "TSL", "TSHH", "TSLL",
+            ],
+            Self::PressureInstrument => &[
+                "PI", "PIC", "PIT", "PT", "PC", "PR", "PS", "PY", "PG", "PE", "PDI", "PDIC", "PDT",
+                "PDIT", "PDR", "DPI", "PAH", "PAL", "PAHH", "PALL", "PSH", "PSL", "PSHH", "PSLL",
+                "PDAH", "PDAL", "PDAHH", "PDALL", "PDSH", "PDSL", "PDSHH", "PDSLL",
+            ],
+            Self::LevelInstrument => &[
+                "LI", "LIC", "LIT", "LT", "LC", "LR", "LS", "LY", "LG", "LE", "LDIT", "LDT", "LDR",
+                "LAH", "LAL", "LAHH", "LALL", "LSH", "LSL", "LSHH", "LSLL",
+            ],
+            Self::AnalyzerInstrument => &[
+                "AI", "AIC", "AIT", "AT", "AC", "AE", "AR", "AS", "AY", "AAH", "AAL", "AAHH",
+                "AALL", "ASH", "ASL", "ASHH", "ASLL",
+            ],
             Self::GenericInstrument => &[],
             Self::ProcessInlet
             | Self::ProcessOutlet
@@ -872,7 +895,44 @@ impl ProcessGraph {
                         .entry("OUT-FLARE".to_string())
                         .or_insert_with(|| id.clone());
                 }
+                (ConnectorDirection::Outbound, LaneHint::Recycle) => {
+                    conn_alias_map
+                        .entry("OUT-RECYCLE".to_string())
+                        .or_insert_with(|| id.clone());
+                }
+                (ConnectorDirection::Outbound, LaneHint::Drain1) => {
+                    conn_alias_map
+                        .entry("OUT-DRAIN1".to_string())
+                        .or_insert_with(|| id.clone());
+                }
+                (ConnectorDirection::Outbound, LaneHint::Drain2) => {
+                    conn_alias_map
+                        .entry("OUT-DRAIN2".to_string())
+                        .or_insert_with(|| id.clone());
+                }
+                (ConnectorDirection::Outbound, LaneHint::Drain3) => {
+                    conn_alias_map
+                        .entry("OUT-DRAIN3".to_string())
+                        .or_insert_with(|| id.clone());
+                }
                 _ => {}
+            }
+        }
+
+        // Synthesize explicit JunctionTee nodes for pipe endpoints ending in "-TEE" that are
+        // not yet backed by an equipment/valve/connector node (e.g., DISCH-TEE, SUCT-TEE).
+        for p in &model.pipes {
+            for raw in [&p.from, &p.to] {
+                let clean = raw.split(':').next().unwrap_or(raw).trim();
+                let up = clean.to_ascii_uppercase();
+                if up.ends_with("-TEE")
+                    && !existing_ids.contains(clean)
+                    && !conn_alias_map.contains_key(&up)
+                {
+                    existing_ids.insert(clean.to_string());
+                    g.nodes
+                        .push(GraphNode::new(clean, clean, NodeSubtype::JunctionTee));
+                }
             }
         }
 

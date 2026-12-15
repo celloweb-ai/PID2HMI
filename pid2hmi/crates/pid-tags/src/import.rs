@@ -298,7 +298,7 @@ pub fn import_xlsx_bytes(
         .unwrap_or_else(current_operator_name);
 
     let start_row_excel = range.start().map_or(1, |(r, _)| r as usize + 1);
-    let mut parsed_records: Vec<(usize, TagRecord)> = Vec::new();
+    let mut parsed_records: Vec<(usize, TagRecord, bool)> = Vec::new();
     let mut errors: Vec<RowError> = Vec::new();
     let mut skipped_blank = 0usize;
 
@@ -398,10 +398,15 @@ pub fn import_xlsx_bytes(
             continue;
         }
 
-        let status = status_col
+        let status_cell_raw = status_col
             .and_then(|c| row.get(c))
             .map(cell_to_string)
-            .map(|s| TagStatus::parse_str(&s))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let row_has_status = status_cell_raw.is_some();
+        let status = status_cell_raw
+            .as_deref()
+            .map(TagStatus::parse_str)
             .unwrap_or(TagStatus::Active);
 
         let origin = origin_col
@@ -440,7 +445,7 @@ pub fn import_xlsx_bytes(
             continue;
         }
 
-        parsed_records.push((excel_row_no, record));
+        parsed_records.push((excel_row_no, record, row_has_status));
     }
 
     if options.mode == ImportMode::Replace {
@@ -460,12 +465,11 @@ pub fn import_xlsx_bytes(
     let mut updated = 0usize;
     let mut inserted_tags = Vec::new();
     let mut updated_tags = Vec::new();
-    let incoming_has_status = status_col.is_some();
 
-    for (excel_row_no, record) in parsed_records {
+    for (excel_row_no, record, row_has_status) in parsed_records {
         let tag_label = record.tag.clone();
         let was_new = if options.mode == ImportMode::Merge {
-            match db.merge_validated(record, incoming_has_status) {
+            match db.merge_validated(record, row_has_status) {
                 Ok(is_new) => is_new,
                 Err(err) => {
                     errors.push(RowError {
@@ -531,7 +535,7 @@ fn read_xlsx_file(path: &Path) -> Result<Vec<u8>> {
         ));
     }
     let meta = std::fs::metadata(path)?;
-    if meta.len() as usize > MAX_XLSX_BYTES {
+    if meta.len() > MAX_XLSX_BYTES as u64 {
         return Err(TagDbError::ExcelRead(format!(
             "arquivo excede o limite de {} MB",
             MAX_XLSX_BYTES / (1024 * 1024)

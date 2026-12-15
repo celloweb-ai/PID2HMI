@@ -291,7 +291,7 @@
     {
       "tag": "TI-101A",
       "transmitter_tag": "TIT",
-      "unit": "°C",
+      "unit": "degC",
       "alarms": [
         "TAH",
         "TAHH"
@@ -379,7 +379,7 @@
     {
       "tag": "TI-102",
       "transmitter_tag": "TIT",
-      "unit": "°C",
+      "unit": "degC",
       "alarms": [
         "TAH"
       ],
@@ -421,7 +421,7 @@
     {
       "tag": "FIC-103",
       "transmitter_tag": "FIT",
-      "unit": "m³/h",
+      "unit": "m3/h",
       "alarms": [
         "FALL",
         "FAL"

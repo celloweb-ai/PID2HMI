@@ -1499,6 +1499,43 @@ pub fn validate_export_pre_write(
             );
         }
     }
+    for nav in &plan.nav_packages {
+        if nav.node.is_psd && !nav.node.effective_safety().is_confirmed_shutdown() {
+            push(
+                QaGateViolationKind::UnconfirmedSafetyBadge,
+                nav.node.tag.clone(),
+                format!(
+                    "Nav package '{}' flagged is_psd without confirmed safety classification",
+                    nav.node.tag
+                ),
+            );
+        }
+    }
+    for sig in &plan.signals {
+        if (sig.is_psd || sig.safety_kind.is_shutdown())
+            && !(plan.instruments.iter().any(|i| {
+                (i.node.tag == sig.from_tag
+                    || format!("{}-UP", i.node.tag) == sig.from_tag
+                    || format!("{}-DN", i.node.tag) == sig.from_tag)
+                    && i.node.effective_safety().is_confirmed_shutdown()
+            }) || plan.valves.iter().any(|v| {
+                (v.node.tag == sig.from_tag || v.node.tag == sig.to_tag)
+                    && v.node.effective_safety().is_confirmed_shutdown()
+            }) || plan.nav_packages.iter().any(|p| {
+                (p.node.tag == sig.from_tag || p.node.tag == sig.to_tag)
+                    && p.node.effective_safety().is_confirmed_shutdown()
+            }))
+        {
+            push(
+                QaGateViolationKind::UnconfirmedSafetyBadge,
+                format!("{}->{}", sig.from_tag, sig.to_tag),
+                format!(
+                    "Signal '{} -> {}' flagged shutdown/PSD without a confirmed shutdown endpoint",
+                    sig.from_tag, sig.to_tag
+                ),
+            );
+        }
+    }
 
     blocking.extend(topo_violations);
 

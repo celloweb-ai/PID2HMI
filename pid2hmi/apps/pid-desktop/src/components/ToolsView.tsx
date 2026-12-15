@@ -179,11 +179,13 @@ export function ToolsView({
                         <span>
                           {c.kind.kind === "missing_unit_on_accepted"
                             ? tr(lang, "Tag aceito sem unidade", "Accepted tag missing unit")
-                            : c.kind.kind === "registry_ambiguity"
-                              ? `${tr(lang, "Ambiguidade no registro", "Registry ambiguity")}: ${c.kind.units.join(", ")}`
-                              : c.kind.kind === "registry_mismatch"
-                                ? `${tr(lang, "Divergência com registro", "Registry mismatch")}: ${c.kind.assigned} ≠ ${c.kind.registry_units.join(", ")}`
-                                : `${tr(lang, "Unidade fora do catálogo", "Non-canonical unit")}: ${c.kind.assigned}`}
+                            : c.kind.kind === "ambiguous_pressure_unit"
+                              ? `${tr(lang, "Unidade de pressão ambígua (use barg ou bara)", "Ambiguous pressure unit (use barg or bara)")}: ${c.kind.assigned}`
+                              : c.kind.kind === "registry_ambiguity"
+                                ? `${tr(lang, "Ambiguidade no registro", "Registry ambiguity")}: ${c.kind.units.join(", ")}`
+                                : c.kind.kind === "registry_mismatch"
+                                  ? `${tr(lang, "Divergência com registro", "Registry mismatch")}: ${c.kind.assigned} ≠ ${c.kind.registry_units.join(", ")}`
+                                  : `${tr(lang, "Unidade fora do catálogo", "Non-canonical unit")}: ${c.kind.assigned}`}
                         </span>
                       </div>
                       <button
@@ -340,7 +342,19 @@ export function ToolsView({
                       <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
                         {tr(lang, "Origem", "Source")}
                       </div>
-                      <div className="font-mono-tech mt-1 text-xs font-bold">{tv.source}</div>
+                      <div className="font-mono-tech mt-1 text-xs font-bold">
+                        {tv.source === "vlm_extraction"
+                          ? tr(lang, "Extração VLM", "VLM extraction")
+                          : tv.source === "offline_heuristic"
+                            ? tr(lang, "Heurística offline", "Offline heuristic")
+                            : tv.source === "imported_json"
+                              ? tr(lang, "JSON importado", "Imported JSON")
+                              : tv.source === "manual_construction"
+                                ? tr(lang, "Construção manual", "Manual construction")
+                                : tv.source === "synthetic_reference"
+                                  ? tr(lang, "Demo de referência", "Reference demo")
+                                  : tr(lang, "Desconhecida", "Unknown")}
+                      </div>
                     </div>
                     <div className="hmi-subtle p-3">
                       <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
@@ -452,7 +466,7 @@ export function ToolsView({
                   >
                     <tr>
                       <th className="px-4 py-2.5">Tag</th>
-                      <th className="px-3 py-2.5">Function Tag</th>
+                      <th className="px-3 py-2.5">{tr(lang, "Tag de Função", "Function Tag")}</th>
                       <th className="px-3 py-2.5">{tr(lang, "Unidade", "Unit")}</th>
                       <th className="px-3 py-2.5">Status</th>
                       <th className="px-4 py-2.5">{tr(lang, "Descrição", "Description")}</th>
@@ -555,7 +569,16 @@ export function ToolsView({
                     {lang === "pt" ? sym.name_pt : sym.name_en}
                   </div>
                   <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[10px]">
-                    {sym.category} · {sym.license}
+                    {sym.category === "Indicators"
+                      ? tr(lang, "Indicadores", "Indicators")
+                      : sym.category === "Valves"
+                        ? tr(lang, "Válvulas", "Valves")
+                        : sym.category === "Equipment"
+                          ? tr(lang, "Equipamentos", "Equipment")
+                          : sym.category === "Instruments"
+                            ? tr(lang, "Instrumentos", "Instruments")
+                            : sym.category}{" "}
+                    · {sym.license}
                   </div>
                   {sym.source_label && (
                     <div style={{ color: "var(--hmi-teal)" }} className="mt-0.5 text-[10px] font-medium">
@@ -605,7 +628,11 @@ export function ToolsView({
                       <div className="min-w-0">
                         <span className="font-mono-tech font-bold">{a.file_name}</span>
                         <span style={{ color: "var(--hmi-muted)" }} className="mx-1.5">
-                          · {a.sheet_name} ({a.mode})
+                          · {a.sheet_name} (
+                          {a.mode === "Merge"
+                            ? tr(lang, "Mesclar", "Merge")
+                            : tr(lang, "Substituir", "Replace")}
+                          )
                         </span>
                         <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech text-[10px]">
                           {a.timestamp}

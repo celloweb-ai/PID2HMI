@@ -462,7 +462,15 @@ export function ImportStep({
               <div style={{ color: "var(--hmi-muted)" }} className="mt-1 text-xs">
                 {snapshot.has_experion_model
                   ? tr(lang, "Modelo semântico Experion PKS ativo", "Active Experion PKS semantic model")
-                  : `${tr(lang, "Origem", "Source")}: ${snapshot.preview.source_kind.toUpperCase()}`}
+                  : `${tr(lang, "Origem", "Source")}: ${
+                      snapshot.preview.source_kind === "pdf_document"
+                        ? "PDF"
+                        : snapshot.preview.source_kind === "cad_vector"
+                          ? "CAD (DXF/DWG)"
+                          : snapshot.preview.source_kind === "raster_image"
+                            ? tr(lang, "Imagem", "Image")
+                            : tr(lang, "Sem arquivo de origem", "No source file")
+                    }`}
               </div>
 
               <div className="mt-5 grid grid-cols-3 gap-3">
@@ -593,7 +601,7 @@ export function ImportStep({
                     type="password"
                     value={vlmApiKey}
                     onChange={(e) => onSetVlmApiKey(e.target.value)}
-                    placeholder="sk-... (vazio para localhost)"
+                    placeholder={tr(lang, "sk-... (vazio para localhost)", "sk-... (empty for localhost)")}
                     className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
                   />
                 </label>

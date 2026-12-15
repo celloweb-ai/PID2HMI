@@ -115,7 +115,7 @@ impl ColumnMapping {
                 || self.hh.is_some())
     }
 
-    /// Pontuação heurística (0..=8) usada para escolher automaticamente a melhor aba
+    /// Pontuação heurística (0..=11) usada para escolher automaticamente a melhor aba
     /// em arquivos Excel com múltiplas abas (ex.: ignorar aba "Resumo" e selecionar "Lista de Tags").
     pub fn match_score(&self) -> usize {
         let mut score = 0;

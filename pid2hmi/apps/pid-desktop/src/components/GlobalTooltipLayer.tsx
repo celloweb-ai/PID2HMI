@@ -11,6 +11,17 @@ const SHOW_DELAY_MS = 240;
 const EDGE_MARGIN_PX = 10;
 const TOOLTIP_OFFSET_PX = 10;
 const MAX_TOOLTIP_WIDTH_PX = 320;
+const TOOLTIP_ID = "hmi-global-tooltip";
+
+function hasVisibleAccessibleText(el: HTMLElement): boolean {
+  const txt = el.textContent?.trim() ?? "";
+  if (txt.length > 0) return true;
+  if (el.hasAttribute("aria-labelledby")) return true;
+  if (el instanceof HTMLInputElement && (el.value.trim().length > 0 || el.placeholder.trim().length > 0)) {
+    return true;
+  }
+  return false;
+}
 
 function readTooltipText(el: HTMLElement): string | null {
   const nativeTitle = el.getAttribute("title");
@@ -18,7 +29,10 @@ function readTooltipText(el: HTMLElement): string | null {
     const trimmed = nativeTitle.trim();
     if (trimmed.length > 0) {
       el.setAttribute("data-tooltip", nativeTitle);
-      if (!el.hasAttribute("aria-label") || el.getAttribute("data-tooltip-aria") === "1") {
+      if (
+        !hasVisibleAccessibleText(el) &&
+        (!el.hasAttribute("aria-label") || el.getAttribute("data-tooltip-aria") === "1")
+      ) {
         el.setAttribute("aria-label", trimmed);
         el.setAttribute("data-tooltip-aria", "1");
       }
@@ -101,18 +115,52 @@ export function GlobalTooltipLayer() {
       }
     };
 
+    const clearDescribedBy = (el: HTMLElement | null) => {
+      if (!el) return;
+      if (el.getAttribute("data-tooltip-describedby") === "1") {
+        const cur = (el.getAttribute("aria-describedby") ?? "")
+          .split(/\s+/)
+          .filter((tok) => tok && tok !== TOOLTIP_ID);
+        if (cur.length > 0) {
+          el.setAttribute("aria-describedby", cur.join(" "));
+        } else {
+          el.removeAttribute("aria-describedby");
+        }
+        el.removeAttribute("data-tooltip-describedby");
+      }
+    };
+
+    const attachDescribedBy = (el: HTMLElement) => {
+      const cur = (el.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
+        .filter(Boolean);
+      if (!cur.includes(TOOLTIP_ID)) {
+        cur.push(TOOLTIP_ID);
+        el.setAttribute("aria-describedby", cur.join(" "));
+        el.setAttribute("data-tooltip-describedby", "1");
+      }
+    };
+
     const hide = () => {
       clearTimer();
+      clearDescribedBy(activeElRef.current);
       activeElRef.current = null;
       setTip(null);
     };
 
     const scheduleShow = (el: HTMLElement, text: string, immediate = false) => {
       clearTimer();
+      if (activeElRef.current && activeElRef.current !== el) {
+        clearDescribedBy(activeElRef.current);
+      }
       activeElRef.current = el;
       const showNow = () => {
-        if (activeElRef.current !== el || !document.contains(el)) return;
+        if (activeElRef.current !== el || !document.contains(el)) {
+          hide();
+          return;
+        }
         const freshText = readTooltipText(el) ?? text;
+        attachDescribedBy(el);
         setTip(computePosition(el, freshText));
       };
       if (immediate) {
@@ -183,11 +231,14 @@ export function GlobalTooltipLayer() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") hide();
+      if (e.key === "Escape" || e.key === "Enter" || e.key === " ") hide();
     };
 
-    // Keep dynamic `title` updates synced if React re-sets `title` on an already tracked element
+    // Keep dynamic `title` updates synced and hide immediately if the active target unmounts
     const observer = new MutationObserver((mutations) => {
+      if (activeElRef.current && !document.contains(activeElRef.current)) {
+        hide();
+      }
       for (const m of mutations) {
         if (m.type === "attributes" && m.attributeName === "title" && m.target instanceof HTMLElement) {
           const val = m.target.getAttribute("title");
@@ -196,8 +247,9 @@ export function GlobalTooltipLayer() {
             if (trimmed.length > 0) {
               m.target.setAttribute("data-tooltip", val);
               if (
-                !m.target.hasAttribute("aria-label") ||
-                m.target.getAttribute("data-tooltip-aria") === "1"
+                !hasVisibleAccessibleText(m.target) &&
+                (!m.target.hasAttribute("aria-label") ||
+                  m.target.getAttribute("data-tooltip-aria") === "1")
               ) {
                 m.target.setAttribute("aria-label", trimmed);
                 m.target.setAttribute("data-tooltip-aria", "1");
@@ -223,12 +275,14 @@ export function GlobalTooltipLayer() {
     });
     observer.observe(document.body, {
       subtree: true,
+      childList: true,
       attributes: true,
       attributeFilter: ["title"],
     });
 
     document.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("pointerdown", hide, true);
+    document.addEventListener("click", hide, true);
     document.addEventListener("pointerleave", hide);
     document.addEventListener("focusin", onFocusIn, true);
     document.addEventListener("focusout", hide, true);
@@ -238,6 +292,7 @@ export function GlobalTooltipLayer() {
 
     return () => {
       clearTimer();
+      clearDescribedBy(activeElRef.current);
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
@@ -246,6 +301,7 @@ export function GlobalTooltipLayer() {
       observer.disconnect();
       document.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerdown", hide, true);
+      document.removeEventListener("click", hide, true);
       document.removeEventListener("pointerleave", hide);
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("focusout", hide, true);
@@ -259,6 +315,7 @@ export function GlobalTooltipLayer() {
 
   return (
     <div
+      id={TOOLTIP_ID}
       role="tooltip"
       style={{
         position: "fixed",

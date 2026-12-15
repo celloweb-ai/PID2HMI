@@ -327,8 +327,8 @@ export function ExportStep({
             <div style={{ color: "var(--hmi-warning)" }} className="text-[11px] font-medium">
               {tr(
                 lang,
-                `Inclui ${structuralPending} equipamento(s)/válvula(s) estrutural(is) pendente(s) para manter o contexto do processo.`,
-                `Includes ${structuralPending} pending structural equipment/valve tag(s) to preserve process context.`
+                `Inclui ${structuralPending} equipamento(s)/elemento(s) primário(s) estrutural(is) pendente(s) para manter o contexto do processo.`,
+                `Includes ${structuralPending} pending structural equipment/primary element tag(s) to preserve process context.`
               )}
             </div>
           )}

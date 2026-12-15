@@ -58,7 +58,7 @@ Os cinco crates anteriormente preservados sem consumo pelo binário desktop (`pi
 2. **Escopo não executado / limitações remanescentes:**
    - **AVEVA PI Vision (`PIV-01`–`PIV-06`) — `NÃO EXECUTADO`:** homologação em servidor real do AVEVA PI Vision continua pendente fora do ambiente automatizado.
    - **P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`) — `NÃO EXECUTADO`:** suíte automatizada cobre exclusivamente fixtures sintéticas e modelos oficiais de `templates/`.
-   - **Reconstrução vetorial offline:** crates `pid-pdf`, `pid-geom`, `pid-symbols`, `pid-assoc` e `pid-graph` seguem preservados e testados para evolução futura de conectividade vetorial offline.
+   - **Reconstrução vetorial offline:** *(histórico `v0.12.0` — os 5 crates órfãos `pid-pdf`, `pid-geom`, `pid-symbols`, `pid-assoc` e `pid-graph` foram posteriormente removidos na `v0.15.7`; ver §3).*
 
 ---
 
@@ -103,5 +103,18 @@ Os cinco crates anteriormente preservados sem consumo pelo binário desktop (`pi
 2. **Limitações remanescentes:**
    - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `NÃO EXECUTADO` no pipeline automatizado.
    - **Assinatura Authenticode:** continua condicional aos Secrets `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD`.
+
+---
+
+## 10. Auditoria Ultraprofunda & Remediação Integral `v0.15.8` (`fix/audit-v0.15.8`)
+
+1. **Achados resolvidos (69 achados verificados: `V157-C01..C05`, `V157-H01..H20`, `V157-M01..M28`, `V157-L01..L16`):**
+   - **Core Rust & Fidelidade P&ID → Sinótico:** correção de panic UTF-8 em `PressureSetting::parse_explicit`, guarda `SEG-P01` em desserialização/reconciliação VLM e QA Gate (`plan.signals`/`plan.nav_packages`), ampliação de `expected_tag_prefixes()` (`PIT`/`TIT`/`FIT`/`LIT`/`AIT`/`PG`/`TG`/`PAHH`/`PALL`/etc.), proteção contra panics `f64::clamp(min > max)` no layout, classificação de `ESV`/`PDV`/`PDCV` como válvulas, `ProcessGraph::from_hmi_model` preservando `OUT-RECYCLE`/`OUT-DRAIN1..3`/`DISCH-TEE`, correção de duplo stripping `MTEXT` (`pid-dxf`), `ImportMode::Merge` preservando status em células vazias, unidades canônicas (`barg`/`degC`) no template `pid-tags`, `RuptureDisc`/multi-PSV risers e limpeza de caracteres de controle XML 1.0.
+   - **Backend Tauri & Segurança:** rejeição UNC/dispositivo e obrigatoriedade de `PID2HMI_PDFIUM_SHA256` em `pdfium_dir` customizado (auto-load restrito ao diretório do executável), preservação de `experion_model` e topologia confirmada em `confirm_pending_safety_suggestions_inner`, proteção anti-race cross-project (`source_revision`) + `decision = Pending` na extração VLM, erro explícito ao falhar carga de `tags_db.json`, sincronização integral `ProcessGraph`/`HmiModel` (`export.rs`), propagação de `PID2HMI_MAX_CAD_MB` (`1..=1024 MB`) até `pid-dxf`, correção de sinal `/Rotate 90`/`270` em PDF, `image::Limits` anti-decompression-bomb, validação de host loopback estrita, arquivos temporários `0o600` no OCR Linux, `Arc<SourceBackdrop>` e `block_in_place` na persistência de sessão.
+   - **Frontend React/TypeScript:** correção de regressão `inspectNonce` no `ReviewStep`, lifecycle `pdfjs-dist`/OCR no `PreviewStep`, `aria-describedby` no `GlobalTooltipLayer`, drenagem de `setProjectName` antes de salvar/exportar sem consumir Undo, remoção do código morto `Golden Demo`, escape RFC-4180 no CSV de overlay, acessibilidade teclado e correções i18n.
+   - **Assinatura Local Windows, CI & Licenças:** invocação direta de `node.exe` + `@tauri-apps/cli/tauri.js` em `Build-LocalSigned.ps1` (eliminando quebra `npx.cmd` e riscos `cmd.exe`), assinatura explícita para `-Bundles none`, preservação de exit codes sob `$ErrorActionPreference = 'Stop'`, limpeza segura em `-Renew`, timestamps RFC 3161 em `Test-LocalSignatures.ps1`, allowlist estrita em `run-ps.mjs`, assinatura Tauri `--config` antes do empacotamento NSIS/WiX em `release-on-tag.yml` (assinando também o `PID2HMI.exe` interno), guarda público exigindo `Status == Valid`, `THIRD-PARTY-NOTICES.txt` canônico (incluindo `option-ext 0.2.0` MPL-2.0 e atribuição CC BY 4.0) embutido em NSIS/WiX/ZIP portátil e reconciliação completa dos templates oficiais (`templates/`).
+2. **Limitações remanescentes:**
+   - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `NÃO EXECUTADO` no pipeline automatizado.
+   - **Assinatura Authenticode pública:** continua condicional aos Secrets `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD`.
 
 

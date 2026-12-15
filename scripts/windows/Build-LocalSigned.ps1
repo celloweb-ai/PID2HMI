@@ -97,14 +97,6 @@ function New-LocalSignedPortablePackage {
         New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
     }
 
-    # Copy NSIS/MSI installers produced by Tauri into OutputDir for developer convenience
-    foreach ($bundleGlob in @('bundle\nsis\*.exe', 'bundle\msi\*.msi')) {
-        $fullGlob = Join-Path $TargetReleaseDir $bundleGlob
-        Get-ChildItem -Path $fullGlob -File -ErrorAction SilentlyContinue | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $OutputDir $_.Name) -Force
-        }
-    }
-
     $portableFolderName = "PID2HMI_${version}_x64-portable"
     $stagingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("pid2hmi-portable-" + [guid]::NewGuid().ToString('N'))
     $stagingDir = Join-Path $stagingRoot $portableFolderName
@@ -123,6 +115,11 @@ function New-LocalSignedPortablePackage {
         $licenseFile = Join-Path (Get-RepoRootPath) 'LICENSE'
         if (Test-Path -LiteralPath $licenseFile -PathType Leaf) {
             Copy-Item -LiteralPath $licenseFile -Destination (Join-Path $stagingDir 'LICENSE.txt') -Force
+        }
+
+        $noticesFile = Join-Path (Get-RepoRootPath) 'THIRD-PARTY-NOTICES.txt'
+        if (Test-Path -LiteralPath $noticesFile -PathType Leaf) {
+            Copy-Item -LiteralPath $noticesFile -Destination (Join-Path $stagingDir 'THIRD-PARTY-NOTICES.txt') -Force
         }
 
         $readmeLines = @(
@@ -162,7 +159,7 @@ function Invoke-BuildLocalSigned {
 
     $status = Get-ManagedCertificateStatus
     if (-not $status.IsValid) {
-        Write-Error "$($status.Message) Execute primeiro: npm --prefix pid2hmi/apps/pid-desktop run windows:signing:init"
+        Write-Error -ErrorAction Continue "$($status.Message) Execute primeiro: npm --prefix pid2hmi/apps/pid-desktop run windows:signing:init"
         return 1
     }
 
@@ -171,7 +168,7 @@ function Invoke-BuildLocalSigned {
     }
 
     if (-not $status.IsTrustedInRoot) {
-        Write-Error ("A confianca local em Cert:\CurrentUser\Root NAO esta instalada para o thumbprint $($status.Thumbprint). " +
+        Write-Error -ErrorAction Continue ("A confianca local em Cert:\CurrentUser\Root NAO esta instalada para o thumbprint $($status.Thumbprint). " +
             "O build nunca instala certificados raiz automaticamente. " +
             "Execute o comando de preparacao para autorizar explicitamente: " +
             "npm --prefix pid2hmi/apps/pid-desktop run windows:signing:init")
@@ -180,7 +177,7 @@ function Invoke-BuildLocalSigned {
 
     $signToolPath = Find-SignToolPath
     if ([string]::IsNullOrWhiteSpace($signToolPath)) {
-        Write-Error "signtool.exe nao encontrado no PATH nem no Windows SDK (Windows Kits\10\bin). Instale o Windows 10/11 SDK (Signing Tools) ou defina PID2HMI_SIGNTOOL_PATH."
+        Write-Error -ErrorAction Continue "signtool.exe nao encontrado no PATH nem no Windows SDK (Windows Kits\10\bin). Instale o Windows 10/11 SDK (Signing Tools) ou defina PID2HMI_SIGNTOOL_PATH."
         return 1
     }
 
@@ -226,18 +223,75 @@ function Invoke-BuildLocalSigned {
         Write-Host "       signtool.exe  : $signToolPath"
         Write-Host "       Config temp   : $tempConfigPath (tauri.conf.json versionado permanece inalterado)"
 
-        $npxCmd = 'npx.cmd'
-        $tauriArgs = @('tauri', 'build', '--config', $tempConfigPath)
+        $nodeExe = Find-NodeExePath
+        if ([string]::IsNullOrWhiteSpace($nodeExe)) {
+            Write-Error -ErrorAction Continue "node.exe nao encontrado no PATH. Instale Node.js 20+ antes de executar o build local assinado."
+            return 1
+        }
+        $tauriCliJs = Join-Path $desktopDir 'node_modules\@tauri-apps\cli\tauri.js'
+        if (-not (Test-Path -LiteralPath $tauriCliJs -PathType Leaf)) {
+            Write-Error -ErrorAction Continue "CLI do Tauri nao encontrada em '$tauriCliJs'. Execute primeiro: npm --prefix pid2hmi/apps/pid-desktop ci"
+            return 1
+        }
+
+        $tauriArgs = @($tauriCliJs, 'build', '--config', $tempConfigPath)
         if ($normalizedBundles.Count -gt 0) {
             $tauriArgs += @('--bundles', ($normalizedBundles -join ','))
         } else {
             $tauriArgs += '--no-bundle'
         }
 
-        $buildResult = Invoke-ExternalProcess -FilePath $npxCmd -ArgumentList $tauriArgs -WorkingDirectory $desktopDir
+        $buildResult = Invoke-ExternalProcess -FilePath $nodeExe -ArgumentList $tauriArgs -WorkingDirectory $desktopDir
         if ($buildResult.ExitCode -ne 0) {
-            Write-Error "Build Tauri / assinatura Authenticode falhou com codigo de saida $($buildResult.ExitCode). Nenhum fallback sem assinatura foi executado."
+            Write-Error -ErrorAction Continue "Build Tauri / assinatura Authenticode falhou com codigo de saida $($buildResult.ExitCode). Nenhum fallback sem assinatura foi executado."
             return $buildResult.ExitCode
+        }
+
+        # When --no-bundle (-Bundles none) is used, Tauri skips bundle.windows.signCommand;
+        # sign the built executable explicitly before packaging or verification.
+        if ($normalizedBundles.Count -eq 0) {
+            $builtExe = Join-Path $targetReleaseDir 'pid-desktop.exe'
+            if (-not (Test-Path -LiteralPath $builtExe -PathType Leaf)) {
+                $builtExe = Join-Path $targetReleaseDir 'PID2HMI.exe'
+            }
+            if (-not (Test-Path -LiteralPath $builtExe -PathType Leaf)) {
+                Write-Error -ErrorAction Continue "Executavel compilado nao encontrado em '$targetReleaseDir' para assinatura explicita."
+                return 1
+            }
+            Write-Host "[INFO] Assinando executavel principal diretamente via signtool.exe (--no-bundle)..." -ForegroundColor Cyan
+            $signRes = Invoke-SignToolSign `
+                -SignToolPath $signToolPath `
+                -Thumbprint $status.Thumbprint `
+                -FilePath $builtExe `
+                -TimestampUrl $TimestampUrl
+            if ($signRes.ExitCode -ne 0) {
+                $detail = if (-not [string]::IsNullOrWhiteSpace($signRes.StdErr)) { $signRes.StdErr.Trim() } else { $signRes.StdOut.Trim() }
+                Write-Error -ErrorAction Continue "Falha ao assinar '$builtExe' via signtool.exe (exit $($signRes.ExitCode)): $detail"
+                return $signRes.ExitCode
+            }
+        } else {
+            $tauriConfPath = Join-Path $desktopDir 'src-tauri\tauri.conf.json'
+            $conf = ([System.IO.File]::ReadAllText($tauriConfPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+            $version = [string]$conf.version
+            if (-not (Test-Path -LiteralPath $resolvedOutputDir -PathType Container)) {
+                New-Item -ItemType Directory -Path $resolvedOutputDir -Force | Out-Null
+            }
+            if ($normalizedBundles -contains 'nsis') {
+                $nsisDir = Join-Path $targetReleaseDir 'bundle\nsis'
+                if (Test-Path -LiteralPath $nsisDir -PathType Container) {
+                    Get-ChildItem -LiteralPath $nsisDir -Filter "*_${version}_*.exe" -File -ErrorAction SilentlyContinue | ForEach-Object {
+                        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $resolvedOutputDir $_.Name) -Force
+                    }
+                }
+            }
+            if ($normalizedBundles -contains 'msi') {
+                $msiDir = Join-Path $targetReleaseDir 'bundle\msi'
+                if (Test-Path -LiteralPath $msiDir -PathType Container) {
+                    Get-ChildItem -LiteralPath $msiDir -Filter "*_${version}_*.msi" -File -ErrorAction SilentlyContinue | ForEach-Object {
+                        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $resolvedOutputDir $_.Name) -Force
+                    }
+                }
+            }
         }
 
         if (-not $SkipPortable) {
@@ -263,7 +317,7 @@ function Invoke-BuildLocalSigned {
             -PortableZipPath $portableZipPath
 
         if ($verifyCode -ne 0) {
-            Write-Error "A verificacao pos-build das assinaturas falhou (codigo $verifyCode)."
+            Write-Error -ErrorAction Continue "A verificacao pos-build das assinaturas falhou (codigo $verifyCode)."
             return $verifyCode
         }
     }
@@ -282,7 +336,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             -OutputDir $OutputDir
         exit $code
     } catch {
-        Write-Error $_
+        Write-Error -ErrorAction Continue $_
         exit 1
     }
 }

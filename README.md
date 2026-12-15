@@ -7,7 +7,7 @@
 **Do P&ID (DXF, DWG, PDF ou imagem) à tela estática Honeywell Experion PKS / ISA-101 pronta como fundo de tela no AVEVA PI Vision (SVG, PNG e JPG), com revisão humana e rastreabilidade de ponta a ponta.**
 
 ![Rust](https://img.shields.io/badge/Rust-edition%202021-orange?logo=rust&logoColor=white)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.15.7-blue)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.15.8-blue)
 ![Referência](https://img.shields.io/badge/refer%C3%AAncia-ISA--5.1%20%7C%20ISA--101-blue)
 ![Desktop](https://img.shields.io/badge/desktop-Tauri%20v2%20%2B%20React%2019-blue)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
@@ -17,7 +17,7 @@
 
 </div>
 
-> ⚠️ **Projeto em desenvolvimento ativo (`v0.15.7`).** Os dois workspaces Rust (`pid2hmi/` e `pid2hmi/apps/pid-desktop/src-tauri/`) compilam e passam em testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas **nenhuma exportação foi comissionada em planta operacional real**. Não use em produção sem validação independente. As referências ISA-5.1, ISA-101 e ASM não constituem certificação de conformidade.
+> ⚠️ **Projeto em desenvolvimento ativo (`v0.15.8`).** Os dois workspaces Rust (`pid2hmi/` e `pid2hmi/apps/pid-desktop/src-tauri/`) compilam e passam em testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas **nenhuma exportação foi comissionada em planta operacional real**. Não use em produção sem validação independente. As referências ISA-5.1, ISA-101 e ASM não constituem certificação de conformidade.
 
 ## Visão geral
 
@@ -53,8 +53,8 @@ Consulte [`templates/README.md`](templates/README.md) para detalhes e regras de 
 
 | Componente | Tecnologia | Versão | Uso |
 |---|---|---|---|
-| `apps/pid-desktop` | Tauri v2 + React 19 + Rust | `v0.15.7` | App desktop principal, instaladores Windows (NSIS `.exe`, WiX `.msi`, ZIP portátil) |
-| `pid-cli` | Rust + `clap` | `v0.15.7` | Automação em linha de comando: `parse`, `experion`, `report`, `template-xlsx` |
+| `apps/pid-desktop` | Tauri v2 + React 19 + Rust | `v0.15.8` | App desktop principal, instaladores Windows (NSIS `.exe`, WiX `.msi`, ZIP portátil) |
+| `pid-cli` | Rust + `clap` | `v0.15.8` | Automação em linha de comando: `parse`, `experion`, `report`, `template-xlsx` |
 
 ## Formatos de saída (Exclusivo AVEVA PI Vision)
 
@@ -72,7 +72,7 @@ Gerar o arquivo não significa que ele foi importado, validado ou comissionado n
 
 ```mermaid
 flowchart LR
-  A[DXF / DWG] --> B[Geometria + R*-tree]
+  A[DXF / DWG] --> B[Parser CAD + Blocos/Atributos]
   A2[PDF vetorial / SHX] --> B
   A3[Imagem escaneada] --> O[OCR Offline]
   O --> C
@@ -132,4 +132,4 @@ Os workspaces `pid2hmi/` (8 crates) e `pid2hmi/apps/pid-desktop/src-tauri/` pass
 
 ## Licença
 
-Código sob [MIT](LICENSE). A dependência `acadrust` 0.6.9 (leitura de DXF/DWG) é **MPL-2.0**, copyleft por arquivo: ao distribuir binários, informe a presença desse código e onde obter o fonte; modificações em arquivos do `acadrust` devem ser publicadas sob MPL-2.0. `oar-ocr` é Apache-2.0 e é opcional. Dependências transitivas não foram auditadas; use `cargo deny check licenses`. Isto não é aconselhamento jurídico.
+Código sob [MIT](LICENSE). Consulte [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) para avisos completos de terceiros embutidos nos instaladores e no pacote portátil, incluindo `acadrust` 0.6.9 (leitura de DXF/DWG) e `option-ext` 0.2.0 (transitiva via `dirs-sys`/`tauri`), ambas sob **MPL-2.0** (copyleft por arquivo: ao distribuir binários, informe a presença desse código e onde obter o fonte; modificações em arquivos MPL-2.0 devem ser publicadas sob MPL-2.0), referências visuais CC BY 4.0 e fontes DejaVu. `oar-ocr` é Apache-2.0 e é opcional. Licenças, banimentos e vulnerabilidades de todo o grafo de dependências são verificados continuamente no CI via `cargo-deny` ([`deny.toml`](deny.toml)), `cargo-audit` e `npm audit`. Isto não é aconselhamento jurídico.

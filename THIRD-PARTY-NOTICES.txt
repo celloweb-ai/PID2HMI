@@ -1,0 +1,73 @@
+PID2HMI — Third-Party Software and Asset Notices
+================================================
+
+PID2HMI itself is licensed under the MIT License (see LICENSE).
+This distribution includes or dynamically links the following third-party
+software components and assets under their respective licenses.
+
+--------------------------------------------------------------------------------
+1. Mozilla Public License 2.0 (MPL-2.0) — Unmodified Crate Dependencies
+--------------------------------------------------------------------------------
+Under Section 3.2 of the Mozilla Public License Version 2.0, the unmodified
+source code of the following crates is publicly available from their upstream
+repositories and crates.io:
+
+- acadrust (0.6.9)
+  License: MPL-2.0
+  Source:  https://crates.io/crates/acadrust
+  Use:     Unmodified DXF (ASCII/Binary) and DWG parser crate.
+
+- option-ext (0.2.0)
+  License: MPL-2.0
+  Source:  https://crates.io/crates/option-ext
+  Use:     Unmodified transitive dependency (via dirs-sys / tauri).
+
+Full MPL-2.0 text: https://www.mozilla.org/en-US/MPL/2.0/
+
+--------------------------------------------------------------------------------
+2. Creative Commons Attribution 4.0 International (CC BY 4.0)
+--------------------------------------------------------------------------------
+- HMI Library
+  License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  Notice:  Vector symbols adapted into a neutral ISA-101 / Honeywell Experion
+           PKS palette for static background synoptics in AVEVA PI Vision.
+           No symbols are scraped or copied from official ANSI/ISA-5.1 or
+           ISA-101 specification PDFs.
+
+--------------------------------------------------------------------------------
+3. Permissive Open-Source Crates & Fonts
+--------------------------------------------------------------------------------
+- resvg
+  License: Apache-2.0 OR MIT
+  Source:  https://crates.io/crates/resvg
+  Use:     100% Rust SVG rasterization to 4K PNG/JPG synoptics.
+
+- tiny-skia
+  License: BSD-3-Clause
+  Source:  https://crates.io/crates/tiny-skia
+  Use:     2D CPU rendering backend used by resvg.
+
+- pdf_oxide
+  License: MIT OR Apache-2.0
+  Source:  https://crates.io/crates/pdf_oxide
+  Use:     Pure-Rust PDF text span, CAD SHX annotation, and vector extraction.
+
+- quick-xml
+  License: MIT
+  Source:  https://crates.io/crates/quick-xml
+  Use:     Strict XML validation and SVG layer/size checks.
+
+- oar-ocr (optional feature)
+  License: Apache-2.0
+  Source:  https://crates.io/crates/oar-ocr
+  Use:     Optional offline OCR for scanned P&IDs.
+
+- DejaVu Fonts
+  License: Bitstream Vera / Public Domain
+  Source:  https://dejavu-fonts.github.io/
+  Use:     Embedded sans-serif fonts for deterministic synoptic typography.
+
+- Tauri v2, React, Vite, PDF.js, and transitive Rust/npm dependencies
+  Licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib,
+            Unicode-3.0, BSL-1.0, CC0-1.0, CDLA-Permissive-2.0, 0BSD,
+            Unlicense (verified in CI by cargo-deny using deny.toml).

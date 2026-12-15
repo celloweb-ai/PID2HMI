@@ -619,11 +619,15 @@ export function TagDatabaseView({
 
       {/* XLSX Import Mapping Modal */}
       {pendingXlsx && activeMapping && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          onClick={() => !busy && void onCancelXlsx()}
+        >
           <div
             role="dialog"
             aria-modal="true"
             className="hmi-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
           >
             <div
               style={{ borderColor: "var(--hmi-divider)" }}
@@ -816,8 +820,16 @@ export function TagDatabaseView({
 
       {/* Manual Add/Edit Tag Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" className="hmi-panel w-full max-w-lg rounded-3xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          onClick={() => !busy && setModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="hmi-panel w-full max-w-lg rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div
               style={{ borderColor: "var(--hmi-divider)" }}
               className="flex items-center justify-between border-b px-5 py-4"
@@ -866,7 +878,7 @@ export function TagDatabaseView({
                 </div>
                 <div>
                   <label style={{ color: "var(--hmi-text)" }} className="block font-bold">
-                    Function Tag
+                    {tr(lang, "Tag de Função", "Function Tag")}
                   </label>
                   <input
                     type="text"
@@ -916,6 +928,10 @@ export function TagDatabaseView({
                     <option value="Inactive">{tagStatusLabel(lang, "Inactive")}</option>
                     <option value="Struck">{tagStatusLabel(lang, "Struck")}</option>
                     <option value="Future">{tagStatusLabel(lang, "Future")}</option>
+                    {form.status &&
+                      !["Active", "Inactive", "Struck", "Future"].includes(form.status) && (
+                        <option value={form.status}>{form.status}</option>
+                      )}
                   </select>
                 </div>
               </div>
@@ -967,8 +983,16 @@ export function TagDatabaseView({
 
       {/* Confirm Delete Dialog */}
       {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" className="hmi-panel w-full max-w-sm rounded-3xl p-5">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          onClick={() => !busy && setConfirmDelete(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="hmi-panel w-full max-w-sm rounded-3xl p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 style={{ color: "var(--hmi-text)" }} className="text-sm font-bold">
               {tr(lang, "Excluir tag da base?", "Delete tag from database?")}
             </h3>
@@ -982,6 +1006,7 @@ export function TagDatabaseView({
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => setConfirmDelete(null)}
                 title={tr(lang, "Manter o tag na Base Excel", "Keep the tag in the Excel DB")}
                 className="hmi-btn h-8 px-3.5 text-xs"
@@ -990,6 +1015,7 @@ export function TagDatabaseView({
               </button>
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => {
                   const t = confirmDelete;
                   setConfirmDelete(null);

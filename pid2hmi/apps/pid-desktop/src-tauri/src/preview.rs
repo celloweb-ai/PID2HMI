@@ -294,23 +294,42 @@ pub fn build_pdf_source_preview_from_bytes(
     })
 }
 
-/// Constrói o payload de prévia real para um arquivo PDF (bytes em base64 + dimensões exatas de cada página).
-#[allow(dead_code)]
-pub fn build_pdf_source_preview(path: &Path) -> Result<SourceBackdrop, String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    let limit = crate::pdf::max_pdf_bytes();
-    if meta.len() > limit {
+/// Decodifica bytes de imagem em memória com limites explícitos de dimensões/pixels (`V157-H12`)
+/// para neutralizar bombas de descompressão PNG/JPEG/WebP/TIFF.
+pub(crate) fn decode_image_bytes_bounded(
+    raw_bytes: &[u8],
+) -> Result<(image::DynamicImage, Option<ImageFormat>), String> {
+    let format = image::guess_format(raw_bytes).ok();
+    let mut reader = image::ImageReader::new(Cursor::new(raw_bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("Falha ao identificar formato de imagem: {e}"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let (w, h) = reader
+        .into_dimensions()
+        .map_err(|e| format!("Falha ao ler dimensões da imagem: {e}"))?;
+    let total_px = u64::from(w).saturating_mul(u64::from(h));
+    if total_px > pid_pipeline::stage1_ingest::MAX_INGEST_PIXELS {
         return Err(format!(
-            "PDF excede o limite de {} MB para visualização.",
-            limit / (1024 * 1024)
+            "Imagem excede o limite de segurança de {} MP ({w}x{h} = {total_px} px).",
+            pid_pipeline::stage1_ingest::MAX_INGEST_PIXELS / 1_000_000
         ));
     }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "document.pdf".to_string());
-    build_pdf_source_preview_from_bytes(&file_name, &bytes)
+    let mut reader2 = image::ImageReader::new(Cursor::new(raw_bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("Falha ao identificar formato de imagem: {e}"))?;
+    let mut limits2 = image::Limits::default();
+    limits2.max_image_width = Some(16_384);
+    limits2.max_image_height = Some(16_384);
+    limits2.max_alloc = Some(256 * 1024 * 1024);
+    reader2.limits(limits2);
+    let decoded = reader2
+        .decode()
+        .map_err(|e| format!("Falha ao decodificar imagem: {e}"))?;
+    Ok((decoded, format))
 }
 
 /// Constrói o payload de prévia real para imagens (PNG, JPEG, WebP direto; TIFF/BMP convertidos para PNG).
@@ -320,20 +339,14 @@ pub fn build_image_source_preview(path: &Path) -> Result<SourceBackdrop, String>
         return Err("Imagem excede o limite de 64 MB.".into());
     }
     let raw_bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let decoded = image::load_from_memory(&raw_bytes)
-        .map_err(|e| format!("Falha ao decodificar imagem para prévia: {e}"))?;
+    let (decoded, guessed_format) = decode_image_bytes_bounded(&raw_bytes)?;
     let width = decoded.width().max(1);
     let height = decoded.height().max(1);
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
 
-    let (mime, out_bytes) = match ext.as_str() {
-        "png" => ("image/png".to_string(), raw_bytes),
-        "jpg" | "jpeg" => ("image/jpeg".to_string(), raw_bytes),
-        "webp" => ("image/webp".to_string(), raw_bytes),
+    let (mime, out_bytes) = match guessed_format {
+        Some(ImageFormat::Png) => ("image/png".to_string(), raw_bytes),
+        Some(ImageFormat::Jpeg) => ("image/jpeg".to_string(), raw_bytes),
+        Some(ImageFormat::WebP) => ("image/webp".to_string(), raw_bytes),
         _ => {
             let mut png_buf = Cursor::new(Vec::new());
             decoded
@@ -455,9 +468,17 @@ pub fn build_preview_data(
             (SourcePreviewPayload::PdfDocument { .. }, _)
             | (SourcePreviewPayload::RasterImage { .. }, _) => {
                 if let Some(b) = bbox {
-                    ((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5)
+                    if b.iter().all(|v| v.is_finite()) {
+                        ((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5)
+                    } else {
+                        grid_pos(index, cols, rows, usable_w, usable_h)
+                    }
                 } else if let (Some(rx), Some(ry)) = (inst.x, inst.y) {
-                    (rx, ry)
+                    if rx.is_finite() && ry.is_finite() {
+                        (rx, ry)
+                    } else {
+                        grid_pos(index, cols, rows, usable_w, usable_h)
+                    }
                 } else {
                     grid_pos(index, cols, rows, usable_w, usable_h)
                 }
@@ -465,17 +486,21 @@ pub fn build_preview_data(
             _ => {
                 if has_coords {
                     if let (Some(rx), Some(ry)) = (inst.x, inst.y) {
-                        let nx = if span_x > 1e-3 {
-                            MARGIN + ((rx - min_x) / span_x) * usable_w
+                        if rx.is_finite() && ry.is_finite() {
+                            let nx = if span_x > 1e-3 {
+                                MARGIN + ((rx - min_x) / span_x) * usable_w
+                            } else {
+                                VIEWPORT_W * 0.5
+                            };
+                            let ny = if span_y > 1e-3 {
+                                MARGIN + ((ry - min_y) / span_y) * usable_h
+                            } else {
+                                VIEWPORT_H * 0.5
+                            };
+                            (nx, ny)
                         } else {
-                            VIEWPORT_W * 0.5
-                        };
-                        let ny = if span_y > 1e-3 {
-                            MARGIN + ((ry - min_y) / span_y) * usable_h
-                        } else {
-                            VIEWPORT_H * 0.5
-                        };
-                        (nx, ny)
+                            grid_pos(index, cols, rows, usable_w, usable_h)
+                        }
                     } else {
                         grid_pos(index, cols, rows, usable_w, usable_h)
                     }

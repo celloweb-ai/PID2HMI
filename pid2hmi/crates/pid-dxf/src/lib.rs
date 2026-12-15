@@ -6,7 +6,8 @@ pub mod entity;
 pub mod error;
 
 pub use acadrust_adapter::{
-    is_binary_dxf_bytes, is_dwg_bytes, parse_cad_bytes, parse_cad_file, strip_mtext_formatting,
+    is_binary_dxf_bytes, is_dwg_bytes, parse_cad_bytes, parse_cad_file, parse_cad_file_with_limit,
+    strip_mtext_formatting,
 };
 pub use drawing::Drawing;
 pub use entity::DxfEntity;

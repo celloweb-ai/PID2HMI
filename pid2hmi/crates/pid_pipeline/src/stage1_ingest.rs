@@ -471,10 +471,35 @@ pub(crate) fn sanitize_job_id(raw: &str) -> String {
     }
 }
 
+/// Detects Windows UNC (`\\server\share`, `\\?\UNC\...`), mixed-slash UNC (`\/server\share`),
+/// or NT/Win32 device paths (`\\.\...`, `\??\...`) to prevent SMB NTLM leakage and arbitrary
+/// remote DLL loading. Allows valid extended-length local drive paths like `\\?\C:\...`.
+pub fn is_unc_or_device_path_str(raw: &str) -> bool {
+    let normalized = raw.trim().replace('/', "\\");
+    if normalized.is_empty() {
+        return false;
+    }
+    let up = normalized.to_ascii_uppercase();
+    if up.starts_with("\\\\?\\UNC\\") || up.starts_with("\\\\.\\") || up.starts_with("\\??\\") {
+        return true;
+    }
+    if let Some(rest) = normalized.strip_prefix("\\\\?\\") {
+        let bytes = rest.as_bytes();
+        let is_drive = bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\';
+        return !is_drive;
+    }
+    normalized.starts_with("\\\\")
+}
+
 /// Attempts to bind `pdfium.dll` / `libpdfium.so` from explicit dir, exe dir, or system library path.
 ///
 /// Security:
 /// - Never auto-loads `./pdfium.dll` from the current working directory (prevents Windows DLL hijacking).
+/// - Rejects UNC/device paths on `explicit_dir` (prevents SMB/NTLM hash leaks and remote DLL loading).
+/// - Requires `PID2HMI_PDFIUM_SHA256` to be explicitly pinned whenever a custom `explicit_dir` is provided.
 /// - When `PID2HMI_PDFIUM_SHA256` is configured, verifies the candidate file's SHA-256 BEFORE loading
 ///   and disables unverified system-library fallback.
 fn bind_pdfium(explicit_dir: Option<&Path>) -> Result<Pdfium, String> {
@@ -485,6 +510,19 @@ fn bind_pdfium(explicit_dir: Option<&Path>) -> Result<Pdfium, String> {
 
     let mut candidate_paths: Vec<PathBuf> = Vec::new();
     if let Some(dir) = explicit_dir {
+        let dir_str = dir.to_string_lossy();
+        if is_unc_or_device_path_str(&dir_str) {
+            return Err(
+                "PDFium security policy: caminhos UNC ou de dispositivo são bloqueados para pdfium_dir."
+                    .to_string(),
+            );
+        }
+        if pinned_sha.is_none() {
+            return Err(
+                "PDFium security policy: pdfium_dir customizado exige PID2HMI_PDFIUM_SHA256 definido (verificação SHA-256 obrigatória antes de carregar DLL externa)."
+                    .to_string(),
+            );
+        }
         candidate_paths.push(Pdfium::pdfium_platform_library_name_at_path(dir));
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -646,6 +684,7 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
 
             let render_cfg = PdfRenderConfig::new()
                 .set_target_width(target_w)
+                .set_maximum_height(MAX_MASTER_HEIGHT_PX as i32)
                 .render_form_data(true)
                 .render_annotations(true);
             let master = page
@@ -677,10 +716,11 @@ pub fn ingest_pid_file(path: &Path, cfg: &IngestConfig) -> Result<IngestResult, 
             });
         }
         Err(err) => {
-            if std::env::var("PID2HMI_PDFIUM_SHA256")
-                .ok()
-                .is_some_and(|v| !v.trim().is_empty())
-                && err.contains("SHA-256")
+            if err.contains("PDFium security policy")
+                || (std::env::var("PID2HMI_PDFIUM_SHA256")
+                    .ok()
+                    .is_some_and(|v| !v.trim().is_empty())
+                    && err.contains("SHA-256"))
             {
                 return Err(IngestError::ReadFailed(err));
             }

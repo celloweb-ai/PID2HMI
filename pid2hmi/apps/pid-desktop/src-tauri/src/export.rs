@@ -414,19 +414,31 @@ fn is_valve_tag_prefix(prefix: &str) -> bool {
     )
 }
 
-fn classify_valve_kind_for_override(tag: &str, desc: &str) -> pid_pipeline::ValveKind {
+fn classify_valve_kind_for_override(tag: &str, desc: &str, unit: &str) -> pid_pipeline::ValveKind {
     let (_, prefix, _) = pid_pipeline::extract_isa_parts(tag);
     let desc_up = desc.to_ascii_uppercase();
     match prefix.as_str() {
-        "PSV" | "PRV" | "RV" | "SV" | "TSV" => pid_pipeline::ValveKind::PressureSafetyAngle {
-            setpoint: String::new(),
-            setting: None,
-            note: None,
-        },
-        "PSE" | "RD" => pid_pipeline::ValveKind::RuptureDisc {
-            burst_pressure: String::new(),
-            burst_setting: None,
-        },
+        "PSV" | "PRV" | "RV" | "SV" | "TSV" => {
+            let setting = pid_pipeline::PressureSetting::parse_explicit(unit);
+            pid_pipeline::ValveKind::PressureSafetyAngle {
+                setpoint: setting
+                    .as_ref()
+                    .and_then(|s| s.formatted_value())
+                    .unwrap_or_default(),
+                setting,
+                note: None,
+            }
+        }
+        "PSE" | "RD" => {
+            let burst_setting = pid_pipeline::PressureSetting::parse_explicit(unit);
+            pid_pipeline::ValveKind::RuptureDisc {
+                burst_pressure: burst_setting
+                    .as_ref()
+                    .and_then(|s| s.formatted_value())
+                    .unwrap_or_default(),
+                burst_setting,
+            }
+        }
         "SDV" | "BDV" | "ESV" | "ESDV" | "SSV" | "XV" => {
             pid_pipeline::ValveKind::ShutdownActuated {
                 fail_mode: String::new(),
@@ -443,12 +455,11 @@ fn classify_valve_kind_for_override(tag: &str, desc: &str) -> pid_pipeline::Valv
             size: String::new(),
         },
         "NRV" | "CHK" => pid_pipeline::ValveKind::CheckNonReturn,
-        "PCV" | "FCV" | "LCV" | "TCV" | "PV" | "FV" | "LV" | "TV" | "AOV" | "CV" => {
-            pid_pipeline::ValveKind::ControlModulating {
-                fail_mode: String::new(),
-                size: String::new(),
-            }
-        }
+        "PCV" | "FCV" | "LCV" | "TCV" | "PDV" | "PDCV" | "PV" | "FV" | "LV" | "TV" | "AOV"
+        | "CV" => pid_pipeline::ValveKind::ControlModulating {
+            fail_mode: String::new(),
+            size: String::new(),
+        },
         _ if desc_up.contains("CHECK") => pid_pipeline::ValveKind::CheckNonReturn,
         _ => pid_pipeline::ValveKind::ManualIsolation,
     }
@@ -485,13 +496,49 @@ fn instrument_subtype_for_graph(tag: &str) -> pid_pipeline::NodeSubtype {
     }
 }
 
+fn valve_subtype_for_graph(kind: &pid_pipeline::ValveKind) -> pid_pipeline::NodeSubtype {
+    match kind {
+        pid_pipeline::ValveKind::ShutdownActuated { .. } => {
+            pid_pipeline::NodeSubtype::ShutdownValve
+        }
+        pid_pipeline::ValveKind::MotorOperated { .. } => pid_pipeline::NodeSubtype::Mov,
+        pid_pipeline::ValveKind::ControlModulating { .. } => pid_pipeline::NodeSubtype::Aov,
+        pid_pipeline::ValveKind::PressureSafetyAngle { .. } => pid_pipeline::NodeSubtype::Psv,
+        pid_pipeline::ValveKind::RuptureDisc { .. } => pid_pipeline::NodeSubtype::RuptureDisc,
+        pid_pipeline::ValveKind::SolenoidTwoWay { .. } => pid_pipeline::NodeSubtype::Solenoid2Way,
+        pid_pipeline::ValveKind::SolenoidThreeWay { .. } => pid_pipeline::NodeSubtype::Solenoid3Way,
+        pid_pipeline::ValveKind::CheckNonReturn => pid_pipeline::NodeSubtype::CheckValve,
+        pid_pipeline::ValveKind::ManualIsolation => pid_pipeline::NodeSubtype::ManualValve,
+    }
+}
+
+fn equipment_subtype_for_graph(kind: pid_pipeline::EquipmentKind) -> pid_pipeline::NodeSubtype {
+    match kind {
+        pid_pipeline::EquipmentKind::CentrifugalPump => pid_pipeline::NodeSubtype::CentrifugalPump,
+        pid_pipeline::EquipmentKind::Compressor => pid_pipeline::NodeSubtype::Compressor,
+        pid_pipeline::EquipmentKind::HeatExchanger => pid_pipeline::NodeSubtype::HeatExchanger,
+        pid_pipeline::EquipmentKind::DuplexFilter => pid_pipeline::NodeSubtype::DuplexFilter,
+        pid_pipeline::EquipmentKind::Tank => pid_pipeline::NodeSubtype::Tank,
+        pid_pipeline::EquipmentKind::HorizontalVessel => {
+            pid_pipeline::NodeSubtype::HorizontalVessel
+        }
+        pid_pipeline::EquipmentKind::VerticalVessel => pid_pipeline::NodeSubtype::VerticalVessel,
+        pid_pipeline::EquipmentKind::GenericBox => pid_pipeline::NodeSubtype::GenericEquipment,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn sync_process_graph_with_review(
     pg: &mut pid_pipeline::ProcessGraph,
     active_insts: &std::collections::HashSet<String>,
     active_valves: &std::collections::HashSet<String>,
     rejected_tags: &std::collections::HashSet<String>,
     by_tag: &HashMap<String, Vec<&Instrument>>,
+    only_accepted: bool,
     model_instruments: &[pid_pipeline::InstrumentNode],
+    model_valves: &[pid_pipeline::ValveNode],
+    model_equipment: &[pid_pipeline::EquipmentNode],
+    model_flow_elements: &[pid_pipeline::FlowElementNode],
 ) {
     let mut dropped_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut dropped_valves: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -503,7 +550,11 @@ fn sync_process_graph_with_review(
         if node.subtype.is_instrument() {
             if !active_insts.contains(&key) {
                 dropped_ids.insert(node.id.clone());
-            } else if let Some(edited) = by_tag.get(&key).and_then(|v| v.first().copied()) {
+            } else if let Some(edited) = by_tag.get(&key).and_then(|v| {
+                v.iter()
+                    .copied()
+                    .find(|e| is_instrument_in_export_scope(e, only_accepted))
+            }) {
                 node.unit = edited.unit.trim().to_string();
                 let fn_clean = edited.function.trim().to_ascii_uppercase();
                 node.transmitter_tag = (!fn_clean.is_empty()).then_some(fn_clean);
@@ -518,7 +569,11 @@ fn sync_process_graph_with_review(
             if !active_valves.contains(&key) {
                 dropped_ids.insert(node.id.clone());
                 dropped_valves.insert(node.id.clone());
-            } else if let Some(edited) = by_tag.get(&key).and_then(|v| v.first().copied()) {
+            } else if let Some(edited) = by_tag.get(&key).and_then(|v| {
+                v.iter()
+                    .copied()
+                    .find(|e| is_instrument_in_export_scope(e, only_accepted))
+            }) {
                 let desc_clean = edited.description.trim().to_string();
                 if !desc_clean.is_empty() {
                     node.detail_note = Some(desc_clean);
@@ -531,9 +586,10 @@ fn sync_process_graph_with_review(
         }
     }
 
-    // AUD-C06: Insere instrumentos adicionados na Etapa 2 (ReviewStep) para que apareçam no SVG 4K topológico
-    // e sincroniza vínculos de sinal (`attached_to: Equipment | Valve`) quando o nó-alvo existir no grafo.
-    let target_id_by_tag: HashMap<String, String> = pg
+    // AUD-C06 / V157-H07: Insere equipamentos, válvulas, elementos primários e instrumentos
+    // adicionados na Etapa 2 (ReviewStep) no grafo topológico, e remove arestas ControlSignal
+    // antigas quando `attached_to` muda.
+    let mut target_id_by_tag: HashMap<String, String> = pg
         .nodes
         .iter()
         .filter(|n| !dropped_ids.contains(&n.id))
@@ -548,10 +604,72 @@ fn sync_process_graph_with_review(
 
     let mut added_nodes: Vec<pid_pipeline::GraphNode> = Vec::new();
     let mut added_edges: Vec<pid_pipeline::GraphEdge> = Vec::new();
+
+    for (idx, eq) in model_equipment.iter().enumerate() {
+        let key = pid_pipeline::normalize_tag_canonical(&eq.tag);
+        if existing_keys.contains(&key) {
+            continue;
+        }
+        existing_keys.insert(key.clone());
+        let node_id = format!("review-eq-{idx}-{key}");
+        let mut gnode = pid_pipeline::GraphNode::new(
+            node_id.clone(),
+            eq.tag.clone(),
+            equipment_subtype_for_graph(eq.kind),
+        );
+        gnode.label = eq.label.clone();
+        gnode.train_hint = default_train;
+        target_id_by_tag.insert(key, node_id);
+        added_nodes.push(gnode);
+    }
+
+    for (idx, v) in model_valves.iter().enumerate() {
+        let key = pid_pipeline::normalize_tag_canonical(&v.tag);
+        if existing_keys.contains(&key) {
+            continue;
+        }
+        existing_keys.insert(key.clone());
+        let node_id = format!("review-valve-{idx}-{key}");
+        let mut gnode = pid_pipeline::GraphNode::new(
+            node_id.clone(),
+            v.tag.clone(),
+            valve_subtype_for_graph(&v.kind),
+        );
+        gnode.train_hint = default_train;
+        gnode.safety = v.safety.clone();
+        gnode.is_psd = v.effective_safety().is_confirmed_shutdown();
+        if let pid_pipeline::ValveKind::PressureSafetyAngle { setting, .. } = &v.kind {
+            gnode.pressure_setting = setting.clone();
+        } else if let pid_pipeline::ValveKind::RuptureDisc { burst_setting, .. } = &v.kind {
+            gnode.pressure_setting = burst_setting.clone();
+        }
+        target_id_by_tag.insert(key, node_id);
+        added_nodes.push(gnode);
+    }
+
+    for (idx, fe) in model_flow_elements.iter().enumerate() {
+        let key = pid_pipeline::normalize_tag_canonical(&fe.tag);
+        if existing_keys.contains(&key) {
+            continue;
+        }
+        existing_keys.insert(key.clone());
+        let node_id = format!("review-fe-{idx}-{key}");
+        let mut gnode = pid_pipeline::GraphNode::new(
+            node_id.clone(),
+            fe.tag.clone(),
+            pid_pipeline::NodeSubtype::OrificePlate,
+        );
+        gnode.label = fe.line_ref.clone();
+        gnode.train_hint = default_train;
+        target_id_by_tag.insert(key, node_id);
+        added_nodes.push(gnode);
+    }
+
     for (idx, inst_node) in model_instruments.iter().enumerate() {
         let key = pid_pipeline::normalize_tag_canonical(&inst_node.tag);
         if existing_keys.contains(&key) {
-            // Se o usuário alterou `attached_to` para um equipamento/válvula existente, atualiza aresta de sinal
+            // Se o usuário alterou `attached_to` para um equipamento/válvula existente,
+            // remove arestas ControlSignal antigas apontando para este instrumento e cria a nova.
             let target_tag = match &inst_node.attached_to {
                 pid_pipeline::AttachmentRef::Equipment { tag }
                 | pid_pipeline::AttachmentRef::Valve { tag } => {
@@ -561,6 +679,11 @@ fn sync_process_graph_with_review(
             };
             if let (Some(tt), Some(node_id)) = (target_tag, target_id_by_tag.get(&key)) {
                 if let Some(src_id) = target_id_by_tag.get(&tt) {
+                    pg.edges.retain(|e| {
+                        !(e.domain == pid_pipeline::EdgeDomain::ControlSignal
+                            && e.to_node == *node_id
+                            && e.from_node != *src_id)
+                    });
                     let already_linked = pg.edges.iter().any(|e| {
                         e.domain == pid_pipeline::EdgeDomain::ControlSignal
                             && e.from_node == *src_id
@@ -771,11 +894,12 @@ pub fn project_to_hmi_model(
                     };
                     apply_inst(node, first);
                     for extra in eligible.iter().skip(1) {
-                        let mut clone_node = node.clone();
                         let fn_tag = extra.function.trim().to_ascii_uppercase();
-                        if !fn_tag.is_empty() && fn_tag != node.tag {
-                            clone_node.tag = fn_tag;
+                        if fn_tag.is_empty() || fn_tag == node.tag {
+                            continue;
                         }
+                        let mut clone_node = node.clone();
+                        clone_node.tag = fn_tag;
                         apply_inst(&mut clone_node, extra);
                         extra_expanded_insts.push(clone_node);
                     }
@@ -788,11 +912,15 @@ pub fn project_to_hmi_model(
 
             model.valves.retain_mut(|v| {
                 let key = pid_pipeline::normalize_tag_canonical(&v.tag);
-                if let Some(edited) = by_tag.get(&key).and_then(|v| v.first().copied()) {
+                if let Some(entries) = by_tag.get(&key) {
                     matched_keys.insert(key);
-                    if !is_instrument_in_export_scope(edited, only_accepted) {
+                    let Some(edited) = entries
+                        .iter()
+                        .copied()
+                        .find(|e| is_instrument_in_export_scope(e, only_accepted))
+                    else {
                         return false;
-                    }
+                    };
                     v.safety = Some(edited.safety.clone());
                     true
                 } else {
@@ -829,7 +957,8 @@ pub fn project_to_hmi_model(
                 matched_keys.insert(key.clone());
                 let (_, prefix, _) = pid_pipeline::extract_isa_parts(&key);
                 if is_valve_tag_prefix(&prefix) {
-                    let kind = classify_valve_kind_for_override(&key, &inst.description);
+                    let kind =
+                        classify_valve_kind_for_override(&key, &inst.description, &inst.unit);
                     let lane_hint = match &kind {
                         pid_pipeline::ValveKind::PressureSafetyAngle { .. }
                         | pid_pipeline::ValveKind::RuptureDisc { .. } => {
@@ -847,9 +976,15 @@ pub fn project_to_hmi_model(
                         spec_break: None,
                         safety: Some(inst.safety.clone()),
                     });
-                } else if is_structural_process_tag(&key)
-                    && !matches!(prefix.as_str(), "FE" | "FO" | "RO")
-                {
+                } else if matches!(prefix.as_str(), "FE" | "FO" | "RO") {
+                    model.flow_elements.push(pid_pipeline::FlowElementNode {
+                        tag: key,
+                        element_type: prefix,
+                        line_ref: inst.description.trim().to_string(),
+                        lane_hint: pid_pipeline::LaneHint::Main,
+                        order: (model.flow_elements.len() as u32) + 1,
+                    });
+                } else if is_structural_process_tag(&key) {
                     let label = if !inst.description.trim().is_empty() {
                         inst.description.trim().to_string()
                     } else {
@@ -873,6 +1008,7 @@ pub fn project_to_hmi_model(
                     let alarms = instrument_alarm_codes(inst);
                     let alarm_limits = to_structured_alarms(inst);
                     let is_psd = inst.safety.is_confirmed_shutdown();
+                    let is_local_gauge = matches!(prefix.as_str(), "PG" | "TG" | "LG" | "FG");
                     model.instruments.push(pid_pipeline::InstrumentNode {
                         tag: key,
                         transmitter_tag: (!fn_clean.is_empty()).then_some(fn_clean),
@@ -881,7 +1017,7 @@ pub fn project_to_hmi_model(
                         alarm_limits,
                         is_psd,
                         safety: Some(inst.safety.clone()),
-                        is_local_gauge: false,
+                        is_local_gauge,
                         detail_note: (!desc_clean.is_empty()).then_some(desc_clean),
                         linked_to: None,
                         attached_to: inst.attached_to.clone(),
@@ -908,7 +1044,7 @@ pub fn project_to_hmi_model(
                     && (active_insts.contains(&t) || active_valves.contains(&t))
             });
 
-            // 4. Sincroniza `process_graph` para evitar modelo híbrido (TOP-P03 / AUD-C06)
+            // 4. Sincroniza `process_graph` para evitar modelo híbrido (TOP-P03 / AUD-C06 / V157-H07)
             if let Some(ref mut pg) = model.process_graph {
                 sync_process_graph_with_review(
                     pg,
@@ -916,7 +1052,11 @@ pub fn project_to_hmi_model(
                     &active_valves,
                     &rejected_tags,
                     &by_tag,
+                    only_accepted,
                     &model.instruments,
+                    &model.valves,
+                    &model.equipment,
+                    &model.flow_elements,
                 );
             }
         }
@@ -930,18 +1070,22 @@ pub fn project_to_hmi_model(
         .filter(|i| is_instrument_in_export_scope(i, only_accepted))
         .map(|i| {
             let (x_norm, y_norm) = match (bounds, i.x, i.y) {
-                (Some((min_x, max_x, min_y, max_y)), Some(x), Some(y)) => (
-                    Some(if (max_x - min_x) > 1.0 {
-                        ((x - min_x) / (max_x - min_x)).clamp(0.0, 1.0)
-                    } else {
-                        0.5
-                    }),
-                    Some(if (max_y - min_y) > 1.0 {
-                        ((y - min_y) / (max_y - min_y)).clamp(0.0, 1.0)
-                    } else {
-                        0.5
-                    }),
-                ),
+                (Some((min_x, max_x, min_y, max_y)), Some(x), Some(y))
+                    if x.is_finite() && y.is_finite() =>
+                {
+                    (
+                        Some(if (max_x - min_x) > 1.0 {
+                            ((x - min_x) / (max_x - min_x)).clamp(0.0, 1.0)
+                        } else {
+                            0.5
+                        }),
+                        Some(if (max_y - min_y) > 1.0 {
+                            ((y - min_y) / (max_y - min_y)).clamp(0.0, 1.0)
+                        } else {
+                            0.5
+                        }),
+                    )
+                }
                 _ => (None, None),
             };
             let explicit_safety = if i.safety.confirmation
@@ -1147,9 +1291,6 @@ pub async fn export_via_dialog(
         }
     }
 
-    let preview_stem = resolve_project_export_stem(&project, override_model.as_ref());
-    let default_name = target.filename_for_stem(&preview_stem);
-
     // Pré-gera e valida no QA Gate ANTES de abrir o diálogo de salvamento do SO.
     let (mut artifacts, audit, overlay_count, qa_report) = tokio::task::spawn_blocking(move || {
         build_artifacts_with_audit(&project, target, only_accepted, override_model.as_ref())
@@ -1160,6 +1301,7 @@ pub async fn export_via_dialog(
     let art = artifacts
         .pop()
         .ok_or_else(|| "Nenhum artefato de exportação gerado.".to_string())?;
+    let default_name = art.filename.clone();
     let bytes = art.into_bytes();
 
     let (filter_name, exts) = target.file_filter();

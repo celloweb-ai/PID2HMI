@@ -54,11 +54,25 @@ function Test-SingleArtifactSignature {
     $sig = Invoke-AuthenticodeCheck -FilePath $FilePath
     $sigStatus = if ($null -ne $sig) { [string]$sig.Status } else { 'Unknown' }
     $sigMsg = if ($null -ne $sig) { [string]$sig.StatusMessage } else { 'Falha ao ler assinatura Authenticode.' }
-    $signerCert = if ($null -ne $sig) { $sig.SignerCertificate } else { $null }
+    $signerCert = if ($null -ne $sig) { Get-OptionalObjectProperty -InputObject $sig -Name 'SignerCertificate' -Default $null } else { $null }
+    $timeStamperCert = if ($null -ne $sig) { Get-OptionalObjectProperty -InputObject $sig -Name 'TimeStamperCertificate' -Default $null } else { $null }
     $actualThumb = if ($null -ne $signerCert) { Normalize-Thumbprint -Thumbprint ([string]$signerCert.Thumbprint) } else { '' }
     $actualSubject = if ($null -ne $signerCert) { [string]$signerCert.Subject } else { '' }
 
-    if ($sigStatus -eq 'NotSigned' -or $null -eq $signerCert) {
+    if ($sigStatus -eq 'HashMismatch' -or $sigStatus -eq 'NotSupportedFileFormat' -or $sigStatus -eq 'Incompatible') {
+        return [pscustomobject]@{
+            ArtifactType     = $ArtifactType
+            Path             = $FilePath
+            Status           = 'InvalidSignature'
+            Passed           = $false
+            SignerThumbprint = $actualThumb
+            SignerSubject    = $actualSubject
+            SignToolExitCode = $null
+            Message          = "Assinatura criptograficamente invalida ($sigStatus): $sigMsg"
+        }
+    }
+
+    if ($sigStatus -eq 'NotSigned') {
         return [pscustomobject]@{
             ArtifactType     = $ArtifactType
             Path             = $FilePath
@@ -68,6 +82,19 @@ function Test-SingleArtifactSignature {
             SignerSubject    = ''
             SignToolExitCode = $null
             Message          = "Artefato sem assinatura Authenticode ($sigStatus): $sigMsg"
+        }
+    }
+
+    if ($null -eq $signerCert) {
+        return [pscustomobject]@{
+            ArtifactType     = $ArtifactType
+            Path             = $FilePath
+            Status           = 'InvalidSignature'
+            Passed           = $false
+            SignerThumbprint = ''
+            SignerSubject    = ''
+            SignToolExitCode = $null
+            Message          = "Assinatura corrompida ou certificado signatario ausente ($sigStatus): $sigMsg"
         }
     }
 
@@ -84,7 +111,8 @@ function Test-SingleArtifactSignature {
         }
     }
 
-    if ($signerCert.PSObject.Properties.Match('NotBefore').Count -gt 0 -and $signerCert.PSObject.Properties.Match('NotAfter').Count -gt 0) {
+    $hasValidTimestamp = ($sigStatus -eq 'Valid' -and $null -ne $timeStamperCert)
+    if (-not $hasValidTimestamp -and $signerCert.PSObject.Properties.Match('NotBefore').Count -gt 0 -and $signerCert.PSObject.Properties.Match('NotAfter').Count -gt 0) {
         $nb = [datetime]$signerCert.NotBefore
         $na = [datetime]$signerCert.NotAfter
         if ($Now -lt $nb -or $Now -ge $na) {
@@ -98,19 +126,6 @@ function Test-SingleArtifactSignature {
                 SignToolExitCode = $null
                 Message          = "Certificado signatario fora do periodo de validade ($($nb.ToString('yyyy-MM-dd')) ate $($na.ToString('yyyy-MM-dd')))."
             }
-        }
-    }
-
-    if ($sigStatus -eq 'HashMismatch' -or $sigStatus -eq 'NotSupportedFileFormat' -or $sigStatus -eq 'Incompatible') {
-        return [pscustomobject]@{
-            ArtifactType     = $ArtifactType
-            Path             = $FilePath
-            Status           = 'InvalidSignature'
-            Passed           = $false
-            SignerThumbprint = $actualThumb
-            SignerSubject    = $actualSubject
-            SignToolExitCode = $null
-            Message          = "Assinatura criptograficamente invalida ($sigStatus): $sigMsg"
         }
     }
 
@@ -188,7 +203,7 @@ function Invoke-TestLocalSignatures {
     if ([string]::IsNullOrWhiteSpace($thumb)) {
         $meta = Read-LocalSigningMetadata
         if ($null -eq $meta) {
-            Write-Error "Nenhum certificado local de teste configurado. Execute Initialize-LocalSigning.ps1 ou informe -ExpectedThumbprint."
+            Write-Error -ErrorAction Continue "Nenhum certificado local de teste configurado. Execute Initialize-LocalSigning.ps1 ou informe -ExpectedThumbprint."
             return 1
         }
         $certStatus = Get-ManagedCertificateStatus -Metadata $meta
@@ -385,7 +400,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             -Json:$Json
         exit $code
     } catch {
-        Write-Error $_
+        Write-Error -ErrorAction Continue $_
         exit 1
     }
 }

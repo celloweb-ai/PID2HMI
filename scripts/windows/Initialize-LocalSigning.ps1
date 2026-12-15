@@ -35,7 +35,7 @@ function Invoke-InitializeLocalSigning {
     Assert-WindowsHost
 
     if (-not (Test-PkiModuleAvailable)) {
-        Write-Error "O modulo PKI do Windows (New-SelfSignedCertificate) nao esta disponivel neste ambiente."
+        Write-Error -ErrorAction Continue "O modulo PKI do Windows (New-SelfSignedCertificate) nao esta disponivel neste ambiente."
         return 1
     }
 
@@ -62,27 +62,23 @@ function Invoke-InitializeLocalSigning {
                 $activeMeta = $existingMeta
             }
             'Expired' {
-                Write-Error "$($status.Message) Para renovar explicitamente, execute: Initialize-LocalSigning.ps1 -Renew"
+                Write-Error -ErrorAction Continue "$($status.Message) Para renovar explicitamente, execute: Initialize-LocalSigning.ps1 -Renew"
                 return 1
             }
             default {
-                Write-Error "$($status.Message) Para recriar um novo certificado de teste, execute: Initialize-LocalSigning.ps1 -Renew"
+                Write-Error -ErrorAction Continue "$($status.Message) Para recriar um novo certificado de teste, execute: Initialize-LocalSigning.ps1 -Renew"
                 return 1
             }
         }
     }
 
     if ($null -eq $activeCert) {
-        if ($Renew -and $null -ne $existingMeta -and -not [string]::IsNullOrWhiteSpace([string]$existingMeta.thumbprint)) {
-            $oldThumb = Normalize-Thumbprint -Thumbprint ([string]$existingMeta.thumbprint)
-            if ($null -ne (Get-ManagedCertificateFromStore -StoreName 'Root' -Thumbprint $oldThumb)) {
-                Write-Host "[RENOVACAO] Removendo confianca antiga de Cert:\CurrentUser\Root para thumbprint $oldThumb..." -ForegroundColor Yellow
-                [void](Remove-ManagedCertificateFromStore -StoreName 'Root' -Thumbprint $oldThumb)
-            }
-            if ([bool]$existingMeta.trustedPublisherInstalled -and $null -ne (Get-ManagedCertificateFromStore -StoreName 'TrustedPublisher' -Thumbprint $oldThumb)) {
-                Write-Host "[RENOVACAO] Removendo entrada antiga de Cert:\CurrentUser\TrustedPublisher para thumbprint $oldThumb..." -ForegroundColor Yellow
-                [void](Remove-ManagedCertificateFromStore -StoreName 'TrustedPublisher' -Thumbprint $oldThumb)
-            }
+        $oldThumbToClean = ''
+        $oldTrackedPub = $false
+        if ($Renew -and $null -ne $existingMeta) {
+            $rawOldThumb = [string](Get-OptionalObjectProperty -InputObject $existingMeta -Name 'thumbprint' -Default '')
+            $oldThumbToClean = Normalize-Thumbprint -Thumbprint $rawOldThumb
+            $oldTrackedPub = [bool](Get-OptionalObjectProperty -InputObject $existingMeta -Name 'trustedPublisherInstalled' -Default $false)
         }
 
         Write-Host "[INFO] Criando novo certificado autoassinado de teste em Cert:\CurrentUser\My..." -ForegroundColor Cyan
@@ -97,7 +93,7 @@ function Invoke-InitializeLocalSigning {
             -ValidYears 1
 
         if ($null -eq $newCert) {
-            Write-Error "Falha ao criar o certificado autoassinado de teste."
+            Write-Error -ErrorAction Continue "Falha ao criar o certificado autoassinado de teste."
             return 1
         }
 
@@ -105,7 +101,7 @@ function Invoke-InitializeLocalSigning {
         $publicCerPath = Get-LocalSigningPublicCerPath
         [void](Export-ManagedPublicCertificate -Certificate $newCert -FilePath $publicCerPath)
 
-        $activeMeta = [pscustomobject]@{
+        $candidateMeta = [pscustomobject]@{
             schemaVersion             = $script:LocalSigningSchemaVersion
             managedBy                 = $script:LocalSigningManagedBy
             thumbprint                = $newThumb
@@ -118,23 +114,43 @@ function Invoke-InitializeLocalSigning {
             trustedPublisherInstalled = $false
             publicCerPath             = $publicCerPath
         }
-        [void](Write-LocalSigningMetadata -Metadata $activeMeta)
-        $createdNew = $true
 
-        # Re-validate the newly stored certificate strictly
-        $status = Get-ManagedCertificateStatus -Metadata $activeMeta
+        # Re-validate the newly stored certificate strictly BEFORE replacing old metadata/stores
+        $status = Get-ManagedCertificateStatus -Metadata $candidateMeta
         if (-not $status.IsValid) {
-            Write-Error "Certificado recem-criado falhou na validacao rigorosa: $($status.Message)"
+            Write-Error -ErrorAction Continue "Certificado recem-criado falhou na validacao rigorosa: $($status.Message)"
             return 1
         }
+
+        $activeMeta = $candidateMeta
+        [void](Write-LocalSigningMetadata -Metadata $activeMeta)
+        $createdNew = $true
         $activeCert = $status.Certificate
+
+        # Clean up replaced certificate and its old trust entries only after new cert is validated
+        if (-not [string]::IsNullOrWhiteSpace($oldThumbToClean) -and $oldThumbToClean -ne $newThumb) {
+            if ($null -ne (Get-ManagedCertificateFromStore -StoreName 'Root' -Thumbprint $oldThumbToClean)) {
+                Write-Host "[RENOVACAO] Removendo confianca antiga de Cert:\CurrentUser\Root para thumbprint $oldThumbToClean..." -ForegroundColor Yellow
+                [void](Remove-ManagedCertificateFromStore -StoreName 'Root' -Thumbprint $oldThumbToClean)
+            }
+            if ($oldTrackedPub -and $null -ne (Get-ManagedCertificateFromStore -StoreName 'TrustedPublisher' -Thumbprint $oldThumbToClean)) {
+                Write-Host "[RENOVACAO] Removendo entrada antiga de Cert:\CurrentUser\TrustedPublisher para thumbprint $oldThumbToClean..." -ForegroundColor Yellow
+                [void](Remove-ManagedCertificateFromStore -StoreName 'TrustedPublisher' -Thumbprint $oldThumbToClean)
+            }
+            if ($null -ne (Get-ManagedCertificateFromStore -StoreName 'My' -Thumbprint $oldThumbToClean)) {
+                Write-Host "[RENOVACAO] Removendo certificado pessoal substituido de Cert:\CurrentUser\My para thumbprint $oldThumbToClean..." -ForegroundColor Yellow
+                [void](Remove-ManagedCertificateFromStore -StoreName 'My' -Thumbprint $oldThumbToClean)
+            }
+        }
+
         Write-Host "[OK] Certificado criado e validado (thumbprint: $newThumb)." -ForegroundColor Green
         Write-Host "     Parte publica (.cer): $publicCerPath"
     }
 
     # Ensure public .cer exists for trust installation if needed
-    $cerPath = if (-not [string]::IsNullOrWhiteSpace([string]$activeMeta.publicCerPath)) {
-        [string]$activeMeta.publicCerPath
+    $rawCerPath = [string](Get-OptionalObjectProperty -InputObject $activeMeta -Name 'publicCerPath' -Default '')
+    $cerPath = if (-not [string]::IsNullOrWhiteSpace($rawCerPath)) {
+        $rawCerPath
     } else {
         Get-LocalSigningPublicCerPath
     }
@@ -145,8 +161,9 @@ function Invoke-InitializeLocalSigning {
     # Refresh trust status
     $status = Get-ManagedCertificateStatus -Metadata $activeMeta
     if ($status.IsTrustedInRoot) {
-        if (-not [bool]$activeMeta.trustedRootInstalled) {
-            $activeMeta.trustedRootInstalled = $true
+        $prevTrustedRoot = [bool](Get-OptionalObjectProperty -InputObject $activeMeta -Name 'trustedRootInstalled' -Default $false)
+        if (-not $prevTrustedRoot) {
+            $activeMeta | Add-Member -NotePropertyName 'trustedRootInstalled' -NotePropertyValue $true -Force
             [void](Write-LocalSigningMetadata -Metadata $activeMeta)
         }
         Write-Host "[OK] Confianca local em Cert:\CurrentUser\Root ja esta instalada para o thumbprint $($status.Thumbprint)." -ForegroundColor Green
@@ -177,7 +194,7 @@ function Invoke-InitializeLocalSigning {
     if ($TrustCurrentUser) {
         $consentGranted = $true
     } elseif (-not (Test-IsInteractiveSession)) {
-        Write-Error "Sessao nao interativa detectada e -TrustCurrentUser nao foi informado. A confianca local NUNCA e instalada automaticamente. Execute manualmente com -TrustCurrentUser para autorizar explicitamente."
+        Write-Error -ErrorAction Continue "Sessao nao interativa detectada e -TrustCurrentUser nao foi informado. A confianca local NUNCA e instalada automaticamente. Execute manualmente com -TrustCurrentUser para autorizar explicitamente."
         return 2
     } else {
         $consentGranted = Read-OperatorConfirmation -Prompt "Deseja instalar a confianca local em Cert:\CurrentUser\Root para o thumbprint $($status.Thumbprint)? [s/N]"
@@ -189,8 +206,8 @@ function Invoke-InitializeLocalSigning {
     }
 
     Install-ManagedCertificateToCurrentUserRoot -PublicCerPath $cerPath
-    $activeMeta.trustedRootInstalled = $true
-    $activeMeta.trustedPublisherInstalled = $false
+    $activeMeta | Add-Member -NotePropertyName 'trustedRootInstalled' -NotePropertyValue $true -Force
+    $activeMeta | Add-Member -NotePropertyName 'trustedPublisherInstalled' -NotePropertyValue $false -Force
     [void](Write-LocalSigningMetadata -Metadata $activeMeta)
 
     Write-Host "[OK] Confianca local instalada em Cert:\CurrentUser\Root para o usuario atual (thumbprint: $($status.Thumbprint))." -ForegroundColor Green
@@ -206,7 +223,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             -NoTrustPrompt:$NoTrustPrompt
         exit $code
     } catch {
-        Write-Error $_
+        Write-Error -ErrorAction Continue $_
         exit 1
     }
 }

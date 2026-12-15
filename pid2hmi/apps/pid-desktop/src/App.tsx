@@ -150,6 +150,7 @@ export function App() {
   }, [toast]);
 
   useEffect(() => {
+    document.documentElement.lang = lang === "en" ? "en" : "pt-BR";
     try {
       window.localStorage.setItem("pid2hmi-lang", lang);
     } catch {
@@ -201,10 +202,36 @@ export function App() {
   }, [snapshot.source_revision]);
 
   const renameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRenameRef = useRef<string | null>(null);
   const cancelPendingRename = useCallback(() => {
     if (renameTimerRef.current) {
       clearTimeout(renameTimerRef.current);
       renameTimerRef.current = null;
+    }
+    pendingRenameRef.current = null;
+  }, []);
+
+  const flushPendingRename = useCallback(async () => {
+    const pendingName = pendingRenameRef.current;
+    if (renameTimerRef.current) {
+      clearTimeout(renameTimerRef.current);
+      renameTimerRef.current = null;
+    }
+    pendingRenameRef.current = null;
+    if (pendingName !== null && isTauriRuntime()) {
+      const updated = await api.setProjectName(pendingName);
+      setSnapshot((prev) =>
+        prev.source_revision === updated.source_revision
+          ? {
+              ...prev,
+              has_unsaved_changes: updated.has_unsaved_changes,
+              can_undo: updated.can_undo,
+              resolved_export_stem: updated.resolved_export_stem,
+              quality: updated.quality,
+              events: updated.events,
+            }
+          : prev
+      );
     }
   }, []);
 
@@ -231,9 +258,11 @@ export function App() {
     [cancelPendingRename, lang, notify]
   );
 
-  // Keep latest dirty state and language in refs for native close-confirmation hook (P2 #4)
+  // Keep latest dirty state, busy state, and language in refs for native listeners
   const hasUnsavedRef = useRef(false);
   hasUnsavedRef.current = snapshot.has_unsaved_changes;
+  const busyRef = useRef(false);
+  busyRef.current = busy;
   const langRef = useRef<Lang>(lang);
   langRef.current = lang;
 
@@ -270,6 +299,7 @@ export function App() {
     try {
       if (saveFirst && isTauriRuntime()) {
         try {
+          await flushPendingRename();
           await api.saveSession();
         } catch {
           // Do not trap the user if session save fails on exit
@@ -295,7 +325,7 @@ export function App() {
     } finally {
       setExiting(false);
     }
-  }, []);
+  }, [flushPendingRename]);
 
   // Exit confirmation when there are unsaved/unexported changes (P2 #4)
   useEffect(() => {
@@ -350,6 +380,7 @@ export function App() {
           setDragOver(false);
         } else if (event.payload.type === "drop") {
           setDragOver(false);
+          if (busyRef.current) return;
           const first = event.payload.paths[0];
           if (!first) return;
           setBusy(true);
@@ -397,6 +428,7 @@ export function App() {
 
   const handleSaveSession = () =>
     void runAction(async () => {
+      await flushPendingRename();
       const next = await api.saveSession();
       setSnapshot(next);
       notify(
@@ -422,6 +454,7 @@ export function App() {
       setSnapshot(next);
       setSourcePreview({ kind: "none" });
       setSelectedIndex(null);
+      setInspectNonce(0);
       setNav("import");
       notify("info", tr(lang, "Nova sessão iniciada.", "New session started."));
     });
@@ -514,8 +547,11 @@ export function App() {
             project: { ...prev.project, name },
           }));
           if (isTauriRuntime()) {
+            pendingRenameRef.current = name;
             if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
             renameTimerRef.current = setTimeout(() => {
+              renameTimerRef.current = null;
+              pendingRenameRef.current = null;
               void api
                 .setProjectName(name)
                 .then((updated) => {
@@ -738,6 +774,7 @@ export function App() {
             onSetAcceptedOnly={setAcceptedOnly}
             onExport={async (target: ExportTarget, onlyAccepted) => {
               await runAction(async () => {
+                await flushPendingRename();
                 const summary = await api.exportProject(target, onlyAccepted);
                 if (summary) {
                   setSnapshot(await api.getState());
@@ -752,6 +789,7 @@ export function App() {
             onExportExperionZip={async (onlyAccepted) => {
               let completed = false;
               await runAction(async () => {
+                await flushPendingRename();
                 const summary = await api.exportExperionPipelineZip(onlyAccepted);
                 if (summary) {
                   completed = true;

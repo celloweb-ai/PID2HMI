@@ -13,10 +13,22 @@ use std::path::Path;
 
 const MAX_BLOCK_DEPTH: usize = 8;
 const CURVE_FLATTEN_TOLERANCE: f64 = 0.25;
-/// Limite máximo seguro de tamanho para leitura de arquivos CAD em memória (100 MB).
-const MAX_CAD_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// Limite máximo padrão seguro de tamanho para leitura de arquivos CAD em memória (100 MB).
+/// Pode ser ajustado via variável de ambiente `PID2HMI_MAX_CAD_MB` (`1..=1024` MB) ou
+/// usando [`parse_cad_file_with_limit`].
+const DEFAULT_MAX_CAD_FILE_BYTES: u64 = 100 * 1024 * 1024;
+const MIN_CAD_FILE_MB: u64 = 1;
+const MAX_CAD_FILE_MB: u64 = 1024;
 const DWG_MAGIC_PREFIX: &[u8; 4] = b"AC10";
 const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF";
+
+fn configured_max_cad_bytes() -> u64 {
+    std::env::var("PID2HMI_MAX_CAD_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|mb| mb.clamp(MIN_CAD_FILE_MB, MAX_CAD_FILE_MB) * 1024 * 1024)
+        .unwrap_or(DEFAULT_MAX_CAD_FILE_BYTES)
+}
 
 /// Verifica se os bytes correspondem a um arquivo DWG binário nativo (`AC10xx`).
 pub fn is_dwg_bytes(bytes: &[u8]) -> bool {
@@ -31,16 +43,22 @@ pub fn is_binary_dxf_bytes(bytes: &[u8]) -> bool {
 }
 
 /// Lê um arquivo CAD (`.dxf` ASCII/Binário ou `.dwg`) do disco com `std::fs::read`
-/// dentro do limite seguro de tamanho (`MAX_CAD_FILE_BYTES`), evitando `unsafe` / `mmap` (`SIGBUS`).
+/// respeitando `PID2HMI_MAX_CAD_MB` (`1..=1024` MB, padrão 100 MB), evitando `unsafe` / `mmap` (`SIGBUS`).
 pub fn parse_cad_file(path: &Path) -> Result<Drawing> {
+    parse_cad_file_with_limit(path, configured_max_cad_bytes())
+}
+
+/// Lê um arquivo CAD (`.dxf` ASCII/Binário ou `.dwg`) do disco com limite máximo explícito em bytes.
+pub fn parse_cad_file_with_limit(path: &Path, max_bytes: u64) -> Result<Drawing> {
+    let effective_limit = max_bytes.max(1024 * 1024);
     let meta = std::fs::metadata(path).map_err(|e| DxfError::ReadError(e.to_string()))?;
     if meta.len() == 0 {
         return Ok(Drawing::new());
     }
-    if meta.len() > MAX_CAD_FILE_BYTES {
+    if meta.len() > effective_limit {
         return Err(DxfError::ReadError(format!(
             "arquivo CAD excede o limite de segurança de {} MB ({} bytes)",
-            MAX_CAD_FILE_BYTES / (1024 * 1024),
+            effective_limit / (1024 * 1024),
             meta.len()
         )));
     }
@@ -742,6 +760,7 @@ fn emit_entity(
                     e.start_x = Some(ml.context.text_location.x);
                     e.start_y = Some(ml.context.text_location.y);
                     e.set_attribute("text", &cleaned);
+                    e.set_attribute("mtext_stripped", "1");
                     drawing.add_entity(e);
                 }
             }
@@ -763,6 +782,7 @@ fn emit_entity(
                     e.start_x = Some(base.text_middle_point.x);
                     e.start_y = Some(base.text_middle_point.y);
                     e.set_attribute("text", &cleaned);
+                    e.set_attribute("mtext_stripped", "1");
                     drawing.add_entity(e);
                 }
             }
@@ -783,6 +803,7 @@ fn emit_entity(
             e.start_x = Some(m.insertion_point.x);
             e.start_y = Some(m.insertion_point.y);
             e.set_attribute("text", &strip_mtext_formatting(&m.value));
+            e.set_attribute("mtext_stripped", "1");
             drawing.add_entity(e);
         }
         EntityType::AttributeEntity(attr) => {

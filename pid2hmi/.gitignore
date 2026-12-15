@@ -1,7 +1,3 @@
-/target
-*.svg
-*.csv
-*.json
-!crates/pid-tags/assets/experion_asm_rules.json
-*.mim
 target/
+out/
+dist/

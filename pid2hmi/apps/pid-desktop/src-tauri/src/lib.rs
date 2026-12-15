@@ -39,7 +39,6 @@ pub struct ExperionPreviewDto {
     pub layout_audit: pid_pipeline::LayoutAudit,
     pub overlay_manifest: pid_pipeline::OverlayManifest,
     pub qa_report: pid_pipeline::ExportValidationReport,
-    pub is_golden_demo: bool,
 }
 
 /// Resultado da validação ISA-5.1 inline para edição/inclusão de tags (P3 #10).
@@ -241,8 +240,8 @@ pub enum SmartImportResult {
 struct BackendState {
     project: Project,
     previous_project: Option<Project>,
-    source_backdrop: SourceBackdrop,
-    previous_backdrop: Option<SourceBackdrop>,
+    source_backdrop: Arc<SourceBackdrop>,
+    previous_backdrop: Option<Arc<SourceBackdrop>>,
     pdf_diagnostics: Option<pdf::PdfDiagnostics>,
     previous_pdf_diagnostics: Option<Option<pdf::PdfDiagnostics>>,
     source_revision: u64,
@@ -271,12 +270,42 @@ struct BackendState {
 impl BackendState {
     fn new() -> Self {
         let tag_db_path = default_database_path();
-        let tag_db = load_database(&tag_db_path).unwrap_or_default();
+        let mut startup_events = vec![
+            "PID2HMI pronto (catálogo industrial ISA-5.1 + pipeline Experion 4K ativos)."
+                .to_string(),
+        ];
+        let tag_db = match load_database(&tag_db_path) {
+            Ok(db) => db,
+            Err(err) => {
+                if tag_db_path.exists() {
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let backup_path =
+                        tag_db_path.with_file_name(format!("tags_db.json.corrupt.{ts}.bak"));
+                    match std::fs::copy(&tag_db_path, &backup_path) {
+                        Ok(_) => startup_events.push(format!(
+                            "ATENÇÃO: falha ao carregar Base de Tags ({err}). Backup preservado em '{}'; iniciando base vazia.",
+                            backup_path.display()
+                        )),
+                        Err(copy_err) => startup_events.push(format!(
+                            "ATENÇÃO: falha ao carregar Base de Tags ({err}) e ao criar backup ({copy_err}); iniciando base vazia."
+                        )),
+                    }
+                } else {
+                    startup_events.push(format!(
+                        "ATENÇÃO: falha ao inicializar Base de Tags ({err}); iniciando base vazia."
+                    ));
+                }
+                TagDatabase::default()
+            }
+        };
         let session_path = domain::default_session_path();
         let mut state = Self {
             project: Project::default(),
             previous_project: None,
-            source_backdrop: SourceBackdrop::default(),
+            source_backdrop: Arc::new(SourceBackdrop::default()),
             previous_backdrop: None,
             pdf_diagnostics: None,
             previous_pdf_diagnostics: None,
@@ -300,10 +329,7 @@ impl BackendState {
             previous_experion_model: None,
             last_source_path: None,
             previous_source_path: None,
-            events: vec![
-                "PID2HMI pronto (catálogo industrial ISA-5.1 + pipeline Experion 4K ativos)."
-                    .to_string(),
-            ],
+            events: startup_events,
         };
 
         match domain::load_session_result_from_path(&session_path) {
@@ -370,7 +396,15 @@ impl BackendState {
     fn mark_dirty_and_autosave(&mut self) {
         self.has_unsaved_changes = true;
         let session = self.to_persisted_session();
-        if let Err(err) = domain::save_session_to_path(&self.session_path, &session) {
+        let save_res = match tokio::runtime::Handle::try_current() {
+            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| {
+                    domain::save_session_to_path(&self.session_path, &session)
+                })
+            }
+            _ => domain::save_session_to_path(&self.session_path, &session),
+        };
+        if let Err(err) = save_res {
             self.log(format!(
                 "ATENÇÃO: falha ao salvar sessão automaticamente: {err}"
             ));
@@ -379,7 +413,14 @@ impl BackendState {
 
     fn mark_clean_and_save(&mut self) -> Result<(), String> {
         let session = self.to_persisted_session();
-        domain::save_session_to_path(&self.session_path, &session)?;
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| {
+                    domain::save_session_to_path(&self.session_path, &session)
+                })
+            }
+            _ => domain::save_session_to_path(&self.session_path, &session),
+        }?;
         self.has_unsaved_changes = false;
         Ok(())
     }
@@ -387,7 +428,7 @@ impl BackendState {
     fn clear_session_inner(&mut self) {
         self.project = Project::default();
         self.previous_project = None;
-        self.source_backdrop = SourceBackdrop::default();
+        self.source_backdrop = Arc::new(SourceBackdrop::default());
         self.previous_backdrop = None;
         self.pdf_diagnostics = None;
         self.previous_pdf_diagnostics = None;
@@ -395,6 +436,8 @@ impl BackendState {
         self.previous_experion_model = None;
         self.last_source_path = None;
         self.previous_source_path = None;
+        self.previous_tag_db = None;
+        self.pending_xlsx = None;
         self.last_auto_assign = None;
         self.has_unsaved_changes = false;
         self.session_restored = false;
@@ -436,6 +479,7 @@ impl BackendState {
         let counts = merge_tag_database_json(&mut candidate, raw)?;
         persist_tag_db(&candidate, &self.tag_db_path)?;
         self.tag_db = candidate;
+        self.previous_tag_db = None;
         Ok(counts)
     }
 
@@ -457,10 +501,15 @@ impl BackendState {
 
     fn push_undo_snapshot(&mut self) {
         self.previous_project = Some(self.project.clone());
-        self.previous_backdrop = Some(self.source_backdrop.clone());
+        self.previous_backdrop = Some(Arc::clone(&self.source_backdrop));
         self.previous_pdf_diagnostics = Some(self.pdf_diagnostics.clone());
         self.previous_experion_model = Some(self.experion_model.clone());
         self.previous_source_path = Some(self.last_source_path.clone());
+        self.previous_tag_db = None;
+    }
+
+    fn push_undo_snapshot_with_tag_db(&mut self) {
+        self.push_undo_snapshot();
         self.previous_tag_db = Some(self.tag_db.clone());
     }
 
@@ -481,7 +530,7 @@ impl BackendState {
         if self.has_active_workspace() {
             self.push_undo_snapshot();
         }
-        self.source_backdrop = backdrop;
+        self.source_backdrop = Arc::new(backdrop);
         self.pdf_diagnostics = pdf_diagnostics;
         self.experion_model = None;
         self.last_source_path = source_path;
@@ -796,7 +845,7 @@ async fn set_project_name(
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
     if s.project.name != name {
-        s.push_undo_snapshot();
+        // Do not overwrite the single-slot project undo snapshot on incremental keystroke renames (V157-M15).
         s.project.name = name;
         s.mark_dirty_and_autosave();
     }
@@ -888,6 +937,7 @@ async fn import_xlsx_smart_inner(
     force_manual_mapping: bool,
     state: &tauri::State<'_, ManagedState>,
 ) -> Result<SmartImportResult, String> {
+    validate_local_import_path(&path)?;
     let (file_name, bytes, preview) = tokio::task::spawn_blocking(move || {
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         let file_name = path
@@ -933,7 +983,7 @@ async fn import_xlsx_smart_inner(
         .map_err(|e| format!("XLSX auto-import worker failed: {e}"))??;
 
         let mut s = state.0.write().await;
-        s.push_undo_snapshot();
+        s.push_undo_snapshot_with_tag_db();
         s.tag_db = updated_db;
         s.pending_xlsx = None;
 
@@ -1027,6 +1077,7 @@ pub(crate) fn validate_local_import_path(path: &std::path::Path) -> Result<(), S
         .unwrap_or_default();
     let max_bytes: u64 = match ext.as_str() {
         "pdf" => pdf::max_pdf_bytes(),
+        "dxf" | "dwg" => domain::max_cad_bytes(),
         "xlsx" => pid_tags::import::MAX_XLSX_BYTES as u64,
         "csv" | "json" => domain::DEFAULT_MAX_TEXT_BYTES,
         _ => 64 * 1024 * 1024,
@@ -1349,6 +1400,12 @@ pub(crate) fn project_from_hmi_model(
     catalog: &Catalog,
 ) -> Project {
     let mut instruments = Vec::new();
+    let is_vlm = source_tag == "vlm_extraction";
+    let default_decision = if is_vlm {
+        ReviewDecision::Pending
+    } else {
+        ReviewDecision::Accepted
+    };
     for (idx, inst) in model.instruments.iter().enumerate() {
         let unit = catalog
             .normalize(&inst.unit)
@@ -1373,7 +1430,7 @@ pub(crate) fn project_from_hmi_model(
             description,
             alarms,
             assignment_source: source_tag.to_string(),
-            decision: ReviewDecision::Accepted,
+            decision: default_decision,
             layer: if eff_safety.is_confirmed_shutdown() {
                 "SIS_PSD".to_string()
             } else {
@@ -1395,7 +1452,7 @@ pub(crate) fn project_from_hmi_model(
             description: v.line_ref.clone(),
             alarms: None,
             assignment_source: source_tag.to_string(),
-            decision: ReviewDecision::Accepted,
+            decision: default_decision,
             layer: "VALVES".to_string(),
             handle: format!("MDL-V-{idx}"),
             x: Some(200.0 + (idx as f64) * 75.0),
@@ -1413,7 +1470,7 @@ pub(crate) fn project_from_hmi_model(
             format!("{} ({})", model.metadata.title, model.metadata.primary_tag)
         },
         instruments,
-        review_initialized: true,
+        review_initialized: !is_vlm,
     }
 }
 
@@ -1434,7 +1491,7 @@ async fn load_hmi_model_into_state(
     let primary = model.metadata.primary_tag.clone();
     s.project = proj;
     s.experion_model = Some(model);
-    s.source_backdrop = SourceBackdrop::default();
+    s.source_backdrop = Arc::new(SourceBackdrop::default());
     s.pdf_diagnostics = None;
     s.last_source_path = None;
     s.source_revision = s.source_revision.saturating_add(1);
@@ -1895,17 +1952,15 @@ fn confirm_pending_safety_suggestions_inner(
         state.project.review_initialized = true;
         if let Some(prev_model) = state.experion_model.take() {
             sync_materialized_attachments_to_project(&mut state.project, &prev_model);
-            let was_topo_confirmed = prev_model.process_graph.is_some()
-                && prev_model.topology_confidence == pid_pipeline::TopologyConfidence::Confirmed;
+            let was_topo_confirmed =
+                prev_model.topology_confidence == pid_pipeline::TopologyConfidence::Confirmed;
             let prev_reviewer = prev_model.topology_verification.reviewed_by.clone();
-            if prev_model.process_graph.is_some() {
-                let mut next_model =
-                    export::project_to_hmi_model(&state.project, false, Some(&prev_model));
-                if was_topo_confirmed {
-                    next_model.confirm_topology(prev_reviewer);
-                }
-                state.experion_model = Some(next_model);
+            let mut next_model =
+                export::project_to_hmi_model(&state.project, false, Some(&prev_model));
+            if was_topo_confirmed {
+                next_model.confirm_topology(prev_reviewer);
             }
+            state.experion_model = Some(next_model);
         }
         state.mark_dirty_and_autosave();
         state.log(format!(
@@ -1929,6 +1984,7 @@ async fn load_registry_from_path_inner(
     path: PathBuf,
     state: &tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
+    validate_local_import_path(&path)?;
     let catalog = state.0.read().await.catalog.clone();
     let rows = tokio::task::spawn_blocking(move || {
         let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -1967,6 +2023,7 @@ async fn load_units_from_path_inner(
     path: PathBuf,
     state: &tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
+    validate_local_import_path(&path)?;
     let catalog = tokio::task::spawn_blocking(move || {
         let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
         if meta.len() > domain::DEFAULT_MAX_TEXT_BYTES {
@@ -2028,7 +2085,6 @@ async fn export_project(
 
 #[tauri::command]
 async fn render_experion_4k_preview(
-    use_golden_demo: bool,
     accepted_only: bool,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<ExperionPreviewDto, String> {
@@ -2036,8 +2092,7 @@ async fn render_experion_4k_preview(
         let s = state.0.read().await;
         (s.project.clone(), s.experion_model.clone())
     };
-    let is_golden = use_golden_demo;
-    if !is_golden && cached_model.is_none() && project.instruments.is_empty() {
+    if cached_model.is_none() && project.instruments.is_empty() {
         return Err(
             "Nenhum P&ID carregado. Importe um arquivo ou clique em 'Carregar Demo (P-101A)'."
                 .into(),
@@ -2045,11 +2100,7 @@ async fn render_experion_4k_preview(
     }
 
     tokio::task::spawn_blocking(move || {
-        let model = if is_golden {
-            pid_pipeline::sample_process_pump_model()
-        } else {
-            export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref())
-        };
+        let model = export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref());
         let (plan, layout_audit, rendered) =
             pid_pipeline::render_model_preview_sync(&model).map_err(|e| e.to_string())?;
         let qa_report =
@@ -2059,7 +2110,6 @@ async fn render_experion_4k_preview(
             layout_audit,
             overlay_manifest: rendered.overlay_manifest,
             qa_report,
-            is_golden_demo: is_golden,
         })
     })
     .await
@@ -2111,13 +2161,10 @@ pub(crate) fn validate_vlm_export_request(
     if endpoint.is_empty() {
         return Ok(false);
     }
-    let endpoint_lower = endpoint.to_ascii_lowercase();
-    let is_loopback = endpoint_lower.starts_with("http://localhost")
-        || endpoint_lower.starts_with("https://localhost")
-        || endpoint_lower.starts_with("http://127.0.0.1")
-        || endpoint_lower.starts_with("https://127.0.0.1")
-        || endpoint_lower.starts_with("http://[::1]")
-        || endpoint_lower.starts_with("https://[::1]");
+    let is_loopback = tauri::Url::parse(endpoint).ok().is_some_and(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    });
     let wants_vlm = !cfg.api_key.trim().is_empty() || is_loopback;
     if !wants_vlm {
         return Ok(false);
@@ -2243,7 +2290,35 @@ async fn run_vlm_extraction_on_source(
         );
     }
 
-    let (source_path, fallback_title) = {
+    let cleaned_pdfium_dir = pdfium_dir
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty())
+        .or_else(|| {
+            std::env::var("PID2HMI_PDFIUM_DIR")
+                .ok()
+                .map(|d| d.trim().to_string())
+                .filter(|d| !d.is_empty())
+        });
+    if let Some(ref dir_str) = cleaned_pdfium_dir {
+        let dir_path = PathBuf::from(dir_str);
+        if domain::is_unc_or_device_path(&dir_path) {
+            return Err(
+                "Caminhos UNC (\\\\servidor\\...) ou de dispositivo são bloqueados para pdfium_dir por segurança."
+                    .into(),
+            );
+        }
+        let has_pin = std::env::var("PID2HMI_PDFIUM_SHA256")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
+        if !has_pin {
+            return Err(
+                "Diretório customizado de PDFium exige PID2HMI_PDFIUM_SHA256 definido (verificação SHA-256 obrigatória). Para uso automático sem pin, coloque pdfium.dll ao lado de PID2HMI.exe."
+                    .into(),
+            );
+        }
+    }
+
+    let (source_path, fallback_title, start_rev) = {
         let s = state.0.read().await;
         let Some(src) = s.last_source_path.clone() else {
             return Err(
@@ -2278,7 +2353,7 @@ async fn run_vlm_extraction_on_source(
         } else {
             s.project.name.clone()
         };
-        (src, title)
+        (src, title, s.source_revision)
     };
 
     let _ = app.emit(
@@ -2291,9 +2366,7 @@ async fn run_vlm_extraction_on_source(
     );
 
     let ingest_cfg = pid_pipeline::IngestConfig {
-        pdfium_dir: pdfium_dir
-            .filter(|d| !d.trim().is_empty())
-            .map(PathBuf::from),
+        pdfium_dir: cleaned_pdfium_dir.map(PathBuf::from),
         ..pid_pipeline::IngestConfig::default()
     };
     let ingest = tokio::task::spawn_blocking(move || {
@@ -2330,11 +2403,18 @@ async fn run_vlm_extraction_on_source(
     );
 
     let mut s = state.0.write().await;
+    if s.source_revision != start_rev {
+        return Err(
+            "O arquivo de origem ou sessão mudou enquanto a extração VLM estava em andamento; resultado descartado para proteger o projeto ativo."
+                .into(),
+        );
+    }
     s.push_undo_snapshot();
     let vlm_project = project_from_hmi_model(&vlm_model, "vlm_extraction", &s.catalog);
     let total_tags = vlm_project.instruments.len();
     s.project = vlm_project;
     s.experion_model = Some(vlm_model);
+    s.source_revision = s.source_revision.saturating_add(1);
     s.last_auto_assign = None;
     s.session_restored = false;
     s.mark_dirty_and_autosave();
@@ -2523,7 +2603,7 @@ async fn commit_xlsx_import(
     .map_err(|e| format!("XLSX import worker failed: {e}"))??;
 
     let mut s = state.0.write().await;
-    s.push_undo_snapshot();
+    s.push_undo_snapshot_with_tag_db();
     s.tag_db = updated_db;
     s.pending_xlsx = None;
     if !s.project.instruments.is_empty() {
@@ -2646,6 +2726,7 @@ async fn upsert_tag_record(
 
     let mut s = state.0.write().await;
     s.tag_db = updated_db;
+    s.previous_tag_db = None;
     s.log(format!("Tag '{tag}' salvo na base de tags."));
     Ok(s.snapshot())
 }
@@ -2669,6 +2750,7 @@ async fn delete_tag_record(
 
     let mut s = state.0.write().await;
     s.tag_db = updated_db;
+    s.previous_tag_db = None;
     s.log(format!("Tag '{tag}' removido da base de tags."));
     Ok(s.snapshot())
 }
@@ -2748,7 +2830,7 @@ async fn generate_screen_from_tags(
     s.project = proj;
     s.experion_model = None;
     s.last_source_path = None;
-    s.source_backdrop = SourceBackdrop::default();
+    s.source_backdrop = Arc::new(SourceBackdrop::default());
     s.pdf_diagnostics = None;
     s.source_revision = s.source_revision.saturating_add(1);
     s.last_auto_assign = None;
@@ -2888,7 +2970,13 @@ async fn augment_pdf_from_words(
         };
         (pname, s.catalog.clone())
     };
+    const MAX_EXTERNAL_WORDS: usize = 50_000;
     let source_words: usize = pages.iter().map(|p| p.words.len()).sum();
+    if source_words > MAX_EXTERNAL_WORDS {
+        return Err(format!(
+            "Limite máximo de {MAX_EXTERNAL_WORDS} palavras excedido em augment_pdf_from_words ({source_words})."
+        ));
+    }
     if source_words == 0 {
         let s = state.0.read().await;
         return Ok(PdfAugmentResult {
@@ -2934,7 +3022,14 @@ async fn augment_pdf_from_words(
         let mut by_page: std::collections::BTreeMap<usize, ExternalPdfPageInput> =
             std::collections::BTreeMap::new();
         for p in pages {
-            by_page.insert(p.page, p);
+            by_page
+                .entry(p.page)
+                .and_modify(|existing| {
+                    existing.width = existing.width.max(p.width);
+                    existing.height = existing.height.max(p.height);
+                    existing.words.extend(p.words.iter().cloned());
+                })
+                .or_insert(p);
         }
         let mut extracted_pages = Vec::with_capacity(max_page);
         for pg in 1..=max_page {
@@ -3218,7 +3313,7 @@ mod persistence_tests {
         BackendState {
             project: Project::default(),
             previous_project: None,
-            source_backdrop: SourceBackdrop::default(),
+            source_backdrop: Arc::new(SourceBackdrop::default()),
             previous_backdrop: None,
             pdf_diagnostics: None,
             previous_pdf_diagnostics: None,

@@ -70,6 +70,8 @@ impl DxfEntity {
                 }
                 if raw.is_empty() {
                     None
+                } else if self.get_attribute("mtext_stripped").is_some() {
+                    Some(raw)
                 } else {
                     Some(strip_mtext_codes(&raw))
                 }

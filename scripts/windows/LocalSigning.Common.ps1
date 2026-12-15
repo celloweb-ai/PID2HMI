@@ -110,6 +110,23 @@ function Normalize-Thumbprint {
     return (($Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant())
 }
 
+function Get-OptionalObjectProperty {
+    param(
+        [object]$InputObject,
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [object]$Default = $null
+    )
+    if ($null -eq $InputObject) {
+        return $Default
+    }
+    $prop = $InputObject.PSObject.Properties.Match($Name)
+    if ($prop.Count -gt 0) {
+        return $prop[0].Value
+    }
+    return $Default
+}
+
 function Read-LocalSigningMetadata {
     $metaPath = Get-LocalSigningMetadataPath
     if (-not (Test-Path -LiteralPath $metaPath -PathType Leaf)) {
@@ -123,7 +140,8 @@ function Read-LocalSigningMetadata {
     if ($null -eq $obj) {
         return $null
     }
-    if ($obj.managedBy -ne $script:LocalSigningManagedBy) {
+    $managedBy = [string](Get-OptionalObjectProperty -InputObject $obj -Name 'managedBy' -Default '')
+    if ($managedBy -ne $script:LocalSigningManagedBy) {
         throw "Metadados em '$metaPath' nao pertencem ao fluxo gerenciado '$($script:LocalSigningManagedBy)'."
     }
     return $obj
@@ -308,9 +326,11 @@ function Get-ManagedCertificateStatus {
         }
     }
 
-    $thumbprint = Normalize-Thumbprint -Thumbprint ([string]$Metadata.thumbprint)
-    $expectedSubject = if (-not [string]::IsNullOrWhiteSpace([string]$Metadata.subject)) {
-        [string]$Metadata.subject
+    $rawThumb = [string](Get-OptionalObjectProperty -InputObject $Metadata -Name 'thumbprint' -Default '')
+    $thumbprint = Normalize-Thumbprint -Thumbprint $rawThumb
+    $rawSubject = [string](Get-OptionalObjectProperty -InputObject $Metadata -Name 'subject' -Default '')
+    $expectedSubject = if (-not [string]::IsNullOrWhiteSpace($rawSubject)) {
+        $rawSubject
     } else {
         $script:LocalSigningDefaultSubject
     }
@@ -592,13 +612,45 @@ function Invoke-ExternalProcess {
     }
 }
 
+function Find-NodeExePath {
+    Assert-WindowsHost
+    $cmd = Get-Command -Name 'node.exe' -ErrorAction SilentlyContinue
+    if ($null -ne $cmd -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) {
+        return $cmd.Source
+    }
+    $cmdFallback = Get-Command -Name 'node' -ErrorAction SilentlyContinue
+    if ($null -ne $cmdFallback -and -not [string]::IsNullOrWhiteSpace($cmdFallback.Source)) {
+        return $cmdFallback.Source
+    }
+    return $null
+}
+
 function Invoke-AuthenticodeCheck {
     param(
         [Parameter(Mandatory = $true)]
         [string]$FilePath
     )
     Assert-WindowsHost
-    return (Get-AuthenticodeSignature -FilePath $FilePath)
+    return (Get-AuthenticodeSignature -LiteralPath $FilePath)
+}
+
+function Invoke-SignToolSign {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SignToolPath,
+        [Parameter(Mandatory = $true)]
+        [string]$Thumbprint,
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+        [string]$TimestampUrl = ''
+    )
+    Assert-WindowsHost
+    $signArgs = @('sign', '/sha1', $Thumbprint, '/fd', 'SHA256')
+    if (-not [string]::IsNullOrWhiteSpace($TimestampUrl)) {
+        $signArgs += @('/tr', $TimestampUrl, '/td', 'SHA256')
+    }
+    $signArgs += $FilePath
+    return (Invoke-ExternalProcess -FilePath $SignToolPath -ArgumentList $signArgs -CaptureOutput)
 }
 
 function Invoke-SignToolVerify {

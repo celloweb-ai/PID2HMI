@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -248,9 +248,18 @@ export function ReviewStep({
     setPage(1);
   }, [query, filter, groupBy, pageSize]);
 
-  // When navigating via ToolsView "Inspect Tag", clear filters and jump to the exact page (`AUD-H22`)
+  const lastHandledInspectNonceRef = useRef<number>(0);
+
+  // When navigating via ToolsView "Inspect Tag", clear filters and jump to the exact page (`V157-H13`)
   useEffect(() => {
-    if (inspectNonce <= 0 || selectedIndex === null) return;
+    if (
+      inspectNonce <= 0 ||
+      inspectNonce === lastHandledInspectNonceRef.current ||
+      selectedIndex === null
+    ) {
+      return;
+    }
+    lastHandledInspectNonceRef.current = inspectNonce;
     setQuery("");
     setFilter("all");
     if (pageSize > 0) {
@@ -899,15 +908,18 @@ export function ReviewStep({
                     <Fragment key={group.key}>
                       {groupBy !== "none" && (
                         <tr
-                          onClick={() => toggleGroupCollapse(group.key)}
                           style={{
                             backgroundColor: "var(--hmi-subtle)",
                             borderBottom: "1px solid var(--hmi-divider)",
                           }}
-                          className="cursor-pointer select-none"
                         >
-                          <td colSpan={5} className="px-4 py-1.5">
-                            <div className="flex items-center justify-between text-[11px] font-bold">
+                          <td colSpan={5} className="p-0">
+                            <button
+                              type="button"
+                              aria-expanded={!isCollapsed}
+                              onClick={() => toggleGroupCollapse(group.key)}
+                              className="flex w-full cursor-pointer items-center justify-between px-4 py-1.5 text-left text-[11px] font-bold select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hmi-teal)]"
+                            >
                               <span className="inline-flex items-center gap-1.5">
                                 {isCollapsed ? (
                                   <ChevronRight className="h-3.5 w-3.5" />
@@ -922,7 +934,7 @@ export function ReviewStep({
                               >
                                 {group.rows.length} {tr(lang, "tag(s)", "tag(s)")}
                               </span>
-                            </div>
+                            </button>
                           </td>
                         </tr>
                       )}
@@ -1335,7 +1347,13 @@ export function ReviewStep({
                   >
                     {editSafety.confirmation === "suggested_pending" && editSafety.suggested_function
                       ? `${tr(lang, "sugestão", "suggested")}: ${editSafety.suggested_function.toUpperCase()}`
-                      : editSafety.confirmation}
+                      : editSafety.confirmation === "confirmed"
+                        ? tr(lang, "confirmado", "confirmed")
+                        : editSafety.confirmation === "rejected"
+                          ? tr(lang, "rejeitado", "rejected")
+                          : editSafety.confirmation === "suggested_pending"
+                            ? tr(lang, "sugestão pendente", "suggested pending")
+                            : tr(lang, "não verificado", "unverified")}
                   </span>
                 </div>
 
@@ -1383,7 +1401,7 @@ export function ReviewStep({
                   <button
                     type="button"
                     disabled={!ready}
-                    title={tr(lang, "Remover a classificação de segurança deste tag (volta para unverified)", "Clear safety classification for this tag (resets to unverified)")}
+                    title={tr(lang, "Remover a classificação de segurança deste tag (volta para não verificado)", "Clear safety classification for this tag (resets to unverified)")}
                     onClick={() => {
                       const cleared: SafetyClassification = {
                         functions: [],
@@ -1516,7 +1534,7 @@ export function ReviewStep({
                     style={{ color: "var(--hmi-muted)" }}
                     className="block text-[11px] font-bold"
                   >
-                    {tr(lang, "Associação Hidráulica (TOP-P02)", "Hydraulic Attachment (TOP-P02)")}
+                    {tr(lang, "Associação Hidráulica", "Hydraulic Attachment")}
                   </label>
                   <select
                     value={attachmentKey(editAttach)}

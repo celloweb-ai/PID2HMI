@@ -22,6 +22,8 @@ pub enum UnitConflictKind {
     },
     /// Instrumento aceito sem unidade de engenharia especificada.
     MissingUnitOnAccepted,
+    /// Unidade de pressão ambígua (`bar`) em instrumento não diferencial (especificar `barg` ou `bara`).
+    AmbiguousPressureUnit { assigned: String },
 }
 
 /// Conflito ou alerta de unidade associado a um instrumento do projeto.
@@ -107,6 +109,23 @@ impl QualityReport {
             }
 
             if !inst.unit.is_empty() {
+                let unit_trim = inst.unit.trim();
+                let (_, pref, _) = pid_pipeline::extract_isa_parts(&inst.tag);
+                let is_diff_pressure = pref.starts_with("PD") || pref.starts_with("DP");
+                if unit_trim.eq_ignore_ascii_case("bar")
+                    && pref.len() >= 2
+                    && pref.starts_with('P')
+                    && !is_diff_pressure
+                {
+                    report.unit_conflicts.push(UnitConflict {
+                        index,
+                        tag: inst.tag.clone(),
+                        function: inst.function.clone(),
+                        kind: UnitConflictKind::AmbiguousPressureUnit {
+                            assigned: unit_trim.to_string(),
+                        },
+                    });
+                }
                 match catalog.normalize(&inst.unit) {
                     Some(canonical) if canonical == inst.unit => {}
                     Some(canonical) => {
@@ -183,7 +202,14 @@ impl QualityReport {
             .instruments
             .iter()
             .filter(|i| i.decision != domain::ReviewDecision::Rejected)
-            .map(|i| (i.tag.clone(), i.function.clone(), i.unit.clone()))
+            .map(|i| {
+                let func = if i.function.eq_ignore_ascii_case("VALVE") {
+                    String::new()
+                } else {
+                    i.function.clone()
+                };
+                (i.tag.clone(), func, i.unit.clone())
+            })
             .collect();
         report.hmi_compliance =
             pid_tags::default_hmi_rules().audit_instruments(&project.name, &audit_items);
@@ -321,6 +347,10 @@ mod tests {
         assert!(report.unit_conflicts.iter().any(|c| {
             c.tag == "PT-103"
                 && matches!(c.kind, UnitConflictKind::RegistryMismatch { ref assigned, .. } if assigned == "bar")
+        }));
+        assert!(report.unit_conflicts.iter().any(|c| {
+            c.tag == "PT-103"
+                && matches!(c.kind, UnitConflictKind::AmbiguousPressureUnit { ref assigned } if assigned == "bar")
         }));
     }
 

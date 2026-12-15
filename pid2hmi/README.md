@@ -28,7 +28,7 @@ O PID2HMI extrai tags e elementos de P&IDs em **DXF/DWG**, **PDF** (vetorial, an
 
 | App | Stack | Versão |
 |---|---|---|
-| `apps/pid-desktop` | Tauri v2 + React 19 + TypeScript + Tailwind + `pdfjs-dist` + `Windows.Media.Ocr` / `oar-ocr` / Tesseract | `0.15.7` |
+| `apps/pid-desktop` | Tauri v2 + React 19 + TypeScript + Tailwind + `pdfjs-dist` + `Windows.Media.Ocr` / `oar-ocr` / Tesseract | `0.15.8` |
 
 Detalhes de cada módulo em [MODULES.md](MODULES.md). Modelos prontos para importação em [`../templates/`](../templates/README.md).
 
@@ -49,7 +49,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 # DXF/DWG -> modelo intermediário JSON
 cargo run -p pid-cli -- parse -i ../templates/pid_processo_modelo.dxf -o ../out/model.json
 
-# Pacote Experion PKS 4K + AVEVA PI Vision (.zip + SVG/PNG/JPG) a partir de DXF, PDF, imagem, HmiModel JSON ou demo P-101A
+# Pacote Experion PKS 4K + AVEVA PI Vision (.zip + SVG/PNG/JPG) a partir de DXF, PDF, HmiModel JSON ou demo P-101A
 cargo run -p pid-cli -- experion -i ../templates/modelo_sinotico_experion.json -o ../out/P-101A_Experion_PIVision.zip
 
 # Modelo JSON -> relatório de conferência
@@ -67,4 +67,4 @@ npm run tauri dev
 
 ## Licença
 
-MIT (ver `LICENSE` na raiz do repositório; `acadrust` em `pid-dxf` é licenciado sob MPL-2.0).
+MIT (ver `LICENSE` e `THIRD-PARTY-NOTICES.txt` na raiz do repositório; `acadrust` em `pid-dxf` e `option-ext` via `dirs-sys`/`tauri` são licenciados sob MPL-2.0).

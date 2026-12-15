@@ -741,12 +741,14 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         let zr = train_zone_rects[t_idx];
         let nb = train.outlet_branches.len();
         let branch_gap = if nb >= 3 {
-            ((zr.h - 280.0) / ((nb - 1) as f64)).clamp(155.0, 240.0)
+            let max_fit = ((zr.h - 260.0).max(60.0)) / ((nb - 1) as f64);
+            max_fit.clamp(60.0, 240.0)
         } else {
             190.0
         };
         let half_span = branch_gap * ((nb - 1) as f64) * 0.5;
-        let center_y = spine_y.clamp(
+        let center_y = safe_clamp(
+            spine_y,
             zr.min_y() + 140.0 + half_span,
             zr.max_y() - 120.0 - half_span,
         );
@@ -1160,8 +1162,11 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                 (dx, y_relief)
             } else {
                 // e.g. RuptureDisc sits cleanly on the vertical relief riser between source and relief header
-                let base_dy =
-                    (y_relief + (src_y - y_relief) * 0.36).clamp(y_relief + 46.0, src_y - 54.0);
+                let base_dy = safe_clamp(
+                    y_relief + (src_y - y_relief) * 0.36,
+                    y_relief + 46.0,
+                    src_y - 54.0,
+                );
                 let dy = (base_dy + (non_psv_in_branch as f64) * 76.0).min(src_y - 44.0);
                 non_psv_in_branch += 1;
                 (rx, dy)
@@ -1722,6 +1727,48 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                 chevrons: vec![(rx, (src_y + top_y) * 0.5, -90.0)],
                 label: None,
             });
+            // Multi-PSV ReliefBranch: add inlet sub-header from primary riser rx to each secondary PSV
+            let secondary_psv_xs: Vec<f64> = rb
+                .devices
+                .iter()
+                .filter_map(|dev_id| {
+                    let dn = nodes_by_id.get(dev_id.as_str())?;
+                    if dn.subtype != NodeSubtype::Psv {
+                        return None;
+                    }
+                    let &(dx, _) = node_pos.get(dev_id)?;
+                    ((dx - rx).abs() > 6.0).then_some(dx)
+                })
+                .collect();
+            if !secondary_psv_xs.is_empty() {
+                let sub_y = safe_clamp(y_relief + 64.0, y_relief + 36.0, src_y - 24.0);
+                let max_psv_x = secondary_psv_xs.iter().copied().fold(rx, f64::max);
+                junction_dots.push((rx, sub_y));
+                pipes.push(PlacedPipe {
+                    id: format!("pipe-relief-subhdr-{r_idx}"),
+                    line_number: String::new(),
+                    class: PipeClass::AuxReliefLube,
+                    lane: LaneHint::Flare,
+                    points: vec![(rx, sub_y), (max_psv_x, sub_y)],
+                    chevrons: Vec::new(),
+                    label: None,
+                });
+                for (si, &psv_x) in secondary_psv_xs.iter().enumerate() {
+                    if si + 1 < secondary_psv_xs.len() {
+                        junction_dots.push((psv_x, sub_y));
+                    }
+                    junction_dots.push((psv_x, y_relief));
+                    pipes.push(PlacedPipe {
+                        id: format!("pipe-relief-subriser-{r_idx}-{si}"),
+                        line_number: String::new(),
+                        class: PipeClass::AuxReliefLube,
+                        lane: LaneHint::Flare,
+                        points: vec![(psv_x, sub_y), (psv_x, y_relief)],
+                        chevrons: vec![(psv_x, (sub_y + y_relief) * 0.5, -90.0)],
+                        label: None,
+                    });
+                }
+            }
             if (top_y - y_relief).abs() > 6.0 {
                 pipes.push(PlacedPipe {
                     id: format!("pipe-relief-top-{r_idx}"),
@@ -1846,11 +1893,8 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         let to_sk = to_node_opt
             .map(|n| n.effective_safety().signal_safety_kind())
             .unwrap_or(SignalSafetyKind::Normal);
-        let mut sig_safety_kind = from_sk.merge(to_sk);
-        if sig_safety_kind == SignalSafetyKind::Normal && edge.is_psd {
-            sig_safety_kind = SignalSafetyKind::Psd;
-        }
-        let sig_is_shutdown = edge.is_psd || sig_safety_kind.is_shutdown();
+        let sig_safety_kind = from_sk.merge(to_sk);
+        let sig_is_shutdown = sig_safety_kind.is_shutdown();
 
         // Special physical rule: HeatExchanger -> TempInstrument anchors on INLET/OUTLET nozzle pipes (TE),
         // NEVER in the middle of the exchanger shell!
@@ -2256,6 +2300,14 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                 {
                     if dst_sol.is_none() && src_sol.is_some() {
                         *dst_sol = src_sol.clone();
+                        let updated = build_placed_valve_ex(
+                            &pv.node,
+                            pv.cx,
+                            pv.cy,
+                            pv.label_anchor == "start",
+                            pv.is_vertical,
+                        );
+                        pv.actuator_rect = updated.actuator_rect;
                     }
                 }
             }
@@ -2630,5 +2682,14 @@ fn place_inline_node(
         node_in_port.insert(n.id.clone(), (cx, cy));
         node_out_port.insert(n.id.clone(), (cx, cy));
         node_relief_port.insert(n.id.clone(), (cx, cy));
+    }
+}
+
+/// Clamps `val` to `[lo, hi]` without panicking when `lo > hi` (returns midpoint instead).
+fn safe_clamp(val: f64, lo: f64, hi: f64) -> f64 {
+    if lo <= hi {
+        val.clamp(lo, hi)
+    } else {
+        (lo + hi) * 0.5
     }
 }
