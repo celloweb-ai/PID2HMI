@@ -60,7 +60,7 @@ CLI em `clap` 4 com os subcomandos:
 - `template-xlsx`: gera a planilha Excel modelo oficial (`.xlsx`) via `pid-tags`
 
 ### `apps/pid-desktop` — App Desktop Principal (Tauri v2 + React 19)
-Interface moderna (`v0.15.7`, Industrial Neumorphism Claro/Escuro) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
+Interface moderna (`v0.15.8`, Industrial Neumorphism Claro/Escuro) em Tauri v2 + React 19 + Tailwind + motor 100% Rust (`src-tauri`):
 - Fluxo guiado em 4 passos (**Importar → Revisar → Prévia e Experion 4K → Exportar PI Vision**) + **Base Excel** + **Qualidade**
 - Extração VLM opcional localizada na **Etapa 1** (antes da Etapa 2 de revisão humana) para garantir que a Etapa 4 sempre exporte fielmente o projeto revisado
 - Importação unificada de PDF, DXF, DWG, imagens, Excel (`.xlsx`), Registro HMI (`.csv`) e JSON (Catálogo de Unidades, Modelo `HmiModel`, Base de Tags)

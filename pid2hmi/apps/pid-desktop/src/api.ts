@@ -81,7 +81,7 @@ export const api = {
   exportProject: (target: ExportTarget, acceptedOnly: boolean) =>
     call<string | null>("export_project", { target, acceptedOnly }),
   renderExperion4kPreview: (acceptedOnly = true) =>
-    call<ExperionPreviewDto>("render_experion_4k_preview", { useGoldenDemo: false, acceptedOnly }),
+    call<ExperionPreviewDto>("render_experion_4k_preview", { acceptedOnly }),
   loadSampleProcessDemo: () => call<AppSnapshot>("load_sample_process_demo"),
   runVlmExtractionOnSource: (
     vlmConfig: VlmConfigInput,

@@ -5,7 +5,7 @@ name: Release on Tag (Tauri v2)
 # então não existe mais texto fixo que fique desatualizado.
 #
 # Também permite republicar uma tag existente manualmente:
-#   Actions → "Release on Tag (Tauri v2)" → Run workflow → informar a tag (ex.: v0.5.0)
+#   Actions → "Release on Tag (Tauri v2)" → Run workflow → informar a tag (ex.: v0.15.8)
 
 on:
   push:
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag existente para reconstruir e republicar (ex.: v0.5.0)"
+        description: "Tag existente para reconstruir e republicar (ex.: v0.15.8)"
         required: true
 
 permissions:
@@ -49,6 +49,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $tag = if ($env:EVENT_NAME -eq "workflow_dispatch") { $env:INPUT_TAG } else { $env:GITHUB_REF_NAME }
           if ([string]::IsNullOrWhiteSpace($tag)) { throw "Tag alvo não definida" }
 
@@ -56,7 +58,10 @@ jobs:
           $conf = Get-Content -Raw "pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
           $pkg = Get-Content -Raw "pid2hmi/apps/pid-desktop/package.json" | ConvertFrom-Json
           $tauriCargo = (Select-String -Path "pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          $wsCargo = (Select-String -Path "pid2hmi/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $wsRaw = Get-Content -Raw "pid2hmi/Cargo.toml"
+          $wsMatch = [regex]::Match($wsRaw, '(?ms)^\[workspace\.package\]\s*(?:[^\[]*?)^version\s*=\s*"([^"]+)"')
+          if (-not $wsMatch.Success) { throw "Não foi possível localizar [workspace.package].version em pid2hmi/Cargo.toml" }
+          $wsCargo = $wsMatch.Groups[1].Value
 
           $versions = @{
             "tauri.conf.json" = $conf.version
@@ -134,14 +139,9 @@ jobs:
           cargo test --locked --workspace --all-targets
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Build dos instaladores Tauri v2 (NSIS + WiX)
-        working-directory: pid2hmi/apps/pid-desktop
-        run: npx tauri build --bundles nsis,msi
-
-      - name: Assinatura digital Authenticode condicional (P2H-R5)
+      - name: Preparar assinatura digital Authenticode condicional (P2H-R5)
         id: authenticode
         shell: pwsh
-        working-directory: pid2hmi/apps/pid-desktop
         env:
           WINDOWS_SIGN_CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
           WINDOWS_SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
@@ -172,6 +172,65 @@ jobs:
             throw "signtool.exe não encontrado no runner Windows para assinatura Authenticode."
           }
 
+          $runToken = [guid]::NewGuid().ToString("N")
+          $pfxPath = Join-Path $env:RUNNER_TEMP ("pid2hmi-authenticode-" + $runToken + ".pfx")
+          $helperPath = Join-Path $env:RUNNER_TEMP ("pid2hmi-sign-helper-" + $runToken + ".ps1")
+          $configPath = Join-Path $env:RUNNER_TEMP ("pid2hmi-sign-config-" + $runToken + ".json")
+
+          $pfxBytes = [System.Convert]::FromBase64String($env:WINDOWS_SIGN_CERT_BASE64.Trim())
+          [System.IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+
+          @(
+            'param([Parameter(Mandatory = $true)][string]$TargetPath)'
+            '$ErrorActionPreference = "Stop"'
+            'Write-Host ("Assinando Authenticode (SHA-256 + RFC 3161): " + (Split-Path -Leaf $TargetPath))'
+            '& $env:PID2HMI_CI_SIGNTOOL_PATH sign /f $env:PID2HMI_CI_PFX_PATH /p $env:WINDOWS_SIGN_CERT_PASSWORD /fd SHA256 /tr $env:PID2HMI_CI_TIMESTAMP_URL /td SHA256 $TargetPath'
+            'if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'
+          ) | Set-Content -LiteralPath $helperPath -Encoding ASCII
+
+          $signConfig = @{
+            bundle = @{
+              windows = @{
+                signCommand = "pwsh -NoProfile -ExecutionPolicy Bypass -File `"$helperPath`" `"%1`""
+              }
+            }
+          } | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText($configPath, $signConfig, [System.Text.Encoding]::ASCII)
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "signed=true"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "signtool=$signtool"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "pfx_path=$pfxPath"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "helper_path=$helperPath"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "config_path=$configPath"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "timestamp_url=$tsUrl"
+
+      - name: Build dos instaladores Tauri v2 (NSIS + WiX)
+        shell: pwsh
+        working-directory: pid2hmi/apps/pid-desktop
+        env:
+          AUTHENTICODE_SIGNED: ${{ steps.authenticode.outputs.signed }}
+          PID2HMI_CI_SIGNTOOL_PATH: ${{ steps.authenticode.outputs.signtool }}
+          PID2HMI_CI_PFX_PATH: ${{ steps.authenticode.outputs.pfx_path }}
+          PID2HMI_CI_TIMESTAMP_URL: ${{ steps.authenticode.outputs.timestamp_url }}
+          PID2HMI_CI_SIGN_CONFIG: ${{ steps.authenticode.outputs.config_path }}
+          WINDOWS_SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:AUTHENTICODE_SIGNED -eq 'true') {
+            npx tauri build --config $env:PID2HMI_CI_SIGN_CONFIG --bundles nsis,msi
+          } else {
+            npx tauri build --bundles nsis,msi
+          }
+
+      - name: Verificar assinatura Authenticode (binário interno + instaladores)
+        if: steps.authenticode.outputs.signed == 'true'
+        shell: pwsh
+        working-directory: pid2hmi/apps/pid-desktop
+        env:
+          PID2HMI_CI_SIGNTOOL_PATH: ${{ steps.authenticode.outputs.signtool }}
+        run: |
+          $ErrorActionPreference = 'Stop'
           $targets = New-Object System.Collections.Generic.List[string]
           foreach ($candidate in @("src-tauri/target/release/pid-desktop.exe", "src-tauri/target/release/PID2HMI.exe")) {
             if (Test-Path -LiteralPath $candidate) {
@@ -184,30 +243,27 @@ jobs:
               $targets.Add($_.FullName)
             }
           }
-          if ($targets.Count -eq 0) {
-            throw "Nenhum artefato Windows (.exe/.msi) encontrado para assinar."
+          if ($targets.Count -lt 3) {
+            throw "Esperados ao menos 3 artefatos assinados (binário + NSIS .exe + WiX .msi); encontrados: $($targets.Count)."
+          }
+          foreach ($artifact in $targets) {
+            & $env:PID2HMI_CI_SIGNTOOL_PATH verify /pa /v $artifact
+            if ($LASTEXITCODE -ne 0) {
+              throw "Falha ao verificar assinatura Authenticode de '$artifact' (signtool exit $LASTEXITCODE)."
+            }
           }
 
-          $pfxPath = Join-Path $env:RUNNER_TEMP ("pid2hmi-authenticode-" + [guid]::NewGuid().ToString("N") + ".pfx")
-          try {
-            $pfxBytes = [System.Convert]::FromBase64String($env:WINDOWS_SIGN_CERT_BASE64.Trim())
-            [System.IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
-
-            foreach ($artifact in $targets) {
-              Write-Host "Assinando Authenticode (SHA-256 + RFC 3161): $(Split-Path -Leaf $artifact)"
-              & $signtool sign /f $pfxPath /p $env:WINDOWS_SIGN_CERT_PASSWORD /fd SHA256 /tr $tsUrl /td SHA256 $artifact
-              if ($LASTEXITCODE -ne 0) {
-                throw "Falha ao assinar '$artifact' (signtool exit $LASTEXITCODE)."
-              }
-              & $signtool verify /pa /v $artifact
-              if ($LASTEXITCODE -ne 0) {
-                throw "Falha ao verificar assinatura Authenticode de '$artifact' (signtool exit $LASTEXITCODE)."
-              }
-            }
-            Add-Content -Path $env:GITHUB_OUTPUT -Value "signed=true"
-          } finally {
-            if (Test-Path -LiteralPath $pfxPath) {
-              Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+      - name: Limpar arquivos temporários de assinatura Authenticode
+        if: always() && steps.authenticode.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          PID2HMI_CI_PFX_PATH: ${{ steps.authenticode.outputs.pfx_path }}
+          PID2HMI_CI_HELPER_PATH: ${{ steps.authenticode.outputs.helper_path }}
+          PID2HMI_CI_SIGN_CONFIG: ${{ steps.authenticode.outputs.config_path }}
+        run: |
+          foreach ($tmpPath in @($env:PID2HMI_CI_PFX_PATH, $env:PID2HMI_CI_HELPER_PATH, $env:PID2HMI_CI_SIGN_CONFIG)) {
+            if (-not [string]::IsNullOrWhiteSpace($tmpPath) -and (Test-Path -LiteralPath $tmpPath)) {
+              Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
             }
           }
 
@@ -224,8 +280,12 @@ jobs:
           if (Test-Path $out) { Remove-Item -Recurse -Force $out }
           New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-          Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
-          Get-ChildItem -Path "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
+          $nsisFiles = @(Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*.exe" -File -ErrorAction SilentlyContinue)
+          $msiFiles = @(Get-ChildItem -Path "src-tauri/target/release/bundle/msi/*.msi" -File -ErrorAction SilentlyContinue)
+          if ($nsisFiles.Count -eq 0) { throw "Nenhum instalador NSIS (.exe) gerado em src-tauri/target/release/bundle/nsis/" }
+          if ($msiFiles.Count -eq 0) { throw "Nenhum instalador WiX (.msi) gerado em src-tauri/target/release/bundle/msi/" }
+          $nsisFiles | Copy-Item -Destination $out
+          $msiFiles | Copy-Item -Destination $out
 
           # Pacote portátil (sem instalação / sem admin)
           $exeSource = "src-tauri/target/release/pid-desktop.exe"
@@ -242,22 +302,7 @@ jobs:
           $webviewDll = "src-tauri/target/release/WebView2Loader.dll"
           if (Test-Path $webviewDll) { Copy-Item -LiteralPath $webviewDll -Destination $stagingDir }
           Copy-Item -LiteralPath "../../../LICENSE" -Destination (Join-Path $stagingDir "LICENSE.txt")
-
-          @(
-            "PID2HMI — Avisos de Licenças de Terceiros (Third-Party Notices)"
-            "==============================================================="
-            ""
-            "1. acadrust (leitura DXF/DWG): MPL-2.0 (Mozilla Public License 2.0)."
-            "   Código-fonte upstream: https://crates.io/crates/acadrust"
-            ""
-            "2. Biblioteca de símbolos ISA-101 / referência visual: CC BY 4.0."
-            "   Atribuição detalhada disponível na aba Qualidade -> Símbolos e na janela Sobre."
-            ""
-            "3. Fontes DejaVu (DejaVu Sans / DejaVu Sans Bold embarcadas para SVG/raster):"
-            "   Bitstream Vera License / Arev Fonts License (http://dejavu-fonts.github.io/License.html)."
-            ""
-            "4. Projeto PID2HMI: Licença MIT (consulte LICENSE.txt)."
-          ) | Set-Content -LiteralPath (Join-Path $stagingDir "THIRD-PARTY-NOTICES.txt") -Encoding UTF8
+          Copy-Item -LiteralPath "../../../THIRD-PARTY-NOTICES.txt" -Destination (Join-Path $stagingDir "THIRD-PARTY-NOTICES.txt")
 
           @(
             "PID2HMI v$version — Versão Portátil (Windows x64)"
@@ -294,6 +339,7 @@ jobs:
         working-directory: pid2hmi/apps/pid-desktop
         env:
           PID2HMI_LOCAL_TEST_THUMBPRINT: ${{ vars.PID2HMI_LOCAL_TEST_THUMBPRINT || '' }}
+          AUTHENTICODE_SIGNED: ${{ steps.authenticode.outputs.signed }}
         run: |
           $ErrorActionPreference = 'Stop'
           $dist = "dist-installers"
@@ -320,11 +366,17 @@ jobs:
             $signedCount = 0
 
             foreach ($item in $targets) {
-              $sig = Get-AuthenticodeSignature -FilePath $item.Path
-              if ($sig.Status -eq 'NotSigned' -or $null -eq $sig.SignerCertificate) {
+              $sig = Get-AuthenticodeSignature -LiteralPath $item.Path
+              if ($sig.Status -eq 'NotSigned') {
                 $unsignedCount++
                 Write-Host "[INFO] $($item.Label): sem assinatura Authenticode pública (Status=$($sig.Status))."
                 continue
+              }
+              if ($null -eq $sig.SignerCertificate) {
+                throw "BLOQUEADO: artefato '$($item.Label)' retornou Status=$($sig.Status) sem certificado de assinatura válido ($($sig.StatusMessage))."
+              }
+              if ($sig.Status -ne 'Valid') {
+                throw "BLOQUEADO: artefato '$($item.Label)' possui assinatura inválida ou não confiável (Status=$($sig.Status): $($sig.StatusMessage))."
               }
 
               $signedCount++
@@ -332,12 +384,11 @@ jobs:
               $thumb = ($cert.Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
               $subject = [string]$cert.Subject
               $issuer = [string]$cert.Issuer
-              $friendly = [string]$cert.FriendlyName
 
               if (-not [string]::IsNullOrWhiteSpace($blockedThumb) -and $thumb -eq $blockedThumb) {
                 throw "BLOQUEADO: artefato '$($item.Label)' assinado com o thumbprint de teste local configurado ($thumb). Releases públicas nunca podem usar certificado local de teste."
               }
-              if ($subject -match 'PID2HMI\s*-\s*Testes\s+Locais' -or $subject -match 'Assinatura\s+de\s+Teste' -or $friendly -match 'Assinatura\s+de\s+Teste') {
+              if ($subject -match 'PID2HMI\s*-\s*Testes\s+Locais' -or $subject -match 'Assinatura\s+de\s+Teste') {
                 throw "BLOQUEADO: artefato '$($item.Label)' assinado com certificado identificado como teste local ('$subject')."
               }
               if (-not [string]::IsNullOrWhiteSpace($subject) -and $subject -eq $issuer) {
@@ -347,10 +398,17 @@ jobs:
               Write-Host "[INFO] $($item.Label): assinado por '$subject' (thumbprint=$thumb, Status=$($sig.Status)). Observação: subject distinto de teste não garante por si só reputação pública no SmartScreen."
             }
 
-            if ($unsignedCount -eq $targets.Count) {
-              Write-Host "[AVISO] Release pública sem assinatura Authenticode configurada ($unsignedCount/$($targets.Count) artefatos não assinados). Publicando sem assinatura pública conforme estado atual do repositório."
-            } elseif ($signedCount -gt 0 -and $unsignedCount -gt 0) {
-              throw "Inconsistência detectada: $signedCount artefato(s) assinado(s) e $unsignedCount sem assinatura na mesma release."
+            $expectSigned = ($env:AUTHENTICODE_SIGNED -eq 'true')
+            if ($expectSigned) {
+              if ($signedCount -ne $targets.Count -or $unsignedCount -gt 0) {
+                throw "Inconsistência detectada: assinatura Authenticode estava ativa, mas apenas $signedCount/$($targets.Count) artefatos possuem assinatura válida."
+              }
+            } else {
+              if ($unsignedCount -eq $targets.Count) {
+                Write-Host "[AVISO] Release pública sem assinatura Authenticode configurada ($unsignedCount/$($targets.Count) artefatos não assinados). Publicando sem assinatura pública conforme estado atual do repositório."
+              } else {
+                throw "Inconsistência detectada: assinatura Authenticode desativada, mas $signedCount artefato(s) apareceram assinados."
+              }
             }
           } finally {
             if (Test-Path -LiteralPath $extractTmp) {

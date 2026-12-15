@@ -799,8 +799,8 @@ fn imp_10_to_imp_16_csv_registry_multi_expansion_units_json_tag_db_and_200_cap()
     assert_eq!(pit_row.safety_class, "alarm+psd");
     assert_eq!(pit_row.safety_provenance, "source_document");
     // Blank safety columns remain Unknown/Unverified (never invented!)
-    let xv102_row = tpl_rows.iter().find(|r| r.tag_no_norm == "XV-102").unwrap();
-    assert!(xv102_row.to_safety_classification().is_none());
+    let xv199_row = tpl_rows.iter().find(|r| r.tag_no_norm == "XV-199").unwrap();
+    assert!(xv199_row.to_safety_classification().is_none());
 
     // Enrich genuinely consumes CSV safety columns
     let p_enr = domain::enrich(
@@ -815,7 +815,7 @@ fn imp_10_to_imp_16_csv_registry_multi_expansion_units_json_tag_db_and_200_cap()
                     ..Default::default()
                 },
                 Instrument {
-                    tag: "XV-102".into(),
+                    tag: "XV-199".into(),
                     decision: "pending".into(),
                     layer: "VALVES".into(),
                     handle: "2".into(),

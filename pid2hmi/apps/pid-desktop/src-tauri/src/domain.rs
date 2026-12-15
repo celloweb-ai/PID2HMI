@@ -106,16 +106,11 @@ pub const SESSION_SCHEMA_VERSION: u32 = 1;
 /// Limite máximo de tamanho do arquivo de sessão persistida (`64 MiB`).
 pub const MAX_SESSION_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Retorna `true` se o caminho apontar para compartilhamento UNC (`\\servidor\...`, `//...`)
-/// ou namespace de dispositivo Windows (`\\.\...`, `\\?\UNC\...`).
+/// Retorna `true` se o caminho apontar para compartilhamento UNC (`\\servidor\...`, `//...`,
+/// `\/...`, `\\?\UNC\...`) ou namespace de dispositivo Windows (`\\.\...`, `\??\...`).
+/// Permite caminhos estendidos locais válidos no formato `\\?\C:\...`.
 pub fn is_unc_or_device_path(path: &std::path::Path) -> bool {
-    let raw = path.to_string_lossy();
-    let trimmed = raw.trim();
-    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
-        return true;
-    }
-    let upper = trimmed.to_ascii_uppercase();
-    upper.starts_with(r"\\?\UNC\") || upper.starts_with(r"\\.\")
+    pid_pipeline::stage1_ingest::is_unc_or_device_path_str(&path.to_string_lossy())
 }
 
 /// Estado persistido da sessão ativa do PID2HMI Desktop (P2 #5).
@@ -157,7 +152,10 @@ pub fn save_session_to_path(
     path: &std::path::Path,
     session: &PersistedSession,
 ) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
+    if is_unc_or_device_path(path) {
+        return Err("Caminho UNC ou de dispositivo não é permitido para arquivo de sessão.".into());
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Falha ao criar diretório da sessão: {e}"))?;
     }
@@ -219,6 +217,7 @@ pub fn load_session_result_from_path(
 
 /// Carrega a sessão persistida de `path`, retornando `None` se o arquivo não existir,
 /// estiver corrompido ou não contiver trabalho ativo.
+#[cfg(test)]
 pub fn load_session_from_path(path: &std::path::Path) -> Option<PersistedSession> {
     load_session_result_from_path(path).ok().flatten()
 }
@@ -958,12 +957,14 @@ pub fn auto_assign_hmi_and_units(
             for m in &active_registry {
                 let mut expanded = inst.clone();
                 expanded.function = m.function_tag_norm.clone();
+                let mut used_isa_unit = false;
                 if !m.unit_canonical.is_empty() && (is_multi_expansion || expanded.unit.is_empty())
                 {
                     expanded.unit = m.unit_canonical.clone();
                 } else if expanded.unit.is_empty() && options.allow_isa_heuristic {
                     if let Some(unit) = infer_isa_default_unit(&expanded.tag, catalog) {
                         expanded.unit = unit;
+                        used_isa_unit = true;
                     }
                 }
                 if expanded.description.is_empty() && !m.description.is_empty() {
@@ -974,15 +975,27 @@ pub fn auto_assign_hmi_and_units(
                 {
                     if let Some(sc) = m.to_safety_classification() {
                         expanded.safety = sc;
+                    } else if expanded.safety.suggested_function.is_none() {
+                        let (_, prefix, _) = pid_pipeline::extract_isa_parts(&expanded.tag);
+                        let sug = pid_pipeline::suggest_safety_heuristic(
+                            &prefix,
+                            &expanded.description,
+                            &expanded.layer,
+                        );
+                        if sug.suggested_function.is_some() {
+                            expanded.safety = sug;
+                        }
                     }
                 }
                 expanded.assignment_source =
                     combine_source(&expanded.assignment_source, "registry");
-                expanded.decision = if options.auto_accept_resolved {
-                    ReviewDecision::Accepted
-                } else {
-                    ReviewDecision::Pending
-                };
+                if used_isa_unit {
+                    expanded.assignment_source =
+                        combine_source(&expanded.assignment_source, "isa_heuristic");
+                }
+                if expanded.decision == ReviewDecision::Pending && options.auto_accept_resolved {
+                    expanded.decision = ReviewDecision::Accepted;
+                }
                 if used_db {
                     report.from_tag_db += 1;
                 } else {
@@ -1620,15 +1633,15 @@ fn drawing_to_project_inner(
             let nx = (x - min_x) * scale;
             let ny = (max_y - y) * scale;
             let is_matched = matched_entities.contains(&idx);
-            let mut cursor_x = nx;
-            for line in content.lines() {
-                let mut lx = cursor_x;
+            for (line_idx, line) in content.lines().enumerate() {
+                let line_y = ny + (line_idx as f64) * 12.0;
+                let mut lx = nx;
                 for tok in line.split_whitespace() {
                     let w_est = (tok.chars().count() as f64 * 4.5).max(8.0);
                     let wi = cad_words.len();
                     cad_words.push(crate::pdf::Word {
                         text: tok.to_string(),
-                        b: [lx, ny - 5.0, lx + w_est, ny + 5.0],
+                        b: [lx, line_y - 5.0, lx + w_est, line_y + 5.0],
                         rotated: Some(false),
                     });
                     if is_matched {
@@ -1636,7 +1649,6 @@ fn drawing_to_project_inner(
                     }
                     lx += w_est + 4.0;
                 }
-                cursor_x = nx;
             }
         }
 
@@ -1710,7 +1722,7 @@ pub fn parse_cad_file_with_drawing_and_catalog(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "drawing.dxf".to_string());
-    let drawing = pid_dxf::parse_cad_file(path).map_err(|e| e.to_string())?;
+    let drawing = pid_dxf::parse_cad_file_with_limit(path, limit).map_err(|e| e.to_string())?;
     let project = drawing_to_project_inner(&name, &drawing, false, catalog)?;
     Ok((project, drawing))
 }

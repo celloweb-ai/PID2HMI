@@ -241,7 +241,7 @@ pub fn generate_template_xlsx_bytes() -> Result<Vec<u8>> {
         .write_string(1, 1, "Pressão de descarga da bomba principal")
         .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
     sheet
-        .write_string(1, 2, "bar g")
+        .write_string(1, 2, "barg")
         .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
     sheet
         .write_number_with_format(1, 3, 2.50, &num_fmt)
@@ -273,7 +273,7 @@ pub fn generate_template_xlsx_bytes() -> Result<Vec<u8>> {
         .write_string(2, 1, "Temperatura de saída do trocador")
         .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
     sheet
-        .write_string(2, 2, "deg C")
+        .write_string(2, 2, "degC")
         .map_err(|e| TagDbError::ExcelWrite(e.to_string()))?;
     sheet
         .write_string_with_format(2, 3, "X", &flag_fmt)
@@ -383,7 +383,7 @@ pub fn generate_template_xlsx_bytes() -> Result<Vec<u8>> {
         ),
         (
             "Unidade de Engenharia",
-            "Obrigatória quando houver limites numéricos de alarme (ex.: bar g, deg C, m3/hr, %, mm).",
+            "Obrigatória quando houver limites numéricos de alarme (ex.: barg, degC, m3/h, %, mm).",
         ),
         (
             "Limites LL, L, H, HH",

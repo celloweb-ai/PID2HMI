@@ -7,9 +7,7 @@
       "engineering_unit": "m3/h",
       "alarms": {
         "ll": { "kind": "Value", "value": 80.0 },
-        "l": { "kind": "Value", "value": 110.0 },
-        "h": { "kind": "Value", "value": 480.0 },
-        "hh": { "kind": "Value", "value": 520.0 }
+        "l": { "kind": "Value", "value": 110.0 }
       },
       "updated_at": "2026-01-15T12:00:00Z",
       "origin": "template:base_tags_modelo.json",
@@ -26,8 +24,7 @@
       "alarms": {
         "ll": { "kind": "Value", "value": 15.0 },
         "l": { "kind": "Value", "value": 25.0 },
-        "h": { "kind": "Value", "value": 85.0 },
-        "hh": { "kind": "Value", "value": 92.0 }
+        "h": { "kind": "Value", "value": 85.0 }
       },
       "updated_at": "2026-01-15T12:00:00Z",
       "origin": "template:base_tags_modelo.json",
@@ -60,8 +57,7 @@
       "alarms": {
         "ll": { "kind": "Value", "value": 1.5 },
         "l": { "kind": "Value", "value": 2.2 },
-        "h": { "kind": "Value", "value": 6.5 },
-        "hh": { "kind": "Value", "value": 8.0 }
+        "h": { "kind": "Value", "value": 6.5 }
       },
       "updated_at": "2026-01-15T12:00:00Z",
       "origin": "template:base_tags_modelo.json",
@@ -88,13 +84,28 @@
         "Seção": "Processo"
       }
     },
+    "TIT-101A": {
+      "tag": "TIT-101A",
+      "description": "Temperatura do mancal da bomba P-101A",
+      "engineering_unit": "degC",
+      "alarms": {
+        "h": { "kind": "Value", "value": 85.0 },
+        "hh": { "kind": "Value", "value": 95.0 }
+      },
+      "updated_at": "2026-01-15T12:00:00Z",
+      "origin": "template:base_tags_modelo.json",
+      "status": "Active",
+      "extra_columns": {
+        "Function Tag": "TI-101A",
+        "Seção": "Monitoramento"
+      }
+    },
     "TIT-102": {
       "tag": "TIT-102",
       "description": "Temperatura de descarga da bomba P-101A",
       "engineering_unit": "degC",
       "alarms": {
-        "h": { "kind": "Configured" },
-        "hh": { "kind": "Configured" }
+        "h": { "kind": "Configured" }
       },
       "updated_at": "2026-01-15T12:00:00Z",
       "origin": "template:base_tags_modelo.json",

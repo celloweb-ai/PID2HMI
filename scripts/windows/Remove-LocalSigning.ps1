@@ -39,15 +39,17 @@ function Invoke-RemoveLocalSigning {
         return 0
     }
 
-    $thumbprint = Normalize-Thumbprint -Thumbprint ([string]$meta.thumbprint)
-    $subject = [string]$meta.subject
+    $rawThumb = [string](Get-OptionalObjectProperty -InputObject $meta -Name 'thumbprint' -Default '')
+    $thumbprint = Normalize-Thumbprint -Thumbprint $rawThumb
+    $subject = [string](Get-OptionalObjectProperty -InputObject $meta -Name 'subject' -Default '')
+    $trackedPubFlag = [bool](Get-OptionalObjectProperty -InputObject $meta -Name 'trustedPublisherInstalled' -Default $false)
     if ([string]::IsNullOrWhiteSpace($thumbprint)) {
-        Write-Error "Metadado local sem thumbprint valido. Abortando sem remover nenhum certificado."
+        Write-Error -ErrorAction Continue "Metadado local sem thumbprint valido. Abortando sem remover nenhum certificado."
         return 1
     }
 
     $hasRoot = ($null -ne (Get-ManagedCertificateFromStore -StoreName 'Root' -Thumbprint $thumbprint))
-    $hasTrackedPub = ([bool]$meta.trustedPublisherInstalled -and ($null -ne (Get-ManagedCertificateFromStore -StoreName 'TrustedPublisher' -Thumbprint $thumbprint)))
+    $hasTrackedPub = ($trackedPubFlag -and ($null -ne (Get-ManagedCertificateFromStore -StoreName 'TrustedPublisher' -Thumbprint $thumbprint)))
     $hasPersonal = ($null -ne (Get-ManagedCertificateFromStore -StoreName 'My' -Thumbprint $thumbprint))
 
     Write-Host ""
@@ -56,7 +58,7 @@ function Invoke-RemoveLocalSigning {
     Write-Host "Thumbprint : $thumbprint"
     Write-Host "Acoes planejadas (somente entradas gerenciadas por este fluxo):"
     Write-Host ("  - Cert:\CurrentUser\Root             : {0}" -f $(if ($hasRoot) { 'REMOVER' } else { 'ausente' }))
-    if ([bool]$meta.trustedPublisherInstalled) {
+    if ($trackedPubFlag) {
         Write-Host ("  - Cert:\CurrentUser\TrustedPublisher : {0}" -f $(if ($hasTrackedPub) { 'REMOVER (instalado por este fluxo)' } else { 'ausente' }))
     } else {
         Write-Host "  - Cert:\CurrentUser\TrustedPublisher : nao gerenciado (intocado)"
@@ -75,7 +77,7 @@ function Invoke-RemoveLocalSigning {
     if ($Force) {
         $confirmed = $true
     } elseif (-not (Test-IsInteractiveSession)) {
-        Write-Error "Sessao nao interativa detectada e -Force nao foi informado. Abortando sem remover certificados."
+        Write-Error -ErrorAction Continue "Sessao nao interativa detectada e -Force nao foi informado. Abortando sem remover certificados."
         return 2
     } else {
         $prompt = if ($RemovePersonalCertificate) {
@@ -109,8 +111,8 @@ function Invoke-RemoveLocalSigning {
         Remove-LocalSigningMetadata
         Write-Host "[OK] Metadados locais e arquivo publico .cer removidos." -ForegroundColor Green
     } else {
-        $meta.trustedRootInstalled = $false
-        $meta.trustedPublisherInstalled = $false
+        $meta | Add-Member -NotePropertyName 'trustedRootInstalled' -NotePropertyValue $false -Force
+        $meta | Add-Member -NotePropertyName 'trustedPublisherInstalled' -NotePropertyValue $false -Force
         [void](Write-LocalSigningMetadata -Metadata $meta)
         Write-Host "[OK] Confianca local removida. O certificado pessoal foi preservado em Cert:\CurrentUser\My." -ForegroundColor Green
     }
@@ -125,7 +127,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             -Force:$Force
         exit $code
     } catch {
-        Write-Error $_
+        Write-Error -ErrorAction Continue $_
         exit 1
     }
 }

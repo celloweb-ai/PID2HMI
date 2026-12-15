@@ -242,6 +242,7 @@ export function StepperHeader({
                 <button
                   key={s.id}
                   type="button"
+                  disabled={busy}
                   title={s.tip}
                   onClick={() => onSelect(s.id)}
                   className={
@@ -266,6 +267,7 @@ export function StepperHeader({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              disabled={busy}
               title={tr(
                 lang,
                 "Gerenciar Base de Tags Excel (.xlsx) e enriquecer projetos",
@@ -293,6 +295,7 @@ export function StepperHeader({
 
             <button
               type="button"
+              disabled={busy}
               title={tr(
                 lang,
                 "Auditoria de qualidade, símbolos ISA-101, catálogo de unidades e log",

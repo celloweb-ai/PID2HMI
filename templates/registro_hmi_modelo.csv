@@ -1,6 +1,6 @@
 tag_no_norm,function_tag_norm,unit_canonical,description,status,safety_class,safety_provenance
 PIT-101,PI-101,barg,Pressao de succao da bomba de circulacao P-101A,active,alarm+psd,source_document
-PIT-102,PI-102,barg,Pressao de descarga da bomba de circulacao P-101A,active,alarm,explicit_import
+PIT-102,PI-102,barg,Pressao de descarga da bomba de circulacao P-101A,active,alarm+psd,source_document
 PDIT-101,PDI-101,bar,Diferencial de pressao no filtro duplex F-101A/B,active,alarm,explicit_import
 TIT-101A,TI-101A,degC,Temperatura do mancal da bomba P-101A,active,alarm+psd,source_document
 TIT-102,TI-102,degC,Temperatura de descarga da bomba P-101A,active,alarm,explicit_import
@@ -9,6 +9,7 @@ LIT-102,LI-102,%,Nivel do reservatorio de oleo de selagem V-102,active,alarm,exp
 VIT-101A,VI-101A,mm/s pk,Vibracao radial do mancal lado acoplado P-101A,active,alarm+psd,source_document
 FV-103,FV-103,%,Valvula moduladora de reciclo de vazao minima,active,process_control,explicit_import
 XV-101,XV-101,,Valvula de bloqueio on-off de succao P-101A,active,psd,source_document
-XV-102,XV-102,,Valvula de bloqueio on-off de descarga P-101A,active,,
+XV-102,XV-102,,Valvula de bloqueio on-off de descarga P-101A,active,psd,source_document
+XV-199,XV-199,,Valvula de bloqueio auxiliar sem classificacao confirmada,active,,
 PIT-199,PI-199,barg,Tomada futura de pressao no header de descarga,future,,
 TI-198,TI-198,degC,Indicador antigo desativado na revisao anterior,struck,,

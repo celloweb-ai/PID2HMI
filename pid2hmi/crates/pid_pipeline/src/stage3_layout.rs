@@ -2113,14 +2113,11 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 .get(sig.to_tag.as_str())
                 .copied()
                 .unwrap_or(SignalSafetyKind::Normal);
-            let mut safety_kind = from_sk.merge(to_sk);
-            if safety_kind == SignalSafetyKind::Normal && sig.is_psd {
-                safety_kind = SignalSafetyKind::Psd;
-            }
+            let safety_kind = from_sk.merge(to_sk);
             signals.push(RoutedSignal {
                 from_tag: sig.from_tag.clone(),
                 to_tag: sig.to_tag.clone(),
-                is_psd: sig.is_psd || safety_kind.is_shutdown(),
+                is_psd: safety_kind.is_shutdown(),
                 safety_kind,
                 points: pts,
             });
@@ -2130,7 +2127,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     // 7b. Instrument impulse taps (single OR dual for differential PD*) + explicit links (FE, VMS UCP)
     for inst in &instruments {
         let inst_sk = inst.node.effective_safety().signal_safety_kind();
-        let inst_is_shutdown = inst.node.is_psd || inst_sk.is_shutdown();
+        let inst_is_shutdown = inst_sk.is_shutdown();
         if inst.tap_points.len() == 2 {
             let (ux, uy) = inst.tap_points[0];
             let (dx, dy) = inst.tap_points[1];
@@ -2405,11 +2402,16 @@ fn distribute_spaced_x(start_x: f64, end_x: f64, valves: &[&ValveNode]) -> Vec<f
     if valves.is_empty() {
         return Vec::new();
     }
+    let (lo, hi) = if start_x <= end_x {
+        (start_x, end_x)
+    } else {
+        (end_x, start_x)
+    };
     if valves.len() == 1 {
-        return vec![((start_x + end_x) * 0.5).clamp(start_x, end_x)];
+        return vec![((lo + hi) * 0.5).clamp(lo, hi)];
     }
 
-    let span = (end_x - start_x).max(120.0);
+    let span = (hi - lo).max(120.0);
     let mut gaps = Vec::with_capacity(valves.len() - 1);
     for idx in 1..valves.len() {
         let min_gap = if is_actuated(&valves[idx].kind) || is_actuated(&valves[idx - 1].kind) {
@@ -2428,12 +2430,12 @@ fn distribute_spaced_x(start_x: f64, end_x: f64, valves: &[&ValveNode]) -> Vec<f
     };
 
     let mut xs = Vec::with_capacity(valves.len());
-    let mut cursor = start_x;
+    let mut cursor = lo;
     for (idx, _) in valves.iter().enumerate() {
         if idx > 0 {
             cursor += gaps[idx - 1] * scale;
         }
-        xs.push(cursor.min(end_x));
+        xs.push(cursor.min(hi));
     }
     xs
 }
@@ -2580,7 +2582,7 @@ pub(crate) fn build_placed_valve_ex(
 
     let tag_rect = text_rect(label_x, label_y, &node.tag, 20.0, true, &label_anchor);
     let label_rect = match &node.kind {
-        ValveKind::PressureSafetyAngle { .. } | ValveKind::RuptureDisc { .. } => {
+        ValveKind::PressureSafetyAngle { .. } => {
             if let Some(sp_line) = node.kind.psv_display_caption() {
                 let sp_rect = text_rect(
                     label_x,
@@ -2591,6 +2593,14 @@ pub(crate) fn build_placed_valve_ex(
                     &label_anchor,
                 );
                 union_rect(tag_rect, sp_rect)
+            } else {
+                tag_rect
+            }
+        }
+        ValveKind::RuptureDisc { .. } => {
+            if let Some(burst_line) = node.kind.rupture_disc_display_caption() {
+                let burst_rect = text_rect(cx, cy - 26.0, &burst_line, 13.0, false, "middle");
+                union_rect(tag_rect, burst_rect)
             } else {
                 tag_rect
             }

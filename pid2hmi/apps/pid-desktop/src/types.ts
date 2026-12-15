@@ -174,6 +174,7 @@ export interface AutoAssignReport {
 
 export type UnitConflictKind =
   | { kind: "unknown_or_non_canonical"; assigned: string; canonical: string | null }
+  | { kind: "ambiguous_pressure_unit"; assigned: string }
   | { kind: "registry_ambiguity"; units: string[] }
   | { kind: "registry_mismatch"; assigned: string; registry_units: string[] }
   | { kind: "missing_unit_on_accepted" };
@@ -420,7 +421,7 @@ export interface OverlayBox {
   pi_vision_height: number;
   unit: string;
   alarms: string[];
-  alarm_limits?: AlarmLimits | null;
+  alarm_limits?: (AlarmLimits & { unit?: string | null; origin?: string | null }) | null;
   is_psd: boolean;
   safety?: SafetyClassification;
 }
@@ -445,7 +446,6 @@ export interface ExperionPreviewDto {
   layout_audit: LayoutAudit;
   overlay_manifest: OverlayManifest;
   qa_report: ExportValidationReport;
-  is_golden_demo: boolean;
 }
 
 export interface PipelineProgress {

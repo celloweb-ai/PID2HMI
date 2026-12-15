@@ -20,9 +20,23 @@ const __dirname = path.dirname(__filename);
 
 const [scriptName, ...extraArgs] = process.argv.slice(2);
 
+const ALLOWED_SCRIPTS = new Set([
+  "Initialize-LocalSigning.ps1",
+  "Build-LocalSigned.ps1",
+  "Test-LocalSignatures.ps1",
+  "Remove-LocalSigning.ps1",
+]);
+
 if (!scriptName) {
   console.error(
     "[PID2HMI] Uso interno: node scripts/windows/run-ps.mjs <Script.ps1> [args...]"
+  );
+  process.exit(1);
+}
+
+if (!ALLOWED_SCRIPTS.has(scriptName)) {
+  console.error(
+    `[PID2HMI] Script PowerShell nao permitido: ${scriptName}. Permitidos: ${Array.from(ALLOWED_SCRIPTS).join(", ")}`
   );
   process.exit(1);
 }
@@ -37,7 +51,7 @@ if (process.platform !== "win32") {
   process.exit(1);
 }
 
-const scriptPath = path.resolve(__dirname, scriptName);
+const scriptPath = path.join(__dirname, scriptName);
 if (!fs.existsSync(scriptPath)) {
   console.error(`[PID2HMI] Script PowerShell nao encontrado: ${scriptPath}`);
   process.exit(1);

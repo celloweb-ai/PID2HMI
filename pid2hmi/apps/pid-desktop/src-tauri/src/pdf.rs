@@ -1315,7 +1315,7 @@ fn spans_to_words(
             rotation,
         );
         let w = (x1_mapped - x0).max(0.0);
-        let rot_norm = (span.rotation_degrees + rotation as f32).rem_euclid(360.0);
+        let rot_norm = (span.rotation_degrees - rotation as f32).rem_euclid(360.0);
         let is_rot = (rot_norm.rem_euclid(180.0) - 90.0).abs() <= 20.0;
         let going_up = (rot_norm - 90.0).abs() <= 20.0;
         let effective_h = (y_bot - y_top).max(f64::from(span.font_size).max(1.0));
@@ -2219,6 +2219,7 @@ pub fn extract_project_from_pages_with_diagnostics(
 }
 
 /// Variante com etiqueta customizada de origem de coordenadas (ex.: `pdfjs`, `windows-ocr`).
+#[cfg(test)]
 pub fn extract_project_from_pages_labeled(
     name: &str,
     pages: Vec<ExtractedPage>,
@@ -2775,6 +2776,28 @@ pub(crate) fn enrich_cad_project_from_spatial_words(
     }
     attach_nearby_pdf_units(project, 1, page_size, words, used_words, catalog);
     attach_nearby_pdf_alarms_and_safety(project, 1, page_size, words, used_words);
+    // Seed intrinsic alarms from dedicated alarm/switch CAD tags (PAHH/PALL/PSHH/etc.)
+    // and propagate across same-loop transmitters/indicators (V157-M09).
+    for inst in &mut project.instruments {
+        if inst.decision == crate::domain::ReviewDecision::Rejected {
+            continue;
+        }
+        let codes = pid_pipeline::infer_tag_alarm_codes(&inst.tag);
+        if !codes.is_empty() {
+            let mut al = pid_tags::AlarmLimits::default();
+            for code in codes {
+                match code.as_str() {
+                    "LL" => al.ll = Some(pid_tags::AlarmLimit::Configured),
+                    "L" => al.l = Some(pid_tags::AlarmLimit::Configured),
+                    "H" => al.h = Some(pid_tags::AlarmLimit::Configured),
+                    "HH" => al.hh = Some(pid_tags::AlarmLimit::Configured),
+                    _ => {}
+                }
+            }
+            merge_alarm_limits(&mut inst.alarms, Some(al));
+        }
+    }
+    propagate_same_loop_alarms(project, None);
     for inst in &mut project.instruments {
         inst.pdf_sources.retain(|s| s.method != "cad-spatial-temp");
     }
@@ -3247,12 +3270,21 @@ fn propagate_same_loop_alarms(
     if by_loop.is_empty() {
         return false;
     }
+    let touched_loops: HashSet<(Option<String>, char, String)> = eligible_indices
+        .map(|set| {
+            set.iter()
+                .filter_map(|&idx| project.instruments.get(idx))
+                .filter_map(|inst| {
+                    let (area, letters, suffix) = pid_pipeline::extract_isa_parts(&inst.tag);
+                    let var_c = letters.chars().next()?;
+                    (!suffix.is_empty()).then_some((area, var_c, suffix))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut mutated = false;
     for (idx, inst) in project.instruments.iter_mut().enumerate() {
         if inst.decision == crate::domain::ReviewDecision::Rejected {
-            continue;
-        }
-        if eligible_indices.is_some_and(|set| !set.contains(&idx)) {
             continue;
         }
         let (area, letters, suffix) = pid_pipeline::extract_isa_parts(&inst.tag);
@@ -3270,7 +3302,15 @@ fn propagate_same_loop_alarms(
         let Some(var_c) = letters.chars().next() else {
             continue;
         };
-        if let Some(loop_alarms) = by_loop.get(&(area, var_c, suffix)) {
+        let loop_key = (area, var_c, suffix);
+        if let Some(set) = eligible_indices {
+            let in_touched_loop = touched_loops.contains(&loop_key)
+                && !inst.assignment_source.eq_ignore_ascii_case("manual");
+            if !set.contains(&idx) && !in_touched_loop {
+                continue;
+            }
+        }
+        if let Some(loop_alarms) = by_loop.get(&loop_key) {
             if merge_alarm_limits(&mut inst.alarms, Some(loop_alarms.clone())) {
                 mutated = true;
             }
@@ -3356,6 +3396,9 @@ pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> 
                 }
             }
         } else {
+            if target.instruments.len() >= MAX_CANDIDATES {
+                continue;
+            }
             let new_idx = target.instruments.len();
             index_by_key.insert(key, new_idx);
             target.instruments.push(inst);

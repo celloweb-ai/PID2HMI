@@ -27,7 +27,7 @@
 | Revisão → Sincronização de modelo | `pid-desktop/src/components/ReviewStep.tsx`, `pid-desktop/src-tauri/src/{lib,export}.rs` |
 | Layout → Colisões → SVG 4K | `pid_pipeline/src/{stage3_layout,stage4_collision,stage5_svg}.rs` |
 | Rasterização PNG/JPG → ZIP + Manifesto | `pid_pipeline/src/stage6_export.rs`, `pid-desktop/src-tauri/src/{export,lib}.rs`, `pid-cli/src/main.rs` |
-| Segurança VLM e redação de erros | `pid_pipeline/src/stage2_extract.rs`, `pid-desktop/src-tauri/src/lib.rs`, `ExportStep.tsx` |
+| Segurança VLM e redação de erros | `pid_pipeline/src/stage2_extract.rs`, `pid-desktop/src-tauri/src/lib.rs`, `ImportStep.tsx` |
 | UI, documentação, templates e neutralidade | `pid-desktop/src/`, `templates/`, `README.md`, `docs/MANUAL_DE_UTILIZACAO.md` |
 
 ---

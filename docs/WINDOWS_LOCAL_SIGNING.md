@@ -72,6 +72,9 @@ Para passar argumentos específicos aos scripts PowerShell via `npm`, utilize `-
 # Preparação com consentimento explícito em ambiente não interativo
 npm --prefix pid2hmi/apps/pid-desktop run windows:signing:init -- -TrustCurrentUser
 
+# Preparação apenas do certificado (sem instalar confiança em CurrentUser\Root ainda)
+npm --prefix pid2hmi/apps/pid-desktop run windows:signing:init -- -NoTrustPrompt
+
 # Build somente NSIS (sem MSI) com timestamp RFC3161 opt-in
 npm --prefix pid2hmi/apps/pid-desktop run windows:build:signed-local -- -Bundles nsis -TimestampUrl http://timestamp.digicert.com
 
@@ -97,7 +100,7 @@ Script: [`scripts/windows/Initialize-LocalSigning.ps1`](../scripts/windows/Initi
 4. **Confiança local como etapa separada:**
    - Exibe o `Subject` e o `Thumbprint` exatos, explica que a confiança é limitada ao usuário atual e que não remove avisos em terceiros.
    - Em modo interativo, solicita confirmação explícita `[s/N]` antes de importar em `Cert:\CurrentUser\Root`.
-   - Em modo não interativo (CI/piped stdin), **jamais consente automaticamente**: falha orientando o uso explícito de `-TrustCurrentUser`.
+   - Em modo não interativo (CI/piped stdin), **jamais consente automaticamente**: falha com código `2` orientando o uso explícito de `-TrustCurrentUser` (ou `-NoTrustPrompt` para criar apenas o certificado pessoal sem instalar confiança).
    - O script `npm run windows:signing:init` **nunca** passa `-TrustCurrentUser` automaticamente.
 
 ### Por que `Cert:\CurrentUser\Root` e não `TrustedPublisher` ou `LocalMachine\Root`?
@@ -115,11 +118,11 @@ Script: [`scripts/windows/Build-LocalSigned.ps1`](../scripts/windows/Build-Local
 2. Verifica se a confiança local está instalada em `CurrentUser\Root`. **Se não estiver, não instala automaticamente** — encerra com erro orientativo indicando `windows:signing:init`.
 3. Localiza `signtool.exe` dinamicamente.
 4. Gera um arquivo JSON temporário de configuração adicional do Tauri v2 em `%LOCALAPPDATA%\PID2HMI\LocalSigning\tmp\` (removido no bloco `finally`), usando `bundle.windows.signCommand` em notação de objeto `{ cmd, args }` — **sem alterar `pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json` versionado**.
-5. Executa `npx tauri build --config <temp.json> --bundles <alvos>`, preservando a ordem correta via integração nativa do Tauri v2:
+5. Invoca diretamente `node.exe` sobre `@tauri-apps/cli/tauri.js` com `--config <temp.json> --bundles <alvos>` (sem passar por `cmd.exe`/`npx.cmd`, preservando caminhos com espaços/Unicode), respeitando a ordem correta:
    - compilação do executável principal;
-   - assinatura do executável interno **antes** do empacotamento;
-   - criação e assinatura dos instaladores NSIS (`.exe`) e WiX (`.msi`);
-   - empacotamento do ZIP portátil (`pid2hmi/apps/pid-desktop/dist-local-signed/PID2HMI_<versão>_x64-portable.zip`) contendo o executável **já assinado** (sem modificar nem re-assinar após assinado);
+   - assinatura do executável interno **antes** do empacotamento (quando `-Bundles none` / `--no-bundle` é usado, o script assina explicitamente o executável com `signtool.exe` antes de gerar o ZIP);
+   - criação e assinatura dos instaladores NSIS (`.exe`) e WiX (`.msi`) selecionados, copiando somente os instaladores da versão atual para `dist-local-signed/`;
+   - empacotamento do ZIP portátil (`pid2hmi/apps/pid-desktop/dist-local-signed/PID2HMI_<versão>_x64-portable.zip`) contendo o executável **já assinado**, `LICENSE.txt` e `THIRD-PARTY-NOTICES.txt`;
    - validação pós-build via `Test-LocalSignatures.ps1`.
 6. Em qualquer erro de `signtool` ou build, retorna código de saída não zero sem fallback silencioso para build não assinado.
 
@@ -140,10 +143,10 @@ Valida cada artefato esperado conforme os alvos do build:
 - Executável interno extraído temporariamente do ZIP portátil (`dist-local-signed/*-portable.zip -> PID2HMI.exe`; o contêiner `.zip` não requer assinatura Authenticode).
 
 Critérios verificados (nunca apenas presença de bloco de assinatura):
-- `Get-AuthenticodeSignature` com `Status == Valid`;
-- `signtool.exe verify /pa /v` com código de saída `0`;
+- `Get-AuthenticodeSignature -LiteralPath` com `Status == Valid`;
+- `signtool.exe verify /pa /v` com código de saída `0` (quando `signtool.exe` está disponível; caso contrário emite aviso explícito e valida via `Get-AuthenticodeSignature`);
 - Thumbprint do signatário **exatamente igual** ao certificado configurado;
-- Período de validade do certificado signatário;
+- Período de validade do certificado signatário (honrando assinaturas válidas com carimbo de tempo RFC 3161 mesmo após a expiração do certificado);
 - Distinção clara entre `MissingFile`, `Skipped`, `Unsigned`, `WrongSigner`, `Untrusted`, `ExpiredCertificate`, `InvalidSignature` e `Valid`.
 
 ---
@@ -157,7 +160,7 @@ Critérios verificados (nunca apenas presença de bloco de assinatura):
   ```powershell
   npm --prefix pid2hmi/apps/pid-desktop run windows:signing:init -- -Renew
   ```
-- Ao renovar com `-Renew`, a entrada raiz antiga em `Cert:\CurrentUser\Root` é removida automaticamente (evitando acúmulo silencioso de raízes antigas) e o novo thumbprint exige novo consentimento explícito.
+- Ao renovar com `-Renew`, o novo certificado é criado, exportado e validado rigorosamente **antes** da limpeza; somente após sucesso o certificado substituído e sua confiança antiga em `Cert:\CurrentUser\Root` (e `Cert:\CurrentUser\My`) são removidos automaticamente, e o novo thumbprint exige novo consentimento explícito.
 
 ### Remoção (`Remove-LocalSigning.ps1`)
 - Remove **somente** o thumbprint exato registrado em `metadata.json`, jamais fazendo correspondência ampla por nome (`Subject`) e jamais tocando em `Cert:\LocalMachine`.

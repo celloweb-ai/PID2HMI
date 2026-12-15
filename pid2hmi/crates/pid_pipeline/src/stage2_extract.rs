@@ -617,7 +617,7 @@ async fn read_response_capped(
     api_key: &str,
 ) -> Result<Vec<u8>, ExtractError> {
     if let Some(len) = resp.content_length() {
-        if len as usize > max_bytes {
+        if len > max_bytes as u64 {
             return Err(ExtractError::InvalidJson(format!(
                 "VLM response exceeds maximum allowed size ({max_bytes} bytes)"
             )));
@@ -890,6 +890,167 @@ fn norm_endpoint(s: &str) -> String {
     normalize_tag_canonical(s)
 }
 
+/// Extracts any shutdown/safety-interlock function claimed by a VLM tile (confirmed or suggested)
+/// so overlapping-tile conflicts can be detected across both legacy `is_psd` and structured `safety`.
+fn safety_shutdown_claim(
+    safety: &Option<SafetyClassification>,
+    is_psd: bool,
+) -> Option<SafetyFunction> {
+    if let Some(sc) = safety {
+        for f in [
+            SafetyFunction::Esd,
+            SafetyFunction::Psd,
+            SafetyFunction::Fgs,
+        ] {
+            if sc.functions.contains(&f) || sc.suggested_function == Some(f) {
+                return Some(f);
+            }
+        }
+    }
+    if is_psd {
+        Some(SafetyFunction::Psd)
+    } else {
+        None
+    }
+}
+
+/// SEG-P01: VLM extraction NEVER self-confirms PSD/ESD/FGS. Any `SafetyConfirmation::Confirmed`
+/// or raw `is_psd = true` coming from VLM JSON is downgraded to `SuggestedPending` with
+/// `HeuristicSuggestionPending` provenance and `is_psd = false`.
+/// Returns the claimed shutdown function (if any) for tile-conflict auditing.
+fn sanitize_vlm_safety(
+    safety: &mut Option<SafetyClassification>,
+    is_psd: &mut bool,
+) -> Option<SafetyFunction> {
+    let claim = safety_shutdown_claim(safety, *is_psd);
+    *is_psd = false;
+    if let Some(sc) = safety {
+        let has_confirmed_shutdown =
+            sc.confirmation == crate::ir::SafetyConfirmation::Confirmed && claim.is_some();
+        if has_confirmed_shutdown {
+            let fn_kind = claim.unwrap_or(SafetyFunction::Psd);
+            let note = sc.note.clone().or_else(|| {
+                Some("Sugestão VLM pendente (requer confirmação humana — SEG-P01)".to_string())
+            });
+            *sc = SafetyClassification::suggested(fn_kind, note);
+        } else if sc.confirmation == crate::ir::SafetyConfirmation::Confirmed {
+            sc.confirmation = crate::ir::SafetyConfirmation::SuggestedPending;
+            sc.provenance = crate::ir::SafetyProvenance::HeuristicSuggestionPending;
+        }
+    } else if let Some(fn_kind) = claim {
+        *safety = Some(SafetyClassification::suggested(
+            fn_kind,
+            Some("Sugestão VLM pendente (is_psd bruto — requer confirmação humana)".to_string()),
+        ));
+    }
+    claim
+}
+
+/// Merges two `ValveKind` values from overlapping VLM tiles by backfilling empty sub-fields when
+/// variants match. Returns `true` ONLY when variants differ or two non-empty sub-fields disagree.
+fn merge_valve_kind(existing: &mut crate::ir::ValveKind, incoming: &crate::ir::ValveKind) -> bool {
+    fn backfill_str(dst: &mut String, src: &str) -> bool {
+        if dst.trim().is_empty() && !src.trim().is_empty() {
+            *dst = src.to_string();
+            false
+        } else {
+            !dst.trim().is_empty()
+                && !src.trim().is_empty()
+                && !dst.trim().eq_ignore_ascii_case(src.trim())
+        }
+    }
+    fn backfill_opt<T: Clone + PartialEq>(dst: &mut Option<T>, src: &Option<T>) -> bool {
+        match (dst.as_ref(), src.as_ref()) {
+            (None, Some(v)) => {
+                *dst = Some(v.clone());
+                false
+            }
+            (Some(a), Some(b)) => a != b,
+            _ => false,
+        }
+    }
+
+    match (existing, incoming) {
+        (
+            crate::ir::ValveKind::ShutdownActuated {
+                fail_mode: ef,
+                size: es,
+                solenoid_tag: esol,
+            },
+            crate::ir::ValveKind::ShutdownActuated {
+                fail_mode: nf,
+                size: ns,
+                solenoid_tag: nsol,
+            },
+        ) => backfill_str(ef, nf) | backfill_str(es, ns) | backfill_opt(esol, nsol),
+        (
+            crate::ir::ValveKind::ControlModulating {
+                fail_mode: ef,
+                size: es,
+            },
+            crate::ir::ValveKind::ControlModulating {
+                fail_mode: nf,
+                size: ns,
+            },
+        )
+        | (
+            crate::ir::ValveKind::MotorOperated {
+                fail_mode: ef,
+                size: es,
+            },
+            crate::ir::ValveKind::MotorOperated {
+                fail_mode: nf,
+                size: ns,
+            },
+        )
+        | (
+            crate::ir::ValveKind::SolenoidTwoWay {
+                fail_mode: ef,
+                size: es,
+            },
+            crate::ir::ValveKind::SolenoidTwoWay {
+                fail_mode: nf,
+                size: ns,
+            },
+        )
+        | (
+            crate::ir::ValveKind::SolenoidThreeWay {
+                fail_mode: ef,
+                size: es,
+            },
+            crate::ir::ValveKind::SolenoidThreeWay {
+                fail_mode: nf,
+                size: ns,
+            },
+        ) => backfill_str(ef, nf) | backfill_str(es, ns),
+        (
+            crate::ir::ValveKind::PressureSafetyAngle {
+                setpoint: esp,
+                setting: eset,
+                note: enote,
+            },
+            crate::ir::ValveKind::PressureSafetyAngle {
+                setpoint: nsp,
+                setting: nset,
+                note: nnote,
+            },
+        ) => backfill_str(esp, nsp) | backfill_opt(eset, nset) | backfill_opt(enote, nnote),
+        (
+            crate::ir::ValveKind::RuptureDisc {
+                burst_pressure: ebp,
+                burst_setting: ebs,
+            },
+            crate::ir::ValveKind::RuptureDisc {
+                burst_pressure: nbp,
+                burst_setting: nbs,
+            },
+        ) => backfill_str(ebp, nbp) | backfill_opt(ebs, nbs),
+        (crate::ir::ValveKind::ManualIsolation, crate::ir::ValveKind::ManualIsolation)
+        | (crate::ir::ValveKind::CheckNonReturn, crate::ir::ValveKind::CheckNonReturn) => false,
+        _ => true,
+    }
+}
+
 /// Reconciles partial `HmiModel` outputs from overlapping tiles:
 /// 1. Sorts tiles deterministically by `TileKind::ALL` order (with deterministic tie-breaking).
 /// 2. Deduplicates entities by canonical normalized key, detecting and recording attribute conflicts.
@@ -1036,6 +1197,7 @@ pub fn reconcile_and_validate_models(
             if nav.tag.is_empty() {
                 continue;
             }
+            let incoming_claim = sanitize_vlm_safety(&mut nav.safety, &mut nav.is_psd);
             if let Some(&idx) = nav_map.get(&nav.tag) {
                 audit.deduplicated_entities += 1;
                 let existing = &mut merged.nav_packages[idx];
@@ -1058,20 +1220,23 @@ pub fn reconcile_and_validate_models(
                         existing.status_chips.push(chip);
                     }
                 }
-                if existing.is_psd != nav.is_psd {
+                let existing_claim = safety_shutdown_claim(&existing.safety, existing.is_psd);
+                if existing_claim != incoming_claim {
                     let msg = format!(
-                        "CONFLICT[{}]: nav_package.is_psd {} vs {} ({})",
+                        "CONFLICT[{}]: nav_package.safety {:?} vs {:?} ({})",
                         nav.tag,
-                        existing.is_psd,
-                        nav.is_psd,
+                        existing_claim,
+                        incoming_claim,
                         tile_kind.name()
                     );
                     audit.entity_conflicts.push(msg.clone());
                     audit.topology_warnings.push(msg.clone());
-                    // Never confirm PSD silently when tiles disagree — downgrade to pending review.
+                    // Never confirm PSD/ESD silently when tiles disagree — downgrade to pending review.
                     existing.is_psd = false;
                     existing.safety = Some(SafetyClassification::suggested(
-                        SafetyFunction::Psd,
+                        existing_claim
+                            .or(incoming_claim)
+                            .unwrap_or(SafetyFunction::Psd),
                         Some(msg),
                     ));
                 }
@@ -1086,6 +1251,8 @@ pub fn reconcile_and_validate_models(
             if v.tag.is_empty() {
                 continue;
             }
+            let mut dummy_psd = false;
+            let incoming_claim = sanitize_vlm_safety(&mut v.safety, &mut dummy_psd);
             if let Some(&idx) = valve_map.get(&v.tag) {
                 audit.deduplicated_entities += 1;
                 let existing = &mut merged.valves[idx];
@@ -1098,92 +1265,30 @@ pub fn reconcile_and_validate_models(
                 if existing.spec_break.is_none() && v.spec_break.is_some() {
                     existing.spec_break = v.spec_break.clone();
                 }
-                if existing.safety.is_none() && v.safety.is_some() {
+                let existing_claim = safety_shutdown_claim(&existing.safety, false);
+                if existing_claim != incoming_claim {
+                    let msg = format!(
+                        "CONFLICT[{}]: valve.safety {:?} vs {:?} ({})",
+                        v.tag,
+                        existing_claim,
+                        incoming_claim,
+                        tile_kind.name()
+                    );
+                    audit.entity_conflicts.push(msg.clone());
+                    audit.topology_warnings.push(msg.clone());
+                    existing.safety = Some(SafetyClassification::suggested(
+                        existing_claim
+                            .or(incoming_claim)
+                            .unwrap_or(SafetyFunction::Psd),
+                        Some(msg),
+                    ));
+                } else if existing.safety.is_none() && v.safety.is_some() {
                     existing.safety = v.safety.clone();
                 }
-                // Backfill missing sub-fields when both tiles agree on the valve variant
-                match (&mut existing.kind, &v.kind) {
-                    (
-                        crate::ir::ValveKind::ShutdownActuated {
-                            fail_mode: ef,
-                            size: es,
-                            solenoid_tag: esol,
-                        },
-                        crate::ir::ValveKind::ShutdownActuated {
-                            fail_mode: nf,
-                            size: ns,
-                            solenoid_tag: nsol,
-                        },
-                    ) => {
-                        if ef.is_empty() && !nf.is_empty() {
-                            *ef = nf.clone();
-                        }
-                        if es.is_empty() && !ns.is_empty() {
-                            *es = ns.clone();
-                        }
-                        if esol.is_none() && nsol.is_some() {
-                            *esol = nsol.clone();
-                        }
-                    }
-                    (
-                        crate::ir::ValveKind::ControlModulating {
-                            fail_mode: ef,
-                            size: es,
-                        },
-                        crate::ir::ValveKind::ControlModulating {
-                            fail_mode: nf,
-                            size: ns,
-                        },
-                    ) => {
-                        if ef.is_empty() && !nf.is_empty() {
-                            *ef = nf.clone();
-                        }
-                        if es.is_empty() && !ns.is_empty() {
-                            *es = ns.clone();
-                        }
-                    }
-                    (
-                        crate::ir::ValveKind::PressureSafetyAngle {
-                            setpoint: esp,
-                            setting: eset,
-                            note: enote,
-                        },
-                        crate::ir::ValveKind::PressureSafetyAngle {
-                            setpoint: nsp,
-                            setting: nset,
-                            note: nnote,
-                        },
-                    ) => {
-                        if esp.is_empty() && !nsp.is_empty() {
-                            *esp = nsp.clone();
-                        }
-                        if eset.is_none() && nset.is_some() {
-                            *eset = nset.clone();
-                        }
-                        if enote.is_none() && nnote.is_some() {
-                            *enote = nnote.clone();
-                        }
-                    }
-                    (
-                        crate::ir::ValveKind::RuptureDisc {
-                            burst_pressure: ebp,
-                            burst_setting: ebs,
-                        },
-                        crate::ir::ValveKind::RuptureDisc {
-                            burst_pressure: nbp,
-                            burst_setting: nbs,
-                        },
-                    ) => {
-                        if ebp.is_empty() && !nbp.is_empty() {
-                            *ebp = nbp.clone();
-                        }
-                        if ebs.is_none() && nbs.is_some() {
-                            *ebs = nbs.clone();
-                        }
-                    }
-                    _ => {}
-                }
-                if existing.kind != v.kind {
+                // Backfill missing sub-fields when both tiles agree on the valve variant,
+                // and only report a conflict when variants differ or two non-empty sub-fields disagree.
+                let kind_conflict = merge_valve_kind(&mut existing.kind, &v.kind);
+                if kind_conflict {
                     let msg = format!(
                         "CONFLICT[{}]: valve.kind '{:?}' vs '{:?}' ({})",
                         v.tag,
@@ -1219,6 +1324,7 @@ pub fn reconcile_and_validate_models(
             if let Some(cv) = &mut inst.controls_valve {
                 *cv = normalize_tag_canonical(cv);
             }
+            let incoming_claim = sanitize_vlm_safety(&mut inst.safety, &mut inst.is_psd);
             if let Some(&idx) = inst_map.get(&inst.tag) {
                 audit.deduplicated_entities += 1;
                 let existing = &mut merged.instruments[idx];
@@ -1235,9 +1341,6 @@ pub fn reconcile_and_validate_models(
                 }
                 if existing.alarm_limits.is_none() && inst.alarm_limits.is_some() {
                     existing.alarm_limits = inst.alarm_limits.clone();
-                }
-                if existing.safety.is_none() && inst.safety.is_some() {
-                    existing.safety = inst.safety.clone();
                 }
                 if matches!(existing.attached_to, crate::ir::AttachmentRef::Unassigned)
                     && !matches!(inst.attached_to, crate::ir::AttachmentRef::Unassigned)
@@ -1283,22 +1386,27 @@ pub fn reconcile_and_validate_models(
                     }
                 }
 
-                // Safety PSD flag: NEVER silently confirm PSD on tile disagreement — downgrade to SuggestedPending
-                if existing.is_psd != inst.is_psd {
+                // Safety classification: NEVER silently confirm PSD/ESD from VLM or on tile disagreement.
+                let existing_claim = safety_shutdown_claim(&existing.safety, existing.is_psd);
+                if existing_claim != incoming_claim {
                     let msg = format!(
-                        "CONFLICT[{}]: instrument.is_psd {} vs {} ({})",
+                        "CONFLICT[{}]: instrument.safety {:?} vs {:?} ({})",
                         inst.tag,
-                        existing.is_psd,
-                        inst.is_psd,
+                        existing_claim,
+                        incoming_claim,
                         tile_kind.name()
                     );
                     audit.entity_conflicts.push(msg.clone());
                     audit.topology_warnings.push(msg.clone());
                     existing.is_psd = false;
                     existing.safety = Some(SafetyClassification::suggested(
-                        SafetyFunction::Psd,
+                        existing_claim
+                            .or(incoming_claim)
+                            .unwrap_or(SafetyFunction::Psd),
                         Some(msg),
                     ));
+                } else if existing.safety.is_none() && inst.safety.is_some() {
+                    existing.safety = inst.safety.clone();
                 }
 
                 // Controlled valve: backfill or record conflict
@@ -1430,6 +1538,8 @@ pub fn reconcile_and_validate_models(
             if sig.from_tag.is_empty() || sig.to_tag.is_empty() {
                 continue;
             }
+            // SEG-P01: VLM extraction cannot self-confirm PSD signals; derive strictly from confirmed endpoints.
+            sig.is_psd = false;
             if sig_seen.insert((sig.from_tag.clone(), sig.to_tag.clone())) {
                 merged.control_signals.push(sig);
             } else {

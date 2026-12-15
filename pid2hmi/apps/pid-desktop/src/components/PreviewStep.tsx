@@ -126,6 +126,15 @@ export function PreviewStep({
   selectedIndexRef.current = selectedIndex;
   const sourceRevisionRef = useRef(snapshot.source_revision);
   sourceRevisionRef.current = snapshot.source_revision;
+  const unmountedRef = useRef(false);
+  const inFlightAugmentRevRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   // Normalize viewMode when source document disappears
   useEffect(() => {
@@ -271,15 +280,21 @@ export function PreviewStep({
 
     return () => {
       cancelled = true;
-      void loadingTask.destroy();
+      void loadingTask.destroy().catch(() => {});
     };
   }, [sourcePreview]);
 
   // Render active PDF page onto HiDPI canvas
   useEffect(() => {
-    if (sourcePreview.kind !== "pdf_document" || viewMode === "experion4k") return;
+    if (sourcePreview.kind !== "pdf_document" || viewMode === "experion4k") {
+      setPdfRendering(false);
+      return;
+    }
     const canvas = pdfCanvasRef.current;
-    if (!pdfDoc || !canvas) return;
+    if (!pdfDoc || !canvas) {
+      setPdfRendering(false);
+      return;
+    }
 
     let cancelled = false;
     let renderTask: pdfjsLib.RenderTask | null = null;
@@ -377,7 +392,9 @@ export function PreviewStep({
       const activeDoc = docOverride ?? pdfDoc;
       if (!activeDoc || !isTauriRuntime()) return;
       const rev = expectedRev ?? sourceRevisionRef.current;
-      const isCancelled = () => Boolean(shouldCancel?.()) || sourceRevisionRef.current !== rev;
+      const isCancelled = () =>
+        unmountedRef.current || Boolean(shouldCancel?.()) || sourceRevisionRef.current !== rev;
+      if (isCancelled()) return;
       setOcrBusy(true);
       setOcrProgress(tr(lang, "Preparando tiles HD para OCR…", "Preparing HD tiles for OCR…"));
       try {
@@ -451,12 +468,14 @@ export function PreviewStep({
         }
       } catch (err) {
         const msg = String(err);
-        if (!silentIfZero && !msg.includes("stale_source_revision")) {
+        if (!unmountedRef.current && !silentIfZero && !msg.includes("stale_source_revision")) {
           onNotify("error", msg);
         }
       } finally {
-        setOcrBusy(false);
-        setOcrProgress(null);
+        if (!unmountedRef.current) {
+          setOcrBusy(false);
+          setOcrProgress(null);
+        }
       }
     },
     [pdfDoc, pdfPage, lang, snapshot.project.instruments.length, onSnapshotUpdated, onNotify]
@@ -492,76 +511,89 @@ export function PreviewStep({
       sourcePreview.kind !== "pdf_document" ||
       !pdfDoc ||
       !isTauriRuntime() ||
-      augmentedRevisionsRef.current.has(rev)
+      augmentedRevisionsRef.current.has(rev) ||
+      inFlightAugmentRevRef.current === rev
     ) {
       return;
     }
-    augmentedRevisionsRef.current.add(rev);
+    inFlightAugmentRevRef.current = rev;
     let cancelled = false;
-    const isStale = () => cancelled || sourceRevisionRef.current !== rev;
+    const isStale = () => cancelled || unmountedRef.current || sourceRevisionRef.current !== rev;
 
     void (async () => {
-      let totalTagsAfterVector = autoAugmentCtxRef.current.snapshot.project.instruments.length;
       try {
-        const extracted = await extractPdfJsPages(pdfDoc, 30, isStale);
-        if (isStale()) return;
-        if (extracted.truncatedPages > 0) {
-          const { lang: curLang, onNotify: emitNotice } = autoAugmentCtxRef.current;
-          emitNotice(
-            "info",
-            tr(
-              curLang,
-              `PDF com ${extracted.totalPages} páginas: extração automática limitada às primeiras ${extracted.pages.length} páginas.`,
-              `PDF has ${extracted.totalPages} pages: automatic extraction limited to the first ${extracted.pages.length} pages.`
-            )
-          );
-        }
-        const wordCount = extracted.pages.reduce((acc, p) => acc + p.words.length, 0);
-        if (wordCount > 0) {
-          const res = await api.augmentPdfFromWords(extracted.pages, "PDF.js", rev);
+        let totalTagsAfterVector = autoAugmentCtxRef.current.snapshot.project.instruments.length;
+        try {
+          const extracted = await extractPdfJsPages(pdfDoc, 30, isStale);
           if (isStale()) return;
-          totalTagsAfterVector = res.total_tags;
-          if (res.added_tags > 0) {
-            const { lang: curLang, onSnapshotUpdated: emitSnapshot } = autoAugmentCtxRef.current;
-            emitSnapshot(res.snapshot, {
-              kind: "success",
-              text: tr(
+          if (extracted.truncatedPages > 0) {
+            const { lang: curLang, onNotify: emitNotice } = autoAugmentCtxRef.current;
+            emitNotice(
+              "info",
+              tr(
                 curLang,
-                `Camada vetorial PDF.js: +${res.added_tags} tag(s) recuperado(s) (${res.total_tags} no total).`,
-                `PDF.js vector layer: +${res.added_tags} tag(s) recovered (${res.total_tags} total).`
-              ),
-            });
+                `PDF com ${extracted.totalPages} páginas: extração automática limitada às primeiras ${extracted.pages.length} páginas.`,
+                `PDF has ${extracted.totalPages} pages: automatic extraction limited to the first ${extracted.pages.length} pages.`
+              )
+            );
           }
+          const wordCount = extracted.pages.reduce((acc, p) => acc + p.words.length, 0);
+          if (wordCount > 0) {
+            const res = await api.augmentPdfFromWords(extracted.pages, "PDF.js", rev);
+            if (isStale()) return;
+            totalTagsAfterVector = res.total_tags;
+            if (res.added_tags > 0) {
+              const { lang: curLang, onSnapshotUpdated: emitSnapshot } = autoAugmentCtxRef.current;
+              emitSnapshot(res.snapshot, {
+                kind: "success",
+                text: tr(
+                  curLang,
+                  `Camada vetorial PDF.js: +${res.added_tags} tag(s) recuperado(s) (${res.total_tags} no total).`,
+                  `PDF.js vector layer: +${res.added_tags} tag(s) recovered (${res.total_tags} total).`
+                ),
+              });
+            }
+          }
+        } catch {
+          // Proceed to OCR evaluation even if PDF.js extraction fails
         }
-      } catch {
-        // Proceed to OCR evaluation even if PDF.js extraction fails
-      }
 
-      if (isStale()) return;
-      const {
-        snapshot: curSnapshot,
-        hasPdfDiagWarning: curHasWarn,
-        pdfDiag: curDiag,
-        runTiledOcr: runOcr,
-      } = autoAugmentCtxRef.current;
-      const needsAutoOcr = curSnapshot.ocr_enabled && (curHasWarn || totalTagsAfterVector < 5);
-      if (needsAutoOcr) {
-        const diagPages = [
-          ...(curDiag?.hybrid_outlined_pages ?? []),
-          ...(curDiag?.outlined_pages ?? []),
-          ...(curDiag?.scanned_pages ?? []),
-        ];
-        const uniquePages = Array.from(new Set(diagPages)).slice(0, 3);
-        const targetPages =
-          uniquePages.length > 0
-            ? uniquePages
-            : Array.from({ length: Math.min(2, pdfDoc.numPages) }, (_, i) => i + 1);
-        await runOcr(pdfDoc, targetPages, true, isStale, rev);
+        if (isStale()) return;
+        const {
+          snapshot: curSnapshot,
+          hasPdfDiagWarning: curHasWarn,
+          pdfDiag: curDiag,
+          runTiledOcr: runOcr,
+        } = autoAugmentCtxRef.current;
+        const needsAutoOcr = curSnapshot.ocr_enabled && (curHasWarn || totalTagsAfterVector < 5);
+        if (needsAutoOcr) {
+          const diagPages = [
+            ...(curDiag?.hybrid_outlined_pages ?? []),
+            ...(curDiag?.outlined_pages ?? []),
+            ...(curDiag?.scanned_pages ?? []),
+          ];
+          const uniquePages = Array.from(new Set(diagPages)).slice(0, 3);
+          const targetPages =
+            uniquePages.length > 0
+              ? uniquePages
+              : Array.from({ length: Math.min(2, pdfDoc.numPages) }, (_, i) => i + 1);
+          await runOcr(pdfDoc, targetPages, true, isStale, rev);
+        }
+        if (!isStale()) {
+          augmentedRevisionsRef.current.add(rev);
+        }
+      } finally {
+        if (inFlightAugmentRevRef.current === rev) {
+          inFlightAugmentRevRef.current = null;
+        }
       }
     })();
 
     return () => {
       cancelled = true;
+      if (inFlightAugmentRevRef.current === rev) {
+        inFlightAugmentRevRef.current = null;
+      }
     };
   }, [sourcePreview.kind, pdfDoc, snapshot.source_revision, augmentedRevisionsRef]);
 
@@ -635,6 +667,13 @@ export function PreviewStep({
   const residualOverlaps = experionPreview?.layout_audit.residual_overlaps ?? [];
   const hasOverlaps = residualOverlaps.length > 0;
 
+  const csvEscape = (value: string) => {
+    if (/[",\r\n]/.test(value)) {
+      return `"${value.replace(/"/g, '""')}"`;
+    }
+    return value;
+  };
+
   const copyOverlayMap = (format: "csv" | "json") => {
     if (!experionPreview) return;
     const manifest = experionPreview.overlay_manifest;
@@ -645,28 +684,40 @@ export function PreviewStep({
             "tag,kind,unit,pi_vision_x,pi_vision_y,pi_vision_width,pi_vision_height,alarms",
             ...manifest.overlays.map((ov) =>
               [
-                ov.tag,
-                ov.kind,
-                ov.unit,
+                csvEscape(ov.tag),
+                csvEscape(ov.kind),
+                csvEscape(ov.unit),
                 ov.pi_vision_x.toFixed(1),
                 ov.pi_vision_y.toFixed(1),
                 ov.pi_vision_width.toFixed(1),
                 ov.pi_vision_height.toFixed(1),
-                `"${ov.alarms.join(" ")}"`,
+                csvEscape(ov.alarms.join(" ")),
               ].join(",")
             ),
           ].join("\n");
     if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(payload).then(() => {
-        onNotify(
-          "success",
-          tr(
-            lang,
-            `Mapa de coordenadas PI Vision copiado (${format.toUpperCase()}).`,
-            `PI Vision overlay coordinates copied (${format.toUpperCase()}).`
-          )
-        );
-      });
+      void navigator.clipboard
+        .writeText(payload)
+        .then(() => {
+          onNotify(
+            "success",
+            tr(
+              lang,
+              `Mapa de coordenadas PI Vision copiado (${format.toUpperCase()}).`,
+              `PI Vision overlay coordinates copied (${format.toUpperCase()}).`
+            )
+          );
+        })
+        .catch(() => {
+          onNotify(
+            "error",
+            tr(
+              lang,
+              "Não foi possível copiar para a área de transferência.",
+              "Could not copy to the clipboard."
+            )
+          );
+        });
     }
   };
 
@@ -1065,37 +1116,6 @@ export function PreviewStep({
         </div>
       </div>
 
-      {/* Demo Banner in Experion 4K Mode */}
-      {isExperionMode && experionPreview?.is_golden_demo && !snapshot.has_experion_model && (
-        <div
-          style={{
-            backgroundColor: "var(--hmi-teal-soft)",
-            borderBottom: "1px solid var(--hmi-divider)",
-          }}
-          className="flex items-center justify-between gap-3 px-4 py-1.5 text-xs"
-        >
-          <div className="flex items-center gap-2">
-            <Sparkles style={{ color: "var(--hmi-warning)" }} className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              {tr(
-                lang,
-                "Exibindo demonstração de referência Honeywell Experion PKS (P-101A). Importe seu próprio P&ID para gerar sua tela.",
-                "Showing Honeywell Experion PKS reference demonstration (P-101A). Import your own P&ID to generate your screen."
-              )}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate("import")}
-            title={tr(lang, "Ir para a Etapa 1 para importar seu próprio P&ID", "Go to Step 1 to import your own P&ID")}
-            style={{ color: "var(--hmi-teal)" }}
-            className="shrink-0 font-bold hover:underline"
-          >
-            {tr(lang, "Importar P&ID", "Import P&ID")}
-          </button>
-        </div>
-      )}
-
       {/* Expandable PI Vision Empty Box Coordinates Drawer */}
       {isExperionMode && showOverlayTable && experionPreview && (
         <div
@@ -1164,7 +1184,15 @@ export function PreviewStep({
                   >
                     <td className="px-2.5 py-1 font-semibold">{ov.tag}</td>
                     <td style={{ color: "var(--hmi-muted)" }} className="px-2 py-1">
-                      {ov.kind}
+                      {ov.kind === "instrument_value"
+                        ? tr(lang, "Valor de instrumento", "Instrument value")
+                        : ov.kind === "valve_status_chip"
+                          ? tr(lang, "Status de válvula", "Valve status")
+                          : ov.kind === "valve_position_chip"
+                            ? tr(lang, "Posição de válvula", "Valve position")
+                            : ov.kind === "package_status_chip"
+                              ? tr(lang, "Status de pacote", "Package status")
+                              : ov.kind}
                     </td>
                     <td style={{ color: "var(--hmi-teal)" }} className="px-2 py-1">
                       {ov.unit || "—"}

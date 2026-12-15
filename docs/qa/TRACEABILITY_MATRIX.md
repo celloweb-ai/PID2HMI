@@ -45,7 +45,7 @@
 | **R-01** | Lacuna externa | Ausência de instância real do **AVEVA PI Vision** no ambiente Linux de QA (Fase 13: `PIV-01..PIV-06`) | Marcado `não executado`; protocolo executável documentado em `docs/qa/TEST_PLAN.md` |
 | **R-02** | Lacuna externa | Ausência de P&ID real autorizado (`M10`) e de conjunto de telas de referência visual aprovadas por cliente (`VIS-07`) | Marcado `não executado`; não utilizar saídas atuais como única referência de processo |
 | **R-03** | Risco técnico | Em desenhos extremamente densos (>15 instrumentos + múltiplos sinais cruzados), `stage4_collision` ainda pode reportar colisões residuais entre segmentos de sinal e cartões (ex.: `M05` com 1 colisão residual de sinal) | Mitigado pela divulgação obrigatória da contagem de colisões residuais na prévia e na exportação (`B5`), sem suprimir o alerta |
-| **R-04** | Risco arquitetural | Crates `pid-pdf`, `pid-geom`, `pid-symbols`, `pid-assoc` e `pid-graph` existem no workspace com testes próprios, porém sem consumo direto pelo binário `pid-desktop` | Preservados sem remoção (Regra 5) por manterem potencial de recuperação de grafo vetorial offline (`pid-graph`); registrados em `docs/qa/KNOWN_LIMITATIONS.md` |
+| **R-04** | Risco arquitetural | *(Histórico `v0.8.0` — encerrado na `v0.15.7`)* Crates `pid-pdf`, `pid-geom`, `pid-symbols`, `pid-assoc` e `pid-graph` existiam sem consumo direto pelo binário `pid-desktop` | **Removidos na `v0.15.7`** por decisão arquitetural explícita, consolidando o workspace em 8 crates ativos; registrado em `docs/qa/KNOWN_LIMITATIONS.md` §3 |
 
 ---
 

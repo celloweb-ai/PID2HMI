@@ -50,8 +50,13 @@ pub const THIRD_PARTY_CREDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "resvg / tiny-skia",
-        "MPL-2.0 / BSD-3-Clause",
+        "Apache-2.0 OR MIT / BSD-3-Clause",
         "Rasterização 100% Rust de SVGs 4K Experion PKS para PNG Lossless e JPG de alta qualidade (3840×2160 e 3072×1806 AVEVA PI Vision).",
+    ),
+    (
+        "option-ext",
+        "MPL-2.0",
+        "Dependência transitiva sem modificação (via tauri/dirs-sys) sob Mozilla Public License 2.0 (https://crates.io/crates/option-ext).",
     ),
     (
         "pdf_oxide",

@@ -6,6 +6,10 @@ on:
     paths:
       - "pid2hmi/apps/pid-desktop/**"
       - "pid2hmi/crates/**"
+      - "pid2hmi/Cargo.toml"
+      - "deny.toml"
+      - "LICENSE"
+      - "THIRD-PARTY-NOTICES.txt"
       - "templates/**"
       - "tests/fixtures/**"
       - ".github/workflows/tauri-desktop.yml"
@@ -14,6 +18,10 @@ on:
     paths:
       - "pid2hmi/apps/pid-desktop/**"
       - "pid2hmi/crates/**"
+      - "pid2hmi/Cargo.toml"
+      - "deny.toml"
+      - "LICENSE"
+      - "THIRD-PARTY-NOTICES.txt"
       - "templates/**"
       - "tests/fixtures/**"
       - ".github/workflows/tauri-desktop.yml"
@@ -110,6 +118,10 @@ jobs:
         working-directory: pid2hmi/apps/pid-desktop
         run: npm run build
 
+      - name: Check Rust formatting on Windows MSVC
+        working-directory: pid2hmi/apps/pid-desktop/src-tauri
+        run: cargo fmt --all -- --check
+
       - name: Run Rust unit tests on Windows MSVC
         working-directory: pid2hmi/apps/pid-desktop/src-tauri
         run: cargo test --locked --workspace --all-targets
@@ -135,8 +147,12 @@ jobs:
           if (Test-Path $out) { Remove-Item -Recurse -Force $out }
           New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-          Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
-          Get-ChildItem -Path "src-tauri/target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
+          $nsisFiles = @(Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*.exe" -File -ErrorAction SilentlyContinue)
+          $msiFiles = @(Get-ChildItem -Path "src-tauri/target/release/bundle/msi/*.msi" -File -ErrorAction SilentlyContinue)
+          if ($nsisFiles.Count -eq 0) { throw "No NSIS (.exe) installer generated in src-tauri/target/release/bundle/nsis/" }
+          if ($msiFiles.Count -eq 0) { throw "No WiX (.msi) installer generated in src-tauri/target/release/bundle/msi/" }
+          $nsisFiles | Copy-Item -Destination $out
+          $msiFiles | Copy-Item -Destination $out
 
           # Package standalone Windows x64 portable ZIP (zero installation / zero admin rights)
           $exeCandidates = @(
@@ -160,22 +176,7 @@ jobs:
             Copy-Item -LiteralPath $webviewDll -Destination $stagingDir
           }
           Copy-Item -LiteralPath "../../../LICENSE" -Destination (Join-Path $stagingDir "LICENSE.txt")
-
-          @(
-            "PID2HMI — Avisos de Licenças de Terceiros (Third-Party Notices)"
-            "==============================================================="
-            ""
-            "1. acadrust (leitura DXF/DWG): MPL-2.0 (Mozilla Public License 2.0)."
-            "   Código-fonte upstream: https://crates.io/crates/acadrust"
-            ""
-            "2. Biblioteca de símbolos ISA-101 / referência visual: CC BY 4.0."
-            "   Atribuição detalhada disponível na aba Qualidade -> Símbolos e na janela Sobre."
-            ""
-            "3. Fontes DejaVu (DejaVu Sans / DejaVu Sans Bold embarcadas para SVG/raster):"
-            "   Bitstream Vera License / Arev Fonts License (http://dejavu-fonts.github.io/License.html)."
-            ""
-            "4. Projeto PID2HMI: Licença MIT (consulte LICENSE.txt)."
-          ) | Set-Content -LiteralPath (Join-Path $stagingDir "THIRD-PARTY-NOTICES.txt") -Encoding UTF8
+          Copy-Item -LiteralPath "../../../THIRD-PARTY-NOTICES.txt" -Destination (Join-Path $stagingDir "THIRD-PARTY-NOTICES.txt")
 
           @(
             "PID2HMI v$version — Versão Portátil (Windows x64)"
@@ -213,16 +214,16 @@ jobs:
             $zip.Dispose()
           }
 
-          # Generate unified SHA256SUMS.txt for .exe, .msi and -portable.zip
-          Get-ChildItem -Path $out -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name | ForEach-Object {
+          # Generate unified SHA256SUMS.txt with LF (UNIX) for .exe, .msi and -portable.zip
+          $lines = Get-ChildItem -Path $out -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
-          } | Set-Content -Path "$out/SHA256SUMS.txt" -Encoding ASCII
+          }
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $out) "SHA256SUMS.txt"), ($lines -join "`n") + "`n", [System.Text.Encoding]::ASCII)
           Get-Content "$out/SHA256SUMS.txt"
 
       - name: Upload Windows Tauri installers & portable bundle (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
-        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pid2hmi-tauri-windows-x64-installers
@@ -232,7 +233,6 @@ jobs:
 
       - name: Upload Windows Tauri portable ZIP artifact (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
-        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pid2hmi-tauri-windows-x64-portable

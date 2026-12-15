@@ -249,6 +249,37 @@ fn recognize_single_pass_windows(
 }
 
 #[cfg(not(target_os = "windows"))]
+fn write_secure_temp_png(
+    prefix: &str,
+    seq: u64,
+    img: &DynamicImage,
+) -> Result<std::path::PathBuf, String> {
+    let tmp_dir = std::env::temp_dir();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = tmp_dir.join(format!("{prefix}_{}_{stamp}_{seq}.png", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts
+        .open(&tmp_path)
+        .map_err(|e| format!("Falha ao criar tile temporário OCR seguro: {e}"))?;
+    let mut writer = std::io::BufWriter::new(file);
+    if let Err(e) = img.write_to(&mut writer, image::ImageFormat::Png) {
+        drop(writer);
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Falha ao gravar tile temporário OCR: {e}"));
+    }
+    Ok(tmp_path)
+}
+
+#[cfg(not(target_os = "windows"))]
 fn recognize_single_pass_tesseract(img: &DynamicImage) -> Result<Vec<(String, [f64; 4])>, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -259,34 +290,8 @@ fn recognize_single_pass_tesseract(img: &DynamicImage) -> Result<Vec<(String, [f
                 .to_string(),
         );
     }
-    let tmp_dir = std::env::temp_dir();
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = tmp_dir.join(format!(
-        "pid2hmi_ocr_{}_{stamp}_{seq}.png",
-        std::process::id()
-    ));
-    {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let file = opts
-            .open(&tmp_path)
-            .map_err(|e| format!("Falha ao criar tile temporário OCR seguro: {e}"))?;
-        let mut writer = std::io::BufWriter::new(file);
-        if let Err(e) = img.write_to(&mut writer, image::ImageFormat::Png) {
-            drop(writer);
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("Falha ao gravar tile temporário OCR: {e}"));
-        }
-    }
+    let tmp_path = write_secure_temp_png("pid2hmi_ocr", seq, img)?;
 
     let output = std::process::Command::new("tesseract")
         .arg(&tmp_path)
@@ -333,11 +338,8 @@ fn recognize_single_pass_oar(
     use std::sync::atomic::{AtomicU64, Ordering};
     static OAR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    let tmp_dir = std::env::temp_dir();
     let seq = OAR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = tmp_dir.join(format!("pid2hmi_oar_{}_{seq}.png", std::process::id()));
-    img.save(&tmp_path)
-        .map_err(|e| format!("Falha ao gravar tile temporário oar-ocr: {e}"))?;
+    let tmp_path = write_secure_temp_png("pid2hmi_oar", seq, img)?;
     let spans = engine.recognize_image_path(&tmp_path, 1);
     let _ = std::fs::remove_file(&tmp_path);
     let spans = spans.map_err(|e| e.to_string())?;
@@ -592,7 +594,7 @@ pub fn ocr_pdf_tiles_with_catalog(
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(clean_b64.trim())
             .map_err(|e| format!("Falha ao decodificar PNG do tile OCR: {e}"))?;
-        let img = image::load_from_memory(&bytes)
+        let (img, _) = crate::preview::decode_image_bytes_bounded(&bytes)
             .map_err(|e| format!("Imagem PNG inválida no tile OCR: {e}"))?;
         let tile_w = f64::from(img.width().max(1));
         let tile_h = f64::from(img.height().max(1));
@@ -693,7 +695,10 @@ pub fn import_scanned_image_with_catalog(
         .unwrap_or("scanned-pid")
         .to_string();
 
-    let img = image::open(path).map_err(|e| format!("Falha ao abrir imagem para OCR: {e}"))?;
+    let raw_bytes =
+        std::fs::read(path).map_err(|e| format!("Falha ao ler imagem para OCR: {e}"))?;
+    let (img, _) = crate::preview::decode_image_bytes_bounded(&raw_bytes)
+        .map_err(|e| format!("Falha ao abrir imagem para OCR: {e}"))?;
     let orig_w = img.width().max(1);
     let orig_h = img.height().max(1);
 
