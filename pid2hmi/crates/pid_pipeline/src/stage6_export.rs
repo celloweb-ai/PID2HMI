@@ -277,19 +277,30 @@ pub fn sanitize_stem(raw: &str) -> String {
     }
 }
 
-/// Writes `bytes` to `path` atomically: creates parent directories as needed, writes to a uniquely
-/// named temporary file in the SAME directory, flushes and `fsync`s, then atomically replaces the
-/// target (with a safe backup-swap fallback on Windows if target already exists).
+/// Writes `bytes` to `path` atomically: writes to a uniquely named temporary file in the SAME
+/// directory, flushes and `fsync`s, then atomically replaces the target (with a safe backup-swap
+/// fallback on Windows when replacing an existing regular file). Fails cleanly if `path` is a
+/// directory or if its parent directory does not exist.
 pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    if path.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "target path is a directory",
+        ));
+    }
 
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => std::path::PathBuf::from("."),
     };
-    if !dir.exists() {
-        std::fs::create_dir_all(&dir)?;
+    if !dir.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "parent directory does not exist",
+        ));
     }
     let file_name = path
         .file_name()
@@ -312,9 +323,9 @@ pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Resul
         drop(f);
         match std::fs::rename(&tmp, path) {
             Ok(()) => Ok(()),
-            Err(err) if path.exists() => {
+            Err(err) if path.is_file() => {
                 // Safe backup-and-swap fallback for Windows filesystems where rename over an
-                // existing target can fail with AlreadyExists/PermissionDenied.
+                // existing regular file can fail with AlreadyExists/PermissionDenied.
                 let bak = dir.join(format!(".{file_name}.{pid}.{seq}.bak"));
                 if std::fs::rename(path, &bak).is_ok() {
                     match std::fs::rename(&tmp, path) {

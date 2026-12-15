@@ -87,13 +87,23 @@ fn ensure_svg_tree<'a>(
         .ok_or_else(|| anyhow::anyhow!("Falha interna ao acessar cache de árvore SVG"))
 }
 
+fn write_cli_output(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    pid_pipeline::write_file_atomic(path, bytes)?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Commands::Parse { input, output } => {
             let (modelo, ignoradas) = carregar_modelo(&input)?;
             let json = serde_json::to_string_pretty(&modelo)?;
-            pid_pipeline::write_file_atomic(Path::new(&output), json.as_bytes())?;
+            write_cli_output(Path::new(&output), json.as_bytes())?;
             println!(
                 "Parse: {} -> {} ({} instrumentos, {} duplicadas ignoradas)",
                 input,
@@ -119,10 +129,10 @@ fn main() -> Result<()> {
                 .unwrap_or("PID2HMI");
             if output.to_ascii_lowercase().ends_with(".csv") {
                 let csv = matrix.to_csv_with_bom();
-                pid_pipeline::write_file_atomic(Path::new(&output), csv.as_bytes())?;
+                write_cli_output(Path::new(&output), csv.as_bytes())?;
             } else {
                 let txt = report.to_summary_text(project_label, &matrix);
-                pid_pipeline::write_file_atomic(Path::new(&output), txt.as_bytes())?;
+                write_cli_output(Path::new(&output), txt.as_bytes())?;
             }
             println!(
                 "Report: {} -> {} ({}/{} mapeados, coverage: {:.2}%)",
@@ -225,8 +235,7 @@ fn main() -> Result<()> {
             }
 
             let write = |path: &str, bytes: &[u8]| -> Result<()> {
-                pid_pipeline::write_file_atomic(Path::new(path), bytes)?;
-                Ok(())
+                write_cli_output(Path::new(path), bytes)
             };
             let mut cached_tree = None;
             if out_lower.ends_with(".svg") {

@@ -429,20 +429,24 @@ fn classify_valve_kind_for_override(tag: &str, desc: &str) -> pid_pipeline::Valv
         },
         "SDV" | "BDV" | "ESV" | "ESDV" | "SSV" | "XV" => {
             pid_pipeline::ValveKind::ShutdownActuated {
-                fail_mode: None,
+                fail_mode: String::new(),
+                size: String::new(),
                 solenoid_tag: None,
             }
         }
         "MOV" => pid_pipeline::ValveKind::MotorOperated {
-            fail_mode: None,
-            solenoid_tag: None,
+            fail_mode: String::new(),
+            size: String::new(),
         },
-        "SOV" => pid_pipeline::ValveKind::SolenoidTwoWay { fail_mode: None },
+        "SOV" => pid_pipeline::ValveKind::SolenoidTwoWay {
+            fail_mode: String::new(),
+            size: String::new(),
+        },
         "NRV" | "CHK" => pid_pipeline::ValveKind::CheckNonReturn,
         "PCV" | "FCV" | "LCV" | "TCV" | "PV" | "FV" | "LV" | "TV" | "AOV" | "CV" => {
             pid_pipeline::ValveKind::ControlModulating {
-                fail_mode: None,
-                controller_tag: None,
+                fail_mode: String::new(),
+                size: String::new(),
             }
         }
         _ if desc_up.contains("CHECK") => pid_pipeline::ValveKind::CheckNonReturn,
@@ -854,9 +858,14 @@ pub fn project_to_hmi_model(
                     model.equipment.push(pid_pipeline::EquipmentNode {
                         tag: key,
                         label,
+                        subtitle: String::new(),
+                        ref_doc: None,
                         kind: classify_equipment_kind_for_override(&inst.tag, &inst.description),
+                        is_primary: model.equipment.is_empty(),
                         motor_tag: None,
-                        status_chips: Vec::new(),
+                        motor_power: None,
+                        nozzles: Vec::new(),
+                        zone_hint: pid_pipeline::ZoneHint::MainProcess,
                     });
                 } else {
                     let fn_clean = inst.function.trim().to_ascii_uppercase();
