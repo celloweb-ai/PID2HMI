@@ -354,4 +354,40 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado` em ambiente automatizado, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
 - **Execução real de assinatura Authenticode com certificado corporativo:** o gancho condicional `signtool.exe` em `release-on-tag.yml` foi validado estruturalmente e opera em modo degradado seguro (`::warning::Unsigned build — Authenticode secrets not configured`) até que os segredos `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD` sejam provisionados no repositório.
 
+---
+
+## 12. Remediação Integral da Auditoria Ultraprofunda `v0.15.7` — 68 Achados (`AUD-C01..C14`, `AUD-H01..H24`, `AUD-M01..M19`, `AUD-L01..L11`)
+
+- **Commit base auditado:** `1bf3c08` (`v0.15.6`, release oficial concluído no run `#49422598652`)
+- **Branch de execução:** `fix/audit-v0.15.7` (código verificado em `22194bf`)
+- **Escopo consolidado (68 achados resolvidos):**
+  - **Remoção de código morto, crates órfãos e exportadores experimentais (`AUD-C14`, `AUD-M11`, `AUD-M15`):** removidos os 5 crates órfãos (`pid-pdf`, `pid-graph`, `pid-assoc`, `pid-geom`, `pid-symbols`), módulos mortos (`screen_gen.rs`, `registry.rs`, `parser.rs`, `block_resolver.rs`) e os 4 exportadores SCADA experimentais (`scada_export.rs`, `qa_scada_dexpi_export.rs` e flags CLI), consolidando o workspace em 8 crates ativos e foco exclusivo em AVEVA PI Vision (`SVG 4K`, `PNG/JPG 4K & 3072×1806`, `ZIP` com QA Gate bloqueante).
+  - **Fluxo VLM antes da Etapa 2 (`AUD-C09`):** extração VLM opcional movida da Etapa 4 (`ExportStep`) para a Etapa 1 (`ImportStep`), garantindo que a Etapa 4 exporte fielmente o `project` revisado na Etapa 2 (`ReviewStep`).
+  - **Core Rust, Layout, QA Gate e Segurança (`AUD-C01..C13`, `AUD-H01..H24`):** endurecimento de `write_file_atomic`, `SafeVlmDnsResolver` / SSRF, validação estrita de geometry/base64 em `ocr_pdf_tiles`, exclusão completa dos códigos de equipamento de 3 letras (`PAT`, `CBA`, `MAJ`, `MPC`, `ZZZ`, etc.) em `is_known_isa_instrument_prefix`, roteamento sem colisão do riser vertical de flare sem PSV (`pipe-flare-riser` pelo corredor `recycle_tee_x`), reconciliação de modelos/templates e eliminação de divergências entre `pid-desktop` e `pid_pipeline`.
+  - **Frontend React/TypeScript & Tauri v2 (`AUD-M01..M19`, `AUD-L01..L11`):** modularização (`FooterBar.tsx`, `GlobalTooltipLayer.tsx`, `StepperHeader.tsx`, `HelpAboutModals.tsx`, `ToolsView.tsx`), saneamento de ciclo de vida do `PDFDocumentProxy` (`pdfjs-dist v6`), endurecimento de workflows Windows (`$PSNativeCommandUseErrorActionPreference = $true` / steps separados) e inclusão de `THIRD-PARTY-NOTICES.txt` (MPL-2.0, CC BY 4.0, DejaVu) nos pacotes portáteis e de release.
+  - **Higiene do repositório e templates (`AUD-C02`, `NEU-01..04`):** arquivos locais não rastreados na raiz (`ocr_rename.py`, `renomear_arquivos.py`, `ocr_results.txt`, `renomeacao_log.txt`, `TITLE_EXTRACTION_PROMPT.md`) auditados, confirmados sem utilidade no PID2HMI e adicionados ao `.gitignore` sem exclusão local; removido duplicado `templates/Base_Excel_Padrao_PID2HMI.xlsx` e alinhados `templates/` e `docs/`.
+- **Nota de preservação histórica:** As Seções 1–11 acima permanecem integralmente preservadas.
+
+### 12.1. Comandos e Gates Executados (`v0.15.7`)
+
+| # | Comando / Gate | Exit Code | Ambiente / Evidência | Resultado Real |
+| --- | --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Local + CI `#49441024826` (Linux & Windows MSVC) | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | Local + CI `#49441024826` (Linux & Windows MSVC) | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | CI `#49441024826` (Linux & Windows MSVC) | **159 passed, 0 failed, 1 ignored** (`external_xlsx_import_export_reimport_roundtrip`, workspace enxuto de 8 crates; todos os suites `qa_export_gate`, `qa_gate_parity_integrity`, `qa_safety_and_integrity`, `qa_signal_rerouting_and_attachments`, `qa_topology_driven_layout` e `qa_topology_extraction_layout` aprovados) |
+| 4 | `cargo test --locked -p pid-ocr --features oar-ocr` (`ort-sys`) | `0` | CI `#49441024826` (`ubuntu-latest` & `windows-latest`) | Build e testes `pid-ocr` aprovados em Linux e Windows |
+| 5 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Local + CI `#49441029285` (Linux) | Formatação conforme |
+| 6 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | CI `#49441029285` (Linux & Windows MSVC) | 0 warnings, 0 erros |
+| 7 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | CI `#49441029285` (Linux & Windows MSVC) | **78 passed, 0 failed, 1 ignored** (`pdf::tests::local_reference_pdf`) |
+| 8 | `npm --prefix pid2hmi/apps/pid-desktop run build` (`tsc -b && vite build`) | `0` | Local + CI `#49441029285` (Linux & Windows) | Build concluído (`pid2hmi-desktop@0.15.7`, 1653 módulos) |
+| 9 | `cargo deny --locked` + `cargo audit` + `npm audit --audit-level=high` | `0` | CI `#49441024826` & `#49441029285` | **0 vulnerabilidades**, 0 infrações de licença/bans |
+| 10 | Build instaladores Windows Tauri v2 (NSIS `.exe`, WiX `.msi`, `-portable.zip`, `SHA256SUMS.txt`) | `0` | CI `#49441029285` (`windows-latest`) | Artefatos `0.15.7` (com `THIRD-PARTY-NOTICES.txt`) gerados e validados |
+| 11 | Auditoria estática global de `.unwrap()` e `unsafe` em Rust de produção | `0` | Local (`pid2hmi/**/*.rs`) | **`.unwrap()` em produção = `0`** · **`unsafe` em produção = `0`** |
+
+### 12.2. Escopo Não Executado (`v0.15.7`)
+
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado` em ambiente automatizado, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+- **Execução real de assinatura Authenticode com certificado corporativo:** depende da provisão dos segredos `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD` no repositório.
+
+
 
