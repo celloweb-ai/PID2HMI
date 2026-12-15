@@ -254,6 +254,7 @@ struct BackendState {
     auto_accept_resolved: bool,
     expand_registry_multiple: bool,
     tag_db: TagDatabase,
+    previous_tag_db: Option<TagDatabase>,
     tag_db_path: PathBuf,
     session_path: PathBuf,
     has_unsaved_changes: bool,
@@ -288,6 +289,7 @@ impl BackendState {
             auto_accept_resolved: true,
             expand_registry_multiple: false,
             tag_db,
+            previous_tag_db: None,
             tag_db_path,
             session_path: session_path.clone(),
             has_unsaved_changes: false,
@@ -459,6 +461,7 @@ impl BackendState {
         self.previous_pdf_diagnostics = Some(self.pdf_diagnostics.clone());
         self.previous_experion_model = Some(self.experion_model.clone());
         self.previous_source_path = Some(self.last_source_path.clone());
+        self.previous_tag_db = Some(self.tag_db.clone());
     }
 
     fn has_active_workspace(&self) -> bool {
@@ -564,11 +567,16 @@ impl BackendState {
     }
 }
 
-pub struct ManagedState(RwLock<BackendState>);
+/// Estado gerenciado com lock assíncrono de estado (`0`) e mutex dedicado para serializar
+/// mutações + persistência em disco da Base de Tags (`1`, elimina TOCTOU — `AUD-M01`).
+pub struct ManagedState(RwLock<BackendState>, tokio::sync::Mutex<()>);
 
 impl ManagedState {
     pub fn new() -> Self {
-        Self(RwLock::new(BackendState::new()))
+        Self(
+            RwLock::new(BackendState::new()),
+            tokio::sync::Mutex::new(()),
+        )
     }
 }
 
@@ -787,8 +795,11 @@ async fn set_project_name(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    s.project.name = name;
-    s.mark_dirty_and_autosave();
+    if s.project.name != name {
+        s.push_undo_snapshot();
+        s.project.name = name;
+        s.mark_dirty_and_autosave();
+    }
     Ok(s.snapshot())
 }
 
@@ -831,30 +842,36 @@ async fn finish_pid_import(
     let name = parsed.name.clone();
     let mut s = state.0.write().await;
     let report = s.load_imported_project(parsed, backdrop, pdf_diagnostics, source_path);
-    let snap = s.snapshot();
+    let total = s.project.instruments.len();
+    let accepted = s
+        .project
+        .instruments
+        .iter()
+        .filter(|i| i.decision == ReviewDecision::Accepted)
+        .count();
+    let pending = s
+        .project
+        .instruments
+        .iter()
+        .filter(|i| i.decision == ReviewDecision::Pending)
+        .count();
     let (summary_pt, summary_en) = if let (Some(pt), Some(en)) = (notice_pt, notice_en) {
         (pt, en)
     } else if let Some(r) = report {
         (
             format!(
-                "{name}: {} prontos, {} para revisar ({} unidades atribuídas).",
-                snap.quality.accepted, snap.quality.pending, r.units_assigned
+                "{name}: {accepted} prontos, {pending} para revisar ({} unidades atribuídas).",
+                r.units_assigned
             ),
             format!(
-                "{name}: {} ready, {} to review ({} units assigned).",
-                snap.quality.accepted, snap.quality.pending, r.units_assigned
+                "{name}: {accepted} ready, {pending} to review ({} units assigned).",
+                r.units_assigned
             ),
         )
     } else {
         (
-            format!(
-                "{kind_label} '{name}' carregado ({} tags).",
-                snap.quality.total
-            ),
-            format!(
-                "{kind_label} '{name}' loaded ({} tags).",
-                snap.quality.total
-            ),
+            format!("{kind_label} '{name}' carregado ({total} tags)."),
+            format!("{kind_label} '{name}' loaded ({total} tags)."),
         )
     };
     s.log(summary_pt.clone());
@@ -890,6 +907,7 @@ async fn import_xlsx_smart_inner(
         && preview.suggested_mapping.tag.is_some();
 
     if can_auto_import {
+        let _tag_db_guard = state.1.lock().await;
         let sheet_name = preview.selected_sheet.clone();
         let mapping = preview.suggested_mapping.clone();
         let (mut db, db_path) = {
@@ -915,13 +933,13 @@ async fn import_xlsx_smart_inner(
         .map_err(|e| format!("XLSX auto-import worker failed: {e}"))??;
 
         let mut s = state.0.write().await;
+        s.push_undo_snapshot();
         s.tag_db = updated_db;
         s.pending_xlsx = None;
 
         // Se já houver um P&ID aberto, aplica automaticamente os dados da planilha ao projeto!
         let mut enriched_count = 0usize;
         if !s.project.instruments.is_empty() {
-            s.push_undo_snapshot();
             let options = s.auto_assign_options();
             let (enriched, _) = domain::enrich_from_tag_database(&s.project, &s.tag_db, &s.catalog);
             let (assigned, auto_rep) = domain::auto_assign_hmi_and_units(
@@ -933,7 +951,12 @@ async fn import_xlsx_smart_inner(
             );
             enriched_count = auto_rep.from_tag_db;
             s.project = assigned;
+            s.project.review_initialized = true;
             s.last_auto_assign = Some(auto_rep);
+            s.invalidate_topology_confirmation(
+                "Planilha Excel importada e aplicada aos tags do projeto",
+            );
+            s.mark_dirty_and_autosave();
         }
 
         let summary_pt = if enriched_count > 0 {
@@ -1035,8 +1058,10 @@ async fn import_any_path_inner(
 
     match ext.as_str() {
         "dxf" | "dwg" => {
+            let catalog = state.0.read().await.catalog.clone();
             let (parsed, backdrop) = tokio::task::spawn_blocking(move || {
-                let (proj, drawing) = domain::parse_cad_file_with_drawing(&path)?;
+                let (proj, drawing) =
+                    domain::parse_cad_file_with_drawing_and_catalog(&path, &catalog)?;
                 let backdrop = preview::build_cad_source_preview(&proj.name, &drawing);
                 Ok::<_, String>((proj, backdrop))
             })
@@ -1059,9 +1084,13 @@ async fn import_any_path_inner(
         "pdf" => {
             let source_path = path.clone();
             let fname_clone = file_name.clone();
+            let catalog = state.0.read().await.catalog.clone();
             let (parsed, backdrop, diagnostics, notice) = tokio::task::spawn_blocking(move || {
-                let backdrop = preview::build_pdf_source_preview(&path)?;
-                match pdf::import_with_diagnostics(&path) {
+                // Lê o PDF uma única vez do disco e reutiliza os bytes para prévia + extração (`AUD-M06`).
+                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+                let backdrop = preview::build_pdf_source_preview_from_bytes(&fname_clone, &bytes)?;
+                match pdf::import_bytes_with_diagnostics_and_catalog(&fname_clone, bytes, &catalog)
+                {
                     Ok((proj, diag)) => Ok::<_, String>((proj, backdrop, Some(diag), None)),
                     Err(err) => {
                         let empty = Project {
@@ -1111,9 +1140,10 @@ async fn import_any_path_inner(
         "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
             let source_path = path.clone();
             let fname_clone = file_name.clone();
+            let catalog = state.0.read().await.catalog.clone();
             let (parsed, backdrop, notice) = tokio::task::spawn_blocking(move || {
                 let backdrop = preview::build_image_source_preview(&path)?;
-                match ocr::import_scanned_image(&path) {
+                match ocr::import_scanned_image_with_catalog(&path, &catalog) {
                     Ok(proj) => Ok::<_, String>((proj, backdrop, None)),
                     Err(err) => {
                         let empty = Project {
@@ -1203,6 +1233,7 @@ async fn import_json_smart_inner(
         let count = catalog.units.len();
         let mut s = state.0.write().await;
         s.catalog = catalog;
+        s.mark_dirty_and_autosave();
         s.log(format!(
             "Catálogo de unidades carregado ({count} unidades canônicas)."
         ));
@@ -1233,6 +1264,7 @@ async fn import_json_smart_inner(
 
     // 3. Base de Tags (`pid_tags::TagDatabase`)
     if val.get("records").is_some() {
+        let _tag_db_guard = state.1.lock().await;
         let mut s = state.0.write().await;
         let (inserted, updated, rejected) = s.import_tag_database_json_and_persist(&raw)?;
         s.log(format!(
@@ -1282,11 +1314,10 @@ pub(crate) fn merge_tag_database_json(
         ));
     }
     for rec in valid_records {
-        let was_new = target.merge_validated(rec, true);
-        if was_new {
-            inserted += 1;
-        } else {
-            updated += 1;
+        match target.merge_validated(rec, true) {
+            Ok(true) => inserted += 1,
+            Ok(false) => updated += 1,
+            Err(_) => rejected += 1,
         }
     }
     Ok((inserted, updated, rejected))
@@ -1447,6 +1478,7 @@ async fn import_dropped_file(
 
 #[tauri::command]
 async fn undo_last_import(state: tauri::State<'_, ManagedState>) -> Result<AppSnapshot, String> {
+    let _tag_db_guard = state.1.lock().await;
     let mut s = state.0.write().await;
     if let Some(prev) = s.previous_project.take() {
         s.project = prev;
@@ -1464,6 +1496,17 @@ async fn undo_last_import(state: tauri::State<'_, ManagedState>) -> Result<AppSn
         }
         if let Some(prev_src) = s.previous_source_path.take() {
             s.last_source_path = prev_src;
+        }
+        if let Some(prev_db) = s.previous_tag_db.take() {
+            if prev_db.records != s.tag_db.records {
+                if let Err(err) = persist_tag_db(&prev_db, &s.tag_db_path) {
+                    s.log(format!(
+                        "ATENÇÃO: falha ao reverter base de tags em disco durante Undo: {err}"
+                    ));
+                } else {
+                    s.tag_db = prev_db;
+                }
+            }
         }
         s.last_auto_assign = None;
         s.mark_dirty_and_autosave();
@@ -1655,7 +1698,10 @@ async fn update_instrument(
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
     let catalog = s.catalog.clone();
-    let (tag, dec) = apply_instrument_update(&mut s.project, &catalog, &input)?;
+    let mut candidate = s.project.clone();
+    let (tag, dec) = apply_instrument_update(&mut candidate, &catalog, &input)?;
+    s.push_undo_snapshot();
+    s.project = candidate;
     s.invalidate_topology_confirmation(&format!("Tag {tag} editado na revisão"));
     s.mark_dirty_and_autosave();
     s.log(format!("Instrumento {tag} atualizado ({dec})."));
@@ -1672,6 +1718,7 @@ async fn add_instrument(
         return Err("Informe um tag válido (ex.: PI-101, P-101A, XV-102).".into());
     }
     let mut s = state.0.write().await;
+    s.push_undo_snapshot();
     let catalog = s.catalog.clone();
     let raw_unit = input.unit.trim().to_string();
     let unit = if raw_unit.is_empty() {
@@ -1723,6 +1770,9 @@ async fn bulk_set_decision(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
+    if !indices.is_empty() {
+        s.push_undo_snapshot();
+    }
     let (count, normalized) = apply_bulk_decision(&mut s.project, &indices, decision);
     if count > 0 {
         s.invalidate_topology_confirmation("Decisão em lote alterou escopo do projeto");
@@ -1741,6 +1791,9 @@ async fn bulk_set_safety(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
+    if !indices.is_empty() {
+        s.push_undo_snapshot();
+    }
     let count = apply_bulk_safety(&mut s.project, &indices, &safety);
     if count > 0 {
         s.invalidate_topology_confirmation("Classificação de segurança alterada em lote");
@@ -1783,10 +1836,11 @@ fn sync_materialized_attachments_to_project(project: &mut Project, model: &pid_p
 }
 
 fn confirm_topology_inner(state: &mut BackendState, note: Option<String>) -> Result<(), String> {
+    if state.experion_model.is_none() && state.project.instruments.is_empty() {
+        return Err("Nenhum modelo ou tag carregado para confirmar topologia.".into());
+    }
+    state.push_undo_snapshot();
     if state.experion_model.is_none() {
-        if state.project.instruments.is_empty() {
-            return Err("Nenhum modelo ou tag carregado para confirmar topologia.".into());
-        }
         let materialized = export::project_to_hmi_model(&state.project, false, None);
         sync_materialized_attachments_to_project(&mut state.project, &materialized);
         state.experion_model = Some(materialized);
@@ -1815,6 +1869,15 @@ fn confirm_pending_safety_suggestions_inner(
     state: &mut BackendState,
     note: Option<String>,
 ) -> usize {
+    let has_pending = state.project.instruments.iter().any(|inst| {
+        inst.decision != ReviewDecision::Rejected
+            && inst.safety.confirmation == pid_pipeline::SafetyConfirmation::SuggestedPending
+            && inst.safety.suggested_function.is_some()
+    });
+    if !has_pending {
+        return 0;
+    }
+    state.push_undo_snapshot();
     let mut confirmed_count = 0usize;
     for inst in &mut state.project.instruments {
         if inst.decision == ReviewDecision::Rejected {
@@ -1832,18 +1895,17 @@ fn confirm_pending_safety_suggestions_inner(
         state.project.review_initialized = true;
         if let Some(prev_model) = state.experion_model.take() {
             sync_materialized_attachments_to_project(&mut state.project, &prev_model);
-            let was_topo_confirmed =
-                prev_model.topology_confidence == pid_pipeline::TopologyConfidence::Confirmed;
+            let was_topo_confirmed = prev_model.process_graph.is_some()
+                && prev_model.topology_confidence == pid_pipeline::TopologyConfidence::Confirmed;
             let prev_reviewer = prev_model.topology_verification.reviewed_by.clone();
-            let mut next_model = if prev_model.process_graph.is_some() {
-                export::project_to_hmi_model(&state.project, false, Some(&prev_model))
-            } else {
-                export::project_to_hmi_model(&state.project, false, None)
-            };
-            if was_topo_confirmed {
-                next_model.confirm_topology(prev_reviewer);
+            if prev_model.process_graph.is_some() {
+                let mut next_model =
+                    export::project_to_hmi_model(&state.project, false, Some(&prev_model));
+                if was_topo_confirmed {
+                    next_model.confirm_topology(prev_reviewer);
+                }
+                state.experion_model = Some(next_model);
             }
-            state.experion_model = Some(next_model);
         }
         state.mark_dirty_and_autosave();
         state.log(format!(
@@ -2037,7 +2099,7 @@ async fn load_sample_process_demo(
 pub(crate) const MAX_TAGS_PER_GENERATED_SCREEN: usize = 200;
 
 /// Validates whether a VLM extraction request is permitted under the explicit consent
-/// and endpoint security policy (`SEG-02`, `SEG-03`, `SEG-04`).
+/// and endpoint security policy (`SEG-02`, `SEG-03`, `SEG-04`, `AUD-H12` Ollama localhost).
 pub(crate) fn validate_vlm_export_request(
     vlm_config: Option<&pid_pipeline::VlmConfig>,
     vlm_consent_acknowledged: bool,
@@ -2045,7 +2107,18 @@ pub(crate) fn validate_vlm_export_request(
     let Some(cfg) = vlm_config else {
         return Ok(false);
     };
-    let wants_vlm = !cfg.api_key.trim().is_empty() && !cfg.endpoint_url.trim().is_empty();
+    let endpoint = cfg.endpoint_url.trim();
+    if endpoint.is_empty() {
+        return Ok(false);
+    }
+    let endpoint_lower = endpoint.to_ascii_lowercase();
+    let is_loopback = endpoint_lower.starts_with("http://localhost")
+        || endpoint_lower.starts_with("https://localhost")
+        || endpoint_lower.starts_with("http://127.0.0.1")
+        || endpoint_lower.starts_with("https://127.0.0.1")
+        || endpoint_lower.starts_with("http://[::1]")
+        || endpoint_lower.starts_with("https://[::1]");
+    let wants_vlm = !cfg.api_key.trim().is_empty() || is_loopback;
     if !wants_vlm {
         return Ok(false);
     }
@@ -2055,7 +2128,7 @@ pub(crate) fn validate_vlm_export_request(
                 .into(),
         );
     }
-    pid_pipeline::validate_vlm_endpoint(&cfg.endpoint_url).map_err(|e| e.to_string())?;
+    pid_pipeline::validate_vlm_endpoint(endpoint).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -2109,11 +2182,21 @@ pub(crate) fn format_pipeline_export_summary(
     )
 }
 
-/// Builds a normalized screen project from `tag_db`, filtering to `TagStatus::Active`
-/// when `tags` is empty and explicitly reporting whether the 200-tag cap truncated results (`IMP-15`).
+/// Builds a normalized screen project from `tag_db` using the default unit catalog (test wrapper).
+#[cfg(test)]
 pub(crate) fn build_screen_from_tag_db(
     tag_db: &TagDatabase,
     tags: &[String],
+) -> Result<(Project, usize, usize), String> {
+    build_screen_from_tag_db_with_catalog(tag_db, tags, &Catalog::default())
+}
+
+/// Builds a normalized screen project from `tag_db` using the active session catalog (`AUD-M04`),
+/// filtering to `TagStatus::Active` when `tags` is empty and reporting whether the 200-tag cap truncated results (`IMP-15`).
+pub(crate) fn build_screen_from_tag_db_with_catalog(
+    tag_db: &TagDatabase,
+    tags: &[String],
+    catalog: &Catalog,
 ) -> Result<(Project, usize, usize), String> {
     let all_candidates: Vec<&TagRecord> = if tags.is_empty() {
         tag_db
@@ -2133,49 +2216,199 @@ pub(crate) fn build_screen_from_tag_db(
         .collect();
     let count = capped.len();
     let omitted = total_eligible.saturating_sub(count);
-    let proj = domain::project_from_tag_records("Tela Normalizada (Base de Tags)", &capped);
+    let proj = domain::project_from_tag_records_with_catalog(
+        "Tela Normalizada (Base de Tags)",
+        &capped,
+        catalog,
+    );
     Ok((proj, count, omitted))
 }
 
+/// Executa extração opcional via VLM na Etapa 1 (Importação), ANTES da Etapa 2 (Revisão),
+/// preservando Undo e o backdrop original para que toda edição humana subsequente seja respeitada
+/// na exportação final (`AUD-C09`).
+#[tauri::command]
+async fn run_vlm_extraction_on_source(
+    app: tauri::AppHandle,
+    vlm_config: pid_pipeline::VlmConfig,
+    vlm_consent_acknowledged: bool,
+    pdfium_dir: Option<String>,
+    state: tauri::State<'_, ManagedState>,
+) -> Result<SmartImportResult, String> {
+    let wants_vlm = validate_vlm_export_request(Some(&vlm_config), vlm_consent_acknowledged)?;
+    if !wants_vlm {
+        return Err(
+            "Informe a URL do endpoint VLM (e API key para endpoints remotos) antes de executar a extração."
+                .into(),
+        );
+    }
+
+    let (source_path, fallback_title) = {
+        let s = state.0.read().await;
+        let Some(src) = s.last_source_path.clone() else {
+            return Err(
+                "Importe primeiro um P&ID em PDF ou imagem antes de executar a extração VLM."
+                    .into(),
+            );
+        };
+        if !src.is_file() {
+            return Err(format!(
+                "Arquivo de origem '{}' não encontrado em disco.",
+                src.display()
+            ));
+        }
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !matches!(
+            ext.as_str(),
+            "pdf" | "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp"
+        ) {
+            return Err(format!(
+                "Extração VLM suporta apenas PDF ou imagem raster (arquivo atual: '.{ext}')."
+            ));
+        }
+        let title = if s.project.name.trim().is_empty() {
+            src.file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or("PROCESS HMI")
+                .to_string()
+        } else {
+            s.project.name.clone()
+        };
+        (src, title)
+    };
+
+    let _ = app.emit(
+        "pid2hmi://pipeline-progress",
+        &pid_pipeline::PipelineProgress {
+            stage: pid_pipeline::PipelineStage::Ingest,
+            percent: 15,
+            message: "Renderizando tiles de alta resolução do P&ID para extração VLM...".into(),
+        },
+    );
+
+    let ingest_cfg = pid_pipeline::IngestConfig {
+        pdfium_dir: pdfium_dir
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from),
+        ..pid_pipeline::IngestConfig::default()
+    };
+    let ingest = tokio::task::spawn_blocking(move || {
+        pid_pipeline::ingest_pid_file(&source_path, &ingest_cfg)
+    })
+    .await
+    .map_err(|e| format!("VLM ingest worker failed: {e}"))?
+    .map_err(|e| format!("Falha ao preparar tiles do P&ID para VLM: {e}"))?;
+
+    let _ = app.emit(
+        "pid2hmi://pipeline-progress",
+        &pid_pipeline::PipelineProgress {
+            stage: pid_pipeline::PipelineStage::Extract,
+            percent: 55,
+            message: format!(
+                "Executando extração VLM em {} tile(s)...",
+                ingest.tiles.len()
+            ),
+        },
+    );
+
+    let (vlm_model, audit) =
+        pid_pipeline::extract_from_ingest_with_vlm(&ingest, &vlm_config, &fallback_title)
+            .await
+            .map_err(|e| format!("Extração VLM falhou: {e}"))?;
+
+    let _ = app.emit(
+        "pid2hmi://pipeline-progress",
+        &pid_pipeline::PipelineProgress {
+            stage: pid_pipeline::PipelineStage::Extract,
+            percent: 100,
+            message: "Extração VLM concluída. Revise tags e topologia na Etapa 2.".into(),
+        },
+    );
+
+    let mut s = state.0.write().await;
+    s.push_undo_snapshot();
+    let vlm_project = project_from_hmi_model(&vlm_model, "vlm_extraction", &s.catalog);
+    let total_tags = vlm_project.instruments.len();
+    s.project = vlm_project;
+    s.experion_model = Some(vlm_model);
+    s.last_auto_assign = None;
+    s.session_restored = false;
+    s.mark_dirty_and_autosave();
+
+    let failed = audit.failed_tiles.len();
+    let conflicts = audit.entity_conflicts.len();
+    let summary_pt = if failed > 0 || conflicts > 0 {
+        format!(
+            "ATENÇÃO: Extração VLM concluída ({total_tags} itens · {failed} tile(s) com falha · {conflicts} conflito(s)). Revise na Etapa 2 antes de exportar."
+        )
+    } else {
+        format!(
+            "Extração VLM concluída ({total_tags} itens extraídos). Prossiga para a Etapa 2 (Revisar)."
+        )
+    };
+    let summary_en = if failed > 0 || conflicts > 0 {
+        format!(
+            "WARNING: VLM extraction completed ({total_tags} items · {failed} failed tile(s) · {conflicts} conflict(s)). Review in Step 2 before exporting."
+        )
+    } else {
+        format!(
+            "VLM extraction completed ({total_tags} items extracted). Proceed to Step 2 (Review)."
+        )
+    };
+    s.log(summary_pt.clone());
+    let snap = s.snapshot();
+    Ok(SmartImportResult::ProjectLoaded {
+        snapshot: snap,
+        summary_pt,
+        summary_en,
+    })
+}
+
+/// Exporta o pacote completo AVEVA PI Vision + Experion 4K ZIP SEMPRE a partir do projeto revisado
+/// pelo usuário (`AUD-C09`), validando o QA Gate bloqueante ANTES de abrir o diálogo Salvar (`AUD-H20`).
 #[tauri::command]
 async fn export_experion_pipeline_zip(
     app: tauri::AppHandle,
     accepted_only: bool,
-    vlm_config: Option<pid_pipeline::VlmConfig>,
-    vlm_consent_acknowledged: Option<bool>,
-    pdfium_dir: Option<String>,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<Option<String>, String> {
-    let (project, cached_model, source_path) = {
+    let (project, cached_model) = {
         let s = state.0.read().await;
-        (
-            s.project.clone(),
-            s.experion_model.clone(),
-            s.last_source_path.clone(),
-        )
+        (s.project.clone(), s.experion_model.clone())
     };
 
-    let wants_vlm = validate_vlm_export_request(
-        vlm_config.as_ref(),
-        vlm_consent_acknowledged.unwrap_or(false),
-    )?;
-    let use_vlm_on_source = wants_vlm && source_path.as_ref().is_some_and(|p| p.exists());
-
-    if !use_vlm_on_source && cached_model.is_none() {
-        let has_exportable = project
-            .instruments
-            .iter()
-            .any(|i| export::is_instrument_in_export_scope(i, accepted_only));
-        if !has_exportable {
-            return Err(
-                "Nenhum instrumento pronto para exportar. Importe um P&ID (ou carregue a demo P-101A) antes de gerar o pacote AVEVA PI Vision."
-                    .into(),
-            );
-        }
+    let has_scoped = project
+        .instruments
+        .iter()
+        .any(|i| export::is_instrument_in_export_scope(i, accepted_only));
+    let model = export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref());
+    if !has_scoped
+        && model.instruments.is_empty()
+        && model.valves.is_empty()
+        && model.equipment.is_empty()
+    {
+        return Err(
+            "Nenhum instrumento pronto para exportar. Importe um P&ID (ou carregue a demo P-101A) antes de gerar o pacote AVEVA PI Vision."
+                .into(),
+        );
     }
 
-    let safe_stem = export::resolve_project_export_stem(&project, cached_model.as_ref());
+    let safe_stem = export::resolve_export_stem(&project, &model);
     let default_zip = format!("{safe_stem}_Experion_PIVision_Bundle.zip");
+
+    let app_for_events = app.clone();
+    let progress_cb = move |p: pid_pipeline::PipelineProgress| {
+        let _ = app_for_events.emit("pid2hmi://pipeline-progress", &p);
+    };
+
+    // Gera e executa QA Gate bloqueante ANTES de abrir o diálogo Salvar do SO (`AUD-H20`).
+    let output = pid_pipeline::run_pipeline_from_model(model, safe_stem, progress_cb)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_file_name(&default_zip)
@@ -2184,39 +2417,6 @@ async fn export_experion_pipeline_zip(
         .await
     else {
         return Ok(None);
-    };
-
-    let app_for_events = app.clone();
-    let progress_cb = move |p: pid_pipeline::PipelineProgress| {
-        let _ = app_for_events.emit("pid2hmi://pipeline-progress", &p);
-    };
-
-    let output = if let (true, Some(src)) = (use_vlm_on_source, source_path) {
-        let ingest_cfg = pid_pipeline::IngestConfig {
-            pdfium_dir: pdfium_dir
-                .filter(|d| !d.trim().is_empty())
-                .map(PathBuf::from),
-            ..pid_pipeline::IngestConfig::default()
-        };
-        let fallback_title = if project.name.trim().is_empty() {
-            safe_stem.clone()
-        } else {
-            project.name.clone()
-        };
-        pid_pipeline::run_pipeline_from_pdf(
-            src,
-            ingest_cfg,
-            vlm_config,
-            fallback_title,
-            progress_cb,
-        )
-        .await
-        .map_err(|e| e.to_string())?
-    } else {
-        let model = export::project_to_hmi_model(&project, accepted_only, cached_model.as_ref());
-        pid_pipeline::run_pipeline_from_model(model, safe_stem, progress_cb)
-            .await
-            .map_err(|e| e.to_string())?
     };
 
     let dest_path = file.path().to_path_buf();
@@ -2230,13 +2430,6 @@ async fn export_experion_pipeline_zip(
     let summary = format_pipeline_export_summary(&file_name, &output);
     {
         let mut s = state.0.write().await;
-        if use_vlm_on_source {
-            // Sincroniza s.project com o modelo recém-extraído pelo VLM para evitar dessincronia pós-exportação.
-            let synced_project =
-                project_from_hmi_model(&output.model, "vlm_extraction", &s.catalog);
-            s.project = synced_project;
-            s.experion_model = Some(output.model);
-        }
         if let Err(err) = s.mark_clean_and_save() {
             s.has_unsaved_changes = true;
             s.log(format!(
@@ -2299,6 +2492,7 @@ async fn commit_xlsx_import(
     mode: ImportMode,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
+    let _tag_db_guard = state.1.lock().await;
     let (mut db, db_path, bytes, file_name) = {
         let s = state.0.read().await;
         let Some(pending) = &s.pending_xlsx else {
@@ -2329,10 +2523,10 @@ async fn commit_xlsx_import(
     .map_err(|e| format!("XLSX import worker failed: {e}"))??;
 
     let mut s = state.0.write().await;
+    s.push_undo_snapshot();
     s.tag_db = updated_db;
     s.pending_xlsx = None;
     if !s.project.instruments.is_empty() {
-        s.push_undo_snapshot();
         let options = s.auto_assign_options();
         let (enriched, _) = domain::enrich_from_tag_database(&s.project, &s.tag_db, &s.catalog);
         let (assigned, auto_rep) = domain::auto_assign_hmi_and_units(
@@ -2343,7 +2537,12 @@ async fn commit_xlsx_import(
             &options,
         );
         s.project = assigned;
+        s.project.review_initialized = true;
         s.last_auto_assign = Some(auto_rep);
+        s.invalidate_topology_confirmation(
+            "Planilha Excel importada e aplicada aos tags do projeto",
+        );
+        s.mark_dirty_and_autosave();
     }
     s.log(format!(
         "Base de tags atualizada: {} incluídos, {} atualizados, {} rejeitados.",
@@ -2406,11 +2605,20 @@ async fn upsert_tag_record(
     };
     let mut extra = input.extra_columns;
     if let Some(ft) = input.function_tag {
+        // Remove todas as chaves legadas de função HMI antes de gravar/limpar (`AUD-H23`).
+        for legacy_key in [
+            "Function Tag",
+            "function_tag",
+            "Function_Tag",
+            "Função HMI",
+            "Funcao HMI",
+            "Funcao_HMI",
+        ] {
+            extra.remove(legacy_key);
+        }
         let trimmed = ft.trim();
         if !trimmed.is_empty() {
             extra.insert("Function Tag".into(), trimmed.to_string());
-        } else {
-            extra.remove("Function Tag");
         }
     }
     let mut rec = TagRecord::new(
@@ -2424,6 +2632,7 @@ async fn upsert_tag_record(
     rec.extra_columns = extra;
     validate_tag_record(&rec, &ValidationConfig::default()).map_err(|e| e.to_string())?;
 
+    let _tag_db_guard = state.1.lock().await;
     let (db_snapshot, db_path) = {
         let s = state.0.read().await;
         (s.tag_db.clone(), s.tag_db_path.clone())
@@ -2446,6 +2655,7 @@ async fn delete_tag_record(
     tag: String,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
+    let _tag_db_guard = state.1.lock().await;
     let (db_snapshot, db_path) = {
         let s = state.0.read().await;
         (s.tag_db.clone(), s.tag_db_path.clone())
@@ -2530,7 +2740,8 @@ async fn generate_screen_from_tags(
     state: tauri::State<'_, ManagedState>,
 ) -> Result<AppSnapshot, String> {
     let mut s = state.0.write().await;
-    let (proj, count, omitted) = build_screen_from_tag_db(&s.tag_db, &tags)?;
+    let (proj, count, omitted) =
+        build_screen_from_tag_db_with_catalog(&s.tag_db, &tags, &s.catalog)?;
     if s.has_active_workspace() {
         s.push_undo_snapshot();
     }
@@ -2587,18 +2798,22 @@ fn apply_augmented_project(
     source_words: usize,
 ) -> PdfAugmentResult {
     let prev_name = state.project.name.clone();
-    let added = pdf::merge_extracted_into_project(&mut state.project, incoming);
-    let title_updated = state.project.name != prev_name;
+    let mut candidate = state.project.clone();
+    let (added, mutated) = pdf::merge_extracted_into_project(&mut candidate, incoming);
+    let title_updated = candidate.name != prev_name;
     if title_updated {
-        let cleaned = pid_pipeline::clean_pid_display_title(&state.project.name);
+        let cleaned = pid_pipeline::clean_pid_display_title(&candidate.name);
         if !cleaned.is_empty() {
-            state.project.name = cleaned;
+            candidate.name = cleaned;
         }
     }
-    if added > 0 {
+    if added > 0 || mutated || title_updated {
+        state.push_undo_snapshot();
+        state.project = candidate;
+    }
+    if added > 0 || mutated {
         // Recomputa vínculos hidráulicos/espaciais no próximo render Experion 4K para que
-        // tanto os tags prévios quanto os recém-recuperados pelo OCR recebam conexões de linha
-        // em vez de herdarem um `experion_model` obsoleto com `AttachmentRef::Unassigned`.
+        // tags novos OU unidades/alarmes/segurança atualizados pelo OCR reflitam imediatamente (`AUD-H02`).
         if let Some(prev_model) = state.experion_model.take() {
             sync_materialized_attachments_to_project(&mut state.project, &prev_model);
         }
@@ -2622,12 +2837,16 @@ fn apply_augmented_project(
             state.project.name
         ));
     }
-    if added > 0 || title_updated {
+    if added > 0 || mutated || title_updated {
         state.mark_dirty_and_autosave();
     }
     if added > 0 {
         state.log(format!(
             "{engine_label}: +{added} tag(s) recuperado(s) ({total} no total · {source_words} palavras analisadas)."
+        ));
+    } else if mutated {
+        state.log(format!(
+            "{engine_label}: unidades/alarmes/segurança enriquecidos em tags existentes ({source_words} palavras analisadas)."
         ));
     }
     PdfAugmentResult {
@@ -2641,22 +2860,33 @@ fn apply_augmented_project(
 
 /// Recebe palavras e anotações extraídas pelo `pdfjs-dist` (Form XObjects, CID/ToUnicode,
 /// `/Rotate`, `/Annots` indiretos) e mescla novos tags no projeto PDF ativo sem recarregar o canvas.
+/// Valida `expected_source_revision` para impedir corrupção cross-projeto (`AUD-C10`).
 #[tauri::command]
 async fn augment_pdf_from_words(
     pages: Vec<ExternalPdfPageInput>,
     source_label: Option<String>,
+    expected_source_revision: Option<u64>,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<PdfAugmentResult, String> {
     let label = source_label
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "PDF.js".to_string());
-    let project_name = {
+    let (project_name, catalog) = {
         let s = state.0.read().await;
-        if s.project.name.trim().is_empty() {
+        if let Some(expected) = expected_source_revision {
+            if s.source_revision != expected {
+                return Err(format!(
+                    "stale_source_revision: revisão esperada {expected}, atual {}.",
+                    s.source_revision
+                ));
+            }
+        }
+        let pname = if s.project.name.trim().is_empty() {
             "document.pdf".to_string()
         } else {
             s.project.name.clone()
-        }
+        };
+        (pname, s.catalog.clone())
     };
     let source_words: usize = pages.iter().map(|p| p.words.len()).sum();
     if source_words == 0 {
@@ -2741,7 +2971,12 @@ async fn augment_pdf_from_words(
             }
         }
         let coord = format!("pt; origin=top-left; y=down; {label_clone}");
-        match pdf::extract_project_from_pages_labeled(&project_name, extracted_pages, &coord) {
+        match pdf::extract_project_from_pages_labeled_with_catalog(
+            &project_name,
+            extracted_pages,
+            &coord,
+            &catalog,
+        ) {
             Ok((proj, _)) => Ok::<Project, String>(proj),
             Err(_) => Ok(Project {
                 name: project_name,
@@ -2754,6 +2989,14 @@ async fn augment_pdf_from_words(
     .map_err(|e| format!("PDF.js augment worker failed: {e}"))??;
 
     let mut s = state.0.write().await;
+    if let Some(expected) = expected_source_revision {
+        if s.source_revision != expected {
+            return Err(format!(
+                "stale_source_revision: documento alterado durante augment_pdf_from_words (esperado {expected}, atual {}).",
+                s.source_revision
+            ));
+        }
+    }
     Ok(apply_augmented_project(
         &mut s,
         incoming,
@@ -2765,25 +3008,45 @@ async fn augment_pdf_from_words(
 /// Executa OCR nativo offline (`Windows.Media.Ocr` no Windows 10/11 ou `tesseract`/PP-OCRv5)
 /// sobre tiles PNG em alta resolução renderizados no frontend via `pdfjs-dist`, recuperando
 /// tags de fontes CAD SHX traçadas em curvas e PDFs escaneados.
+/// Valida `expected_source_revision` para impedir corrupção cross-projeto (`AUD-C10`).
 #[tauri::command]
 async fn ocr_pdf_tiles(
     tiles: Vec<ocr::PdfOcrTileInput>,
+    expected_source_revision: Option<u64>,
     state: tauri::State<'_, ManagedState>,
 ) -> Result<PdfAugmentResult, String> {
-    let project_name = {
+    let (project_name, catalog) = {
         let s = state.0.read().await;
-        if s.project.name.trim().is_empty() {
+        if let Some(expected) = expected_source_revision {
+            if s.source_revision != expected {
+                return Err(format!(
+                    "stale_source_revision: revisão esperada {expected}, atual {}.",
+                    s.source_revision
+                ));
+            }
+        }
+        let pname = if s.project.name.trim().is_empty() {
             "document.pdf".to_string()
         } else {
             s.project.name.clone()
-        }
+        };
+        (pname, s.catalog.clone())
     };
-    let (incoming, source_words, engine) =
-        tokio::task::spawn_blocking(move || ocr::ocr_pdf_tiles(&project_name, tiles))
-            .await
-            .map_err(|e| format!("PDF OCR worker failed: {e}"))??;
+    let (incoming, source_words, engine) = tokio::task::spawn_blocking(move || {
+        ocr::ocr_pdf_tiles_with_catalog(&project_name, tiles, &catalog)
+    })
+    .await
+    .map_err(|e| format!("PDF OCR worker failed: {e}"))??;
 
     let mut s = state.0.write().await;
+    if let Some(expected) = expected_source_revision {
+        if s.source_revision != expected {
+            return Err(format!(
+                "stale_source_revision: documento alterado durante OCR (esperado {expected}, atual {}).",
+                s.source_revision
+            ));
+        }
+    }
     Ok(apply_augmented_project(
         &mut s,
         incoming,
@@ -2826,6 +3089,7 @@ pub fn run() {
             export_project,
             render_experion_4k_preview,
             load_sample_process_demo,
+            run_vlm_extraction_on_source,
             export_experion_pipeline_zip,
             pick_and_import_xlsx_smart,
             switch_xlsx_sheet,
@@ -2967,6 +3231,7 @@ mod persistence_tests {
             auto_accept_resolved: true,
             expand_registry_multiple: false,
             tag_db: TagDatabase::new(),
+            previous_tag_db: None,
             tag_db_path,
             session_path,
             has_unsaved_changes: false,

@@ -1,16 +1,10 @@
 //! Parser e validacao de tags ISA-5.1.
-//!
-//! Nao foi compilado nem testado.
 
-pub mod registry;
 pub mod scan;
 pub mod tables;
 pub mod tag;
 pub mod validator;
 
-pub use registry::{
-    heuristic_hmi_letters, HmiResolution, RegistryEntry, RegistryStatus, TagKey, TagRegistry,
-};
 pub use scan::{find_tags, find_tags_with, ScanOptions, TagMatch};
 pub use tables::Tables;
 pub use tag::{diagnose_tag, normalize_tag_text, parse_tag, IsaTag, TagParts};
@@ -47,8 +41,4 @@ pub enum IsaError {
     InvalidTag(String),
     #[error("tag ISA-5.1 invalida {input:?}: {kind}")]
     Parse { input: String, kind: TagErrorKind },
-    #[error("erro de regex: {0}")]
-    Regex(String),
-    #[error("registro de tags invalido: {0}")]
-    Registry(String),
 }

@@ -443,11 +443,18 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             ConnectorDirection::Inbound => &mut used_in_y,
             ConnectorDirection::Outbound => &mut used_out_y,
         };
-        while used.iter().any(|&y| (y - cy).abs() < 88.0) {
+        let h = 76.0;
+        let min_cy = HEADER_H + 56.0 + h * 0.5;
+        let max_cy = CANVAS_H - OUTER_MARGIN - h * 0.5;
+        cy = cy.clamp(min_cy, max_cy);
+        while used.iter().any(|&y| (y - cy).abs() < 88.0) && cy + 96.0 <= max_cy {
             cy += 96.0;
         }
+        while used.iter().any(|&y| (y - cy).abs() < 88.0) && cy - 96.0 >= min_cy {
+            cy -= 96.0;
+        }
+        cy = cy.clamp(min_cy, max_cy);
         used.push(cy);
-        let h = 76.0;
         let (x, w, anchor_x) = match conn.direction {
             ConnectorDirection::Inbound => (X_IN_START, W_IN_CONN, X_IN_END),
             ConnectorDirection::Outbound => (X_OUT_START, W_OUT_CONN, X_OUT_START),
@@ -648,6 +655,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     let mut nav_packages = Vec::new();
     let mut nav_rect_by_tag: HashMap<String, Rect> = HashMap::new();
     let mut top_left_y: f64 = 195.0;
+    let mut top_mid_y: f64 = 380.0;
     let mut motor_panel_y: f64 = 1245.0;
     let mut top_mid_pkg_rect: Option<Rect> = None;
 
@@ -662,11 +670,14 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             motor_panel_y = y + h + 16.0;
             Rect::new(x, y, 260.0, h)
         } else if pkg.zone_hint == ZoneHint::TopMid {
-            // Auxiliary skid/package faceplate on the right side of zone-top-mid
+            // Auxiliary skid/package faceplate(s) stacked cleanly on the right side of zone-top-mid
             let h = 165.0 + extra_chip_h;
-            let y = 380.0_f64.min(z_top_mid.max_y() - h - 14.0);
+            let y = top_mid_y.min(z_top_mid.max_y() - h - 14.0);
             let r = Rect::new(z_top_mid.max_x() - 445.0, y, 420.0, h);
-            top_mid_pkg_rect = Some(r);
+            top_mid_y = y + h + 20.0;
+            if top_mid_pkg_rect.is_none() {
+                top_mid_pkg_rect = Some(r);
+            }
             r
         } else {
             // Stacked cleanly on left side of zone-top-left (Machinery Monitoring / Aux UCP)
@@ -720,7 +731,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     let suction_slots = if suction_valves.len() == 2 && duplex_filter_rect.is_some() {
         vec![550.0, 735.0]
     } else {
-        distribute_spaced_x(540.0, suction_end, &suction_valves, None)
+        distribute_spaced_x(540.0, suction_end, &suction_valves)
     };
     for (v, &cx) in suction_valves.iter().zip(suction_slots.iter()) {
         let pv = build_placed_valve(v, cx, Y_MAIN, false);
@@ -782,7 +793,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
                 valves.push(pv);
             }
         } else {
-            let slots = distribute_spaced_x(disch_start, disch_end, &discharge_valves, None);
+            let slots = distribute_spaced_x(disch_start, disch_end, &discharge_valves);
             for (v, &cx) in discharge_valves.iter().zip(slots.iter()) {
                 let pv = build_placed_valve(v, cx, Y_MAIN, false);
                 valve_pos_by_tag.insert(v.tag.clone(), (cx, Y_MAIN));
@@ -826,7 +837,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         // 3 recycle valves spaced generously to leave room for an inline spec break
         vec![2515.0, 2765.0, 3145.0]
     } else {
-        distribute_spaced_x(rec_cursor, X_OUT_START - 125.0, &rec_valves, None)
+        distribute_spaced_x(rec_cursor, X_OUT_START - 125.0, &rec_valves)
     };
     for (idx, (v, &cx)) in rec_valves.iter().zip(rec_positions.iter()).enumerate() {
         let mut pv = build_placed_valve(v, cx, Y_RECYCLE, false);
@@ -850,14 +861,15 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         valves.push(pv);
     }
 
-    // 4c. Flare / Suction Relief lane (Y_FLARE = 215): support 1 or multiple PSVs without stacking
+    // 4c. Flare / Suction Relief lane (Y_FLARE = 215): support 1 or multiple PSVs + BDVs/RDs/FEs without stacking
     let mut flare_valves: Vec<&ValveNode> = model
         .valves
         .iter()
         .filter(|v| v.lane_hint == LaneHint::Flare)
         .collect();
     flare_valves.sort_by_key(|v| v.order);
-    let mut psv_x_opt: Option<f64> = None;
+    let mut psv_xs: Vec<f64> = Vec::new();
+    let mut flare_first_x: Option<f64> = None;
     let suction_psv_x = duplex_filter_rect
         .map(|r| (r.max_x() + 100.0).max(z_top_mid.min_x() + 55.0)) // 1100
         .unwrap_or(z_top_mid.min_x() + 80.0);
@@ -867,20 +879,40 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         let is_psv = matches!(v.kind, ValveKind::PressureSafetyAngle { .. });
         let cx = if is_psv {
             let px = (suction_psv_x + (psv_idx as f64) * 380.0).min(X_OUT_START - 420.0);
-            if psv_x_opt.is_none() {
-                psv_x_opt = Some(px);
-            }
+            psv_xs.push(px);
             psv_idx += 1;
             px
         } else {
-            let x = (z_top_right.min_x() + 560.0 + (non_psv_idx as f64) * 200.0)
-                .min(X_OUT_START - 125.0);
+            let base_x = (z_top_right.min_x() + 560.0).max(recycle_tee_x + 120.0);
+            let x = (base_x + (non_psv_idx as f64) * 200.0).min(X_OUT_START - 125.0);
             non_psv_idx += 1;
             x
         };
+        flare_first_x = Some(flare_first_x.map_or(cx, |prev| prev.min(cx)));
         let pv = build_placed_valve(v, cx, Y_FLARE, is_psv);
         valve_pos_by_tag.insert(v.tag.clone(), (cx, Y_FLARE));
         valves.push(pv);
+    }
+
+    // Place any FlowElements assigned to the Flare lane
+    let mut flare_fe: Vec<&FlowElementNode> = model
+        .flow_elements
+        .iter()
+        .filter(|f| f.lane_hint == LaneHint::Flare)
+        .collect();
+    flare_fe.sort_by_key(|f| f.order);
+    let mut flare_fe_x = (z_top_right.min_x() + 180.0).max(recycle_tee_x + 95.0);
+    for f in &flare_fe {
+        let fe_tag_w = (estimate_text_width(&f.tag, 18.0, true) + 12.0).max(56.0);
+        flow_elements.push(PlacedFlowElement {
+            node: (*f).clone(),
+            cx: flare_fe_x,
+            cy: Y_FLARE,
+            rect: Rect::new(flare_fe_x - fe_tag_w * 0.5, Y_FLARE - 30.0, fe_tag_w, 82.0),
+        });
+        fe_pos_by_tag.insert(f.tag.clone(), (flare_fe_x, Y_FLARE));
+        flare_first_x = Some(flare_first_x.map_or(flare_fe_x, |prev| prev.min(flare_fe_x)));
+        flare_fe_x = (flare_fe_x + fe_tag_w.max(120.0)).min(X_OUT_START - 160.0);
     }
 
     // 4d. Drain lanes (Y_DRAIN_1 = 1520, Y_DRAIN_2 = 1790, Y_DRAIN_3 = 1960)
@@ -889,18 +921,35 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         (LaneHint::Drain2, Y_DRAIN_2),
         (LaneHint::Drain3, Y_DRAIN_3),
     ] {
+        let mut d_fe: Vec<&FlowElementNode> = model
+            .flow_elements
+            .iter()
+            .filter(|f| f.lane_hint == lane)
+            .collect();
+        d_fe.sort_by_key(|f| f.order);
         let mut d_valves: Vec<&ValveNode> = model
             .valves
             .iter()
             .filter(|v| v.lane_hint == lane)
             .collect();
         d_valves.sort_by_key(|v| v.order);
-        let start_dx = if lane == LaneHint::Drain1 {
+        let mut start_dx = if lane == LaneHint::Drain1 {
             disch_drain_tee_x + 115.0 // 2835 -> 3 valves fit cleanly before X_OUT_START=3340
         } else {
             z_disch.min_x() + 440.0 // 2560
         };
-        let slots = distribute_spaced_x(start_dx, X_OUT_START - 125.0, &d_valves, None);
+        for f in &d_fe {
+            let fe_tag_w = (estimate_text_width(&f.tag, 18.0, true) + 12.0).max(52.0);
+            flow_elements.push(PlacedFlowElement {
+                node: (*f).clone(),
+                cx: start_dx,
+                cy: lane_val,
+                rect: Rect::new(start_dx - fe_tag_w * 0.5, lane_val - 30.0, fe_tag_w, 82.0),
+            });
+            fe_pos_by_tag.insert(f.tag.clone(), (start_dx, lane_val));
+            start_dx = (start_dx + fe_tag_w.max(110.0)).min(X_OUT_START - 200.0);
+        }
+        let slots = distribute_spaced_x(start_dx, X_OUT_START - 125.0, &d_valves);
         for (v, &cx) in d_valves.iter().zip(slots.iter()) {
             let pv = build_placed_valve(v, cx, lane_val, false);
             valve_pos_by_tag.insert(v.tag.clone(), (cx, lane_val));
@@ -1018,6 +1067,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     }
 
     // 5b. Explicit Top-mid instruments (strictly clearing ALL aux equipment, PSV captions & packages)
+    let psv_x_opt: Option<f64> = psv_xs.iter().copied().reduce(f64::max);
     let psv_clear_x = psv_x_opt
         .map(|px| px + 215.0)
         .unwrap_or(z_top_mid.min_x() + 28.0);
@@ -1349,7 +1399,9 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         || model.connectors.iter().any(|c| {
             c.lane_hint == LaneHint::Recycle && c.direction == ConnectorDirection::Outbound
         });
-    let dr_start_x = if has_recycle_riser && disch_fe.is_empty() {
+    let has_non_psv_flare_riser = psv_xs.is_empty() && flare_first_x.is_some();
+    let has_right_vertical_riser = has_recycle_riser || has_non_psv_flare_riser;
+    let dr_start_x = if has_right_vertical_riser && disch_fe.is_empty() {
         (recycle_tee_x + 36.0).max(z_disch.min_x() + 28.0)
     } else {
         z_disch.min_x() + 28.0
@@ -1359,7 +1411,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     for inst in &g_discharge_right {
         let mut x = if inst.controls_valve.is_some() && dr_row == 0 {
             dr_x.max(recycle_tee_x + 48.0)
-        } else if has_recycle_riser
+        } else if has_right_vertical_riser
             && dr_row == 0
             && dr_x < recycle_tee_x + 28.0
             && dr_x + DATA_BOX_W > recycle_tee_x - 24.0
@@ -1385,11 +1437,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         let rect = Rect::new(x, y, DATA_BOX_W, DATA_BOX_H);
         let taps = if inst.linked_to.is_some() || dr_row > 1 {
             Vec::new()
-        } else if dr_row == 1 {
-            let tap_x = safe_main_tap_x(rect.cx(), z_disch.min_x() + 28.0, X_OUT_START - 24.0);
-            vec![(tap_x, Y_MAIN)]
         } else {
-            let tap_x = rect.cx().min(z_disch.min_x() + 70.0);
+            let tap_x = safe_main_tap_x(rect.cx(), z_disch.min_x() + 28.0, X_OUT_START - 24.0);
             vec![(tap_x, Y_MAIN)]
         };
         inst_rect_by_tag.insert(inst.tag.clone(), rect);
@@ -1615,8 +1664,13 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         ));
     }
 
-    // Suction Relief to Flare Header
-    if let Some(psv_x) = psv_x_opt {
+    // Suction Relief / Flare Header: draw a vertical riser for EVERY PSV and always connect
+    // Flare-lane valves (BDVs, RuptureDiscs, PSVs) or outbound Flare connectors to X_OUT_START.
+    let has_flare_conn = model
+        .connectors
+        .iter()
+        .any(|c| c.lane_hint == LaneHint::Flare && c.direction == ConnectorDirection::Outbound);
+    if !psv_xs.is_empty() || flare_first_x.is_some() || has_flare_conn {
         let psv_in_ln = model
             .pipes
             .iter()
@@ -1625,25 +1679,72 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             .unwrap_or_default();
         let flare_ln = find_pipe_ln("flare", LaneHint::Flare);
 
-        let psv_inlet = route_manhattan(&[(psv_x, Y_MAIN), (psv_x, Y_FLARE + 24.0)]);
-        pipes.push(make_routed_pipe_above(
-            "pipe-psv-inlet",
-            &psv_in_ln,
-            PipeClass::AuxReliefLube,
-            LaneHint::Flare,
-            psv_inlet,
-            vec![(psv_x, 650.0, -90.0)],
-            Some((psv_x + 92.0, 655.0)),
-        ));
+        for (i, &psv_x) in psv_xs.iter().enumerate() {
+            let psv_inlet = route_manhattan(&[(psv_x, Y_MAIN), (psv_x, Y_FLARE + 24.0)]);
+            let id = if i == 0 {
+                "pipe-psv-inlet".to_string()
+            } else {
+                format!("pipe-psv-inlet-{i}")
+            };
+            pipes.push(make_routed_pipe_above(
+                &id,
+                if i == 0 { &psv_in_ln } else { "" },
+                PipeClass::AuxReliefLube,
+                LaneHint::Flare,
+                psv_inlet,
+                vec![(psv_x, 650.0, -90.0)],
+                if i == 0 {
+                    Some((psv_x + 92.0, 655.0))
+                } else {
+                    None
+                },
+            ));
+        }
 
-        let flare_out = route_manhattan(&[(psv_x + 24.0, Y_FLARE), (X_OUT_START, Y_FLARE)]);
+        let header_start_x = if let Some(&first_psv) = psv_xs.first() {
+            first_psv + 24.0
+        } else if flare_first_x.is_some() {
+            // Route vertical feed riser along the dedicated recycle_tee_x corridor (strictly
+            // upstream of all flare valves/FEs and clear of valve status chips and discharge cards).
+            let riser_x = recycle_tee_x;
+            let riser_y_start = if has_recycle_riser { Y_RECYCLE } else { Y_MAIN };
+            let riser_arrow_y = if has_recycle_riser {
+                (Y_RECYCLE + Y_FLARE) * 0.5
+            } else {
+                650.0
+            };
+            let riser = route_manhattan(&[(riser_x, riser_y_start), (riser_x, Y_FLARE)]);
+            pipes.push(make_routed_pipe_above(
+                "pipe-flare-riser",
+                "",
+                PipeClass::AuxReliefLube,
+                LaneHint::Flare,
+                riser,
+                vec![(riser_x, riser_arrow_y, -90.0)],
+                None,
+            ));
+            riser_x
+        } else {
+            z_top_right.min_x() + 120.0
+        };
+        let flare_out = route_manhattan(&[(header_start_x, Y_FLARE), (X_OUT_START, Y_FLARE)]);
+        let mut flare_arrows = Vec::new();
+        if header_start_x < 1940.0 {
+            flare_arrows.push((1980.0, Y_FLARE, 0.0));
+        }
+        if header_start_x < 2920.0 {
+            flare_arrows.push((2960.0, Y_FLARE, 0.0));
+        }
+        if flare_arrows.is_empty() {
+            flare_arrows.push(((header_start_x + X_OUT_START) * 0.5, Y_FLARE, 0.0));
+        }
         pipes.push(make_routed_pipe_above(
             "pipe-flare-out",
             &flare_ln,
             PipeClass::AuxReliefLube,
             LaneHint::Flare,
             flare_out,
-            vec![(1980.0, Y_FLARE, 0.0), (2960.0, Y_FLARE, 0.0)],
+            flare_arrows,
             Some((2950.0, Y_FLARE - 20.0)),
         ));
     }
@@ -1831,14 +1932,15 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             ),
         ];
 
-        // Evaluate discrete card tiers from full standard (220x124) down to ultra-dense (132x68)
+        // Evaluate discrete card tiers from full standard (220x124) down to ultra-dense (116x60)
         // and pick the largest tier whose collision-free slot capacity fits all deferred instruments.
-        let tiers: [(f64, f64, f64); 5] = [
+        let tiers: [(f64, f64, f64); 6] = [
             (DATA_BOX_W, DATA_BOX_H, 18.0),
             (190.0, 100.0, 14.0),
             (166.0, 86.0, 12.0),
             (146.0, 76.0, 10.0),
             (132.0, 68.0, 8.0),
+            (116.0, 60.0, 6.0),
         ];
 
         let collect_slots = |cw: f64, ch: f64, gap: f64| -> Vec<(Rect, (f64, f64))> {
@@ -1878,6 +1980,28 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             chosen_slots = slots;
             if enough {
                 break;
+            }
+        }
+
+        // Guaranteed non-dropping overflow grid if a massive P&ID exceeds even the 6th tier's
+        // obstacle-free capacity (never silently drop instruments from the HMI).
+        if chosen_slots.len() < deferred_unassigned.len() {
+            let need = deferred_unassigned.len() - chosen_slots.len();
+            let (cw, ch, gap) = (116.0_f64, 60.0_f64, 6.0_f64);
+            let reg = Rect::new(
+                OUTER_MARGIN + 20.0,
+                HEADER_H + 64.0,
+                CANVAS_W - OUTER_MARGIN * 2.0 - 40.0,
+                CANVAS_H - HEADER_H - OUTER_MARGIN - 84.0,
+            );
+            let zb = (reg.min_x(), reg.max_x());
+            let cols = (((reg.w + gap) / (cw + gap)).floor() as usize).max(1);
+            for extra_i in 0..need {
+                let c = extra_i % cols;
+                let r = extra_i / cols;
+                let x = (reg.x + (c as f64) * (cw + gap)).min(reg.max_x() - cw);
+                let y = (reg.max_y() - ch - (r as f64) * (ch + gap)).max(reg.y);
+                chosen_slots.push((Rect::new(x, y, cw, ch), zb));
             }
         }
 
@@ -2124,7 +2248,6 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     }
 
     // 8. Design Basis summary panel omitted so the full lower canvas is dedicated to the synoptic
-    let _ = x_casing_drain;
     let specs_panel = SpecsPanelLayout {
         rect: Rect::new(0.0, 0.0, 0.0, 0.0),
         rows: Vec::new(),
@@ -2278,12 +2401,7 @@ fn is_actuated(kind: &ValveKind) -> bool {
     )
 }
 
-fn distribute_spaced_x(
-    start_x: f64,
-    end_x: f64,
-    valves: &[&ValveNode],
-    avoid_band: Option<(f64, f64)>,
-) -> Vec<f64> {
+fn distribute_spaced_x(start_x: f64, end_x: f64, valves: &[&ValveNode]) -> Vec<f64> {
     if valves.is_empty() {
         return Vec::new();
     }
@@ -2314,11 +2432,6 @@ fn distribute_spaced_x(
     for (idx, _) in valves.iter().enumerate() {
         if idx > 0 {
             cursor += gaps[idx - 1] * scale;
-        }
-        if let Some((a0, a1)) = avoid_band {
-            if cursor >= a0 && cursor <= a1 {
-                cursor = (a1 + 45.0).min(end_x);
-            }
         }
         xs.push(cursor.min(end_x));
     }
@@ -2467,7 +2580,7 @@ pub(crate) fn build_placed_valve_ex(
 
     let tag_rect = text_rect(label_x, label_y, &node.tag, 20.0, true, &label_anchor);
     let label_rect = match &node.kind {
-        ValveKind::PressureSafetyAngle { .. } => {
+        ValveKind::PressureSafetyAngle { .. } | ValveKind::RuptureDisc { .. } => {
             if let Some(sp_line) = node.kind.psv_display_caption() {
                 let sp_rect = text_rect(
                     label_x,

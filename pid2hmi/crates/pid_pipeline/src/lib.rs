@@ -12,7 +12,6 @@ pub mod design_constants;
 pub mod ir;
 pub mod process_graph;
 pub mod qa_gate;
-pub mod scada_export;
 pub mod stage1_ingest;
 pub mod stage2_extract;
 pub mod stage3_layout;
@@ -43,10 +42,6 @@ pub use process_graph::{
 pub use qa_gate::{
     validate_export_pre_write, validate_pre_render, ExportValidationReport, QaGateReport,
     QaGateViolation, QaGateViolationKind,
-};
-pub use scada_export::{
-    export_dexpi_2_0_1_xml, export_fuxa_svg_widget, export_intouch_grouped_svg,
-    export_rapid_scada_scheme_xml, ScadaExportError,
 };
 pub use stage1_ingest::{ingest_pid_file, IngestConfig, IngestError, IngestResult, TileKind};
 pub use stage2_extract::{

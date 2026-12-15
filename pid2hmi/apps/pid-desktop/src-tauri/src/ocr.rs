@@ -7,10 +7,10 @@
 //!    compilado com `--features ocr` e modelos configurados em `PID2HMI_OCR_MODELS_DIR`.
 //! 3. Fallback Linux/macOS: `tesseract` CLI (TSV com bounding boxes) quando presente no PATH.
 
-use crate::domain::{Instrument, Project};
+use crate::domain::{Catalog, Instrument, Project};
 use crate::pdf::{
-    append_unique_annotation_words, extract_project_from_pages_labeled, ExtractedPage, PdfSource,
-    Word,
+    append_unique_annotation_words, extract_project_from_pages_labeled_with_catalog, ExtractedPage,
+    PdfSource, Word,
 };
 use base64::Engine;
 use image::DynamicImage;
@@ -18,7 +18,6 @@ use pid_ocr::{extract_pid_tags_from_spans, OarOcrEngine, OcrModelConfig, OcrTagC
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
-#[cfg(not(target_os = "windows"))]
 use std::sync::OnceLock;
 
 /// Entrada de um tile PNG rasterizado no frontend (`pdfjs-dist`) para OCR nativo em Rust.
@@ -54,7 +53,8 @@ fn has_tesseract_cli() -> bool {
 pub fn is_native_ocr_available() -> bool {
     #[cfg(target_os = "windows")]
     {
-        true
+        static HAS_WIN_OCR: OnceLock<bool> = OnceLock::new();
+        *HAS_WIN_OCR.get_or_init(|| create_windows_ocr_engine().is_ok())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -90,6 +90,19 @@ pub fn unrotate_cw90_bbox(rb: [f64; 4], orig_w: f64, orig_h: f64) -> [f64; 4] {
     let x1 = rb[3].clamp(x0, orig_w);
     let y0 = (orig_h - rb[2]).clamp(0.0, orig_h);
     let y1 = (orig_h - rb[0]).clamp(y0, orig_h);
+    [x0, y0, x1, y1]
+}
+
+/// Converte um bounding box reconhecido na imagem rotacionada 270° CW (90° CCW) de volta para as
+/// coordenadas da imagem original `(orig_w × orig_h)`.
+///
+/// Na rotação 270° CW (`image::DynamicImage::rotate270`), o ponto `(x, y)` vai para
+/// `(rx, ry) = (y, W - x)`, logo a inversa é `x = W - ry` e `y = rx`.
+pub fn unrotate_cw270_bbox(rb: [f64; 4], orig_w: f64, orig_h: f64) -> [f64; 4] {
+    let x0 = (orig_w - rb[3]).clamp(0.0, orig_w);
+    let x1 = (orig_w - rb[1]).clamp(x0, orig_w);
+    let y0 = rb[0].clamp(0.0, orig_h);
+    let y1 = rb[2].clamp(y0, orig_h);
     [x0, y0, x1, y1]
 }
 
@@ -135,7 +148,10 @@ fn create_windows_ocr_engine() -> Result<windows::Media::Ocr::OcrEngine, String>
 }
 
 #[cfg(target_os = "windows")]
-fn recognize_single_pass_windows(img: &DynamicImage) -> Result<Vec<(String, [f64; 4])>, String> {
+fn recognize_single_pass_windows(
+    engine: &windows::Media::Ocr::OcrEngine,
+    img: &DynamicImage,
+) -> Result<Vec<(String, [f64; 4])>, String> {
     use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
@@ -182,7 +198,6 @@ fn recognize_single_pass_windows(img: &DynamicImage) -> Result<Vec<(String, [f64
     )
     .map_err(|e| format!("WinRT SoftwareBitmap: {e}"))?;
 
-    let engine = create_windows_ocr_engine()?;
     let result = engine
         .RecognizeAsync(&bitmap)
         .map_err(|e| format!("Windows OCR RecognizeAsync: {e}"))?
@@ -310,12 +325,14 @@ fn recognize_single_pass_tesseract(img: &DynamicImage) -> Result<Vec<(String, [f
 }
 
 #[cfg(not(target_os = "windows"))]
-fn recognize_single_pass_oar(img: &DynamicImage) -> Result<Vec<(String, [f64; 4])>, String> {
+fn recognize_single_pass_oar(
+    engine: &OarOcrEngine,
+    min_confidence: f32,
+    img: &DynamicImage,
+) -> Result<Vec<(String, [f64; 4])>, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static OAR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    let config = OcrModelConfig::from_env();
-    let engine = OarOcrEngine::new(&config).map_err(|e| e.to_string())?;
     let tmp_dir = std::env::temp_dir();
     let seq = OAR_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_path = tmp_dir.join(format!("pid2hmi_oar_{}_{seq}.png", std::process::id()));
@@ -326,13 +343,85 @@ fn recognize_single_pass_oar(img: &DynamicImage) -> Result<Vec<(String, [f64; 4]
     let spans = spans.map_err(|e| e.to_string())?;
     Ok(spans
         .into_iter()
-        .filter(|s| s.confidence >= config.min_confidence && !s.text.trim().is_empty())
+        .filter(|s| s.confidence >= min_confidence && !s.text.trim().is_empty())
         .map(|s| (s.text.trim().to_string(), s.bbox))
         .collect())
 }
 
 type RawOcrWord = (String, [f64; 4], bool);
-type SinglePassFn = fn(&DynamicImage) -> Result<Vec<(String, [f64; 4])>, String>;
+
+/// Sessão de motor OCR reutilizada entre todos os tiles de um lote (`AUD-H07`).
+enum OcrBatchSession {
+    #[cfg(target_os = "windows")]
+    Windows(windows::Media::Ocr::OcrEngine),
+    #[cfg(not(target_os = "windows"))]
+    Oar {
+        engine: OarOcrEngine,
+        min_confidence: f32,
+    },
+    #[cfg(not(target_os = "windows"))]
+    Tesseract,
+}
+
+impl OcrBatchSession {
+    fn open() -> Result<Self, String> {
+        #[cfg(target_os = "windows")]
+        {
+            Ok(Self::Windows(create_windows_ocr_engine()?))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if pid_ocr::ocr_backend_enabled() {
+                let config = OcrModelConfig::from_env();
+                if config.validate_files().is_ok() {
+                    if let Ok(engine) = OarOcrEngine::new(&config) {
+                        return Ok(Self::Oar {
+                            engine,
+                            min_confidence: config.min_confidence,
+                        });
+                    }
+                }
+            }
+            Ok(Self::Tesseract)
+        }
+    }
+
+    fn engine_name(&self) -> &'static str {
+        match self {
+            #[cfg(target_os = "windows")]
+            Self::Windows(_) => "Windows.Media.Ocr",
+            #[cfg(not(target_os = "windows"))]
+            Self::Oar { .. } => "PP-OCRv5 (oar-ocr)",
+            #[cfg(not(target_os = "windows"))]
+            Self::Tesseract => "Tesseract CLI",
+        }
+    }
+
+    fn max_native_dim(&self) -> u32 {
+        match self {
+            #[cfg(target_os = "windows")]
+            Self::Windows(_) => windows::Media::Ocr::OcrEngine::MaxImageDimension()
+                .unwrap_or(2600)
+                .max(512),
+            #[cfg(not(target_os = "windows"))]
+            Self::Oar { .. } | Self::Tesseract => 4096,
+        }
+    }
+
+    fn run_pass(&self, img: &DynamicImage) -> Result<Vec<(String, [f64; 4])>, String> {
+        match self {
+            #[cfg(target_os = "windows")]
+            Self::Windows(engine) => recognize_single_pass_windows(engine, img),
+            #[cfg(not(target_os = "windows"))]
+            Self::Oar {
+                engine,
+                min_confidence,
+            } => recognize_single_pass_oar(engine, *min_confidence, img),
+            #[cfg(not(target_os = "windows"))]
+            Self::Tesseract => recognize_single_pass_tesseract(img),
+        }
+    }
+}
 
 /// Calcula grade de tiles sobrepostos garantindo 100% de cobertura da imagem,
 /// mesmo para plantas A0/A1 escaneadas a 300+ DPI (> 8220 px).
@@ -366,45 +455,44 @@ pub fn compute_ocr_tile_rects(orig_w: u32, orig_h: u32) -> Vec<(u32, u32, u32, u
     rects
 }
 
-/// Reconhece palavras em uma imagem (passo 0° horizontal + passo 90° CW para texto vertical CAD).
+/// Reconhece palavras em uma imagem (passo 0° horizontal + passos 90° CW e 270° CW para texto vertical CAD).
 fn recognize_image_words_raw(
+    session: &OcrBatchSession,
     img: &DynamicImage,
     include_vertical_pass: bool,
 ) -> Result<(Vec<RawOcrWord>, &'static str), String> {
     let orig_w = f64::from(img.width().max(1));
     let orig_h = f64::from(img.height().max(1));
+    let engine = session.engine_name();
 
-    #[cfg(target_os = "windows")]
-    let (engine, run_pass): (&'static str, SinglePassFn) =
-        ("Windows.Media.Ocr", recognize_single_pass_windows);
-    #[cfg(not(target_os = "windows"))]
-    let (engine, run_pass): (&'static str, SinglePassFn) =
-        if pid_ocr::ocr_backend_enabled() && OcrModelConfig::from_env().validate_files().is_ok() {
-            ("PP-OCRv5 (oar-ocr)", recognize_single_pass_oar)
-        } else {
-            ("Tesseract CLI", recognize_single_pass_tesseract)
-        };
-
-    let horiz = run_pass(img)?;
+    let horiz = session.run_pass(img)?;
     let mut out: Vec<RawOcrWord> = horiz.into_iter().map(|(t, b)| (t, b, false)).collect();
 
     if include_vertical_pass {
-        let rotated = img.rotate90();
-        if let Ok(rot_words) = run_pass(&rotated) {
-            for (text, rb) in rot_words {
-                let orig_b = unrotate_cw90_bbox(rb, orig_w, orig_h);
-                let cx = (orig_b[0] + orig_b[2]) * 0.5;
-                let cy = (orig_b[1] + orig_b[3]) * 0.5;
-                // Evita duplicar palavras horizontais que por acaso também foram lidas no passo 90°.
-                let dup = out.iter().any(|(et, eb, _)| {
-                    et.eq_ignore_ascii_case(&text)
-                        && ((eb[0] + eb[2]) * 0.5 - cx).abs() <= 14.0
-                        && ((eb[1] + eb[3]) * 0.5 - cy).abs() <= 14.0
-                });
-                if !dup {
-                    out.push((text, orig_b, true));
+        let mut push_rotated =
+            |rot_words: Vec<(String, [f64; 4])>, unrotate: fn([f64; 4], f64, f64) -> [f64; 4]| {
+                for (text, rb) in rot_words {
+                    let orig_b = unrotate(rb, orig_w, orig_h);
+                    let cx = (orig_b[0] + orig_b[2]) * 0.5;
+                    let cy = (orig_b[1] + orig_b[3]) * 0.5;
+                    let dup = out.iter().any(|(et, eb, _)| {
+                        et.eq_ignore_ascii_case(&text)
+                            && ((eb[0] + eb[2]) * 0.5 - cx).abs() <= 14.0
+                            && ((eb[1] + eb[3]) * 0.5 - cy).abs() <= 14.0
+                    });
+                    if !dup {
+                        out.push((text, orig_b, true));
+                    }
                 }
-            }
+            };
+
+        let rotated90 = img.rotate90();
+        if let Ok(rot_words) = session.run_pass(&rotated90) {
+            push_rotated(rot_words, unrotate_cw90_bbox);
+        }
+        let rotated270 = img.rotate270();
+        if let Ok(rot_words) = session.run_pass(&rotated270) {
+            push_rotated(rot_words, unrotate_cw270_bbox);
         }
     }
 
@@ -420,9 +508,19 @@ pub const MAX_TOTAL_OCR_BATCH_BYTES: usize = 128 * 1024 * 1024;
 
 /// Executa OCR nativo sobre tiles PNG renderizados de um PDF (`pdfjs-dist`),
 /// reprojeta cada palavra para coordenadas da página PDF e extrai tags ISA-5.1 + bolhas.
+#[cfg(test)]
 pub fn ocr_pdf_tiles(
     name: &str,
     tiles: Vec<PdfOcrTileInput>,
+) -> Result<(Project, usize, String), String> {
+    ocr_pdf_tiles_with_catalog(name, tiles, &Catalog::default())
+}
+
+/// Variante de [`ocr_pdf_tiles`] que utiliza o catálogo de unidades ativo da sessão.
+pub fn ocr_pdf_tiles_with_catalog(
+    name: &str,
+    tiles: Vec<PdfOcrTileInput>,
+    catalog: &Catalog,
 ) -> Result<(Project, usize, String), String> {
     if tiles.is_empty() {
         return Err("Nenhum tile PNG recebido para OCR.".to_string());
@@ -444,9 +542,11 @@ pub fn ocr_pdf_tiles(
             || tile.page_width <= 0.0
             || tile.page_height <= 0.0
             || !tile.rect_pt.iter().all(|v| v.is_finite())
+            || tile.rect_pt[2] <= tile.rect_pt[0]
+            || tile.rect_pt[3] <= tile.rect_pt[1]
         {
             return Err(format!(
-                "Dimensões ou retângulo não finitos no tile OCR da página {}.",
+                "Dimensões ou retângulo inválidos ou não finitos no tile OCR da página {}.",
                 tile.page
             ));
         }
@@ -478,8 +578,9 @@ pub fn ocr_pdf_tiles(
         }
     }
 
+    let session = OcrBatchSession::open()?;
     let mut pages_map: BTreeMap<usize, (f64, f64, Vec<Word>)> = BTreeMap::new();
-    let mut engine_name = active_ocr_engine_name().to_string();
+    let mut engine_name = session.engine_name().to_string();
     let mut total_ocr_words = 0usize;
 
     for tile in tiles {
@@ -496,7 +597,7 @@ pub fn ocr_pdf_tiles(
         let tile_w = f64::from(img.width().max(1));
         let tile_h = f64::from(img.height().max(1));
 
-        let (raw_words, eng) = recognize_image_words_raw(&img, true)?;
+        let (raw_words, eng) = recognize_image_words_raw(&session, &img, true)?;
         engine_name = eng.to_string();
 
         let page_words: Vec<Word> = raw_words
@@ -545,7 +646,12 @@ pub fn ocr_pdf_tiles(
     }
 
     let coord_label = format!("pt; origin=top-left; y=down; {engine_name} tiled");
-    let project = match extract_project_from_pages_labeled(name, extracted_pages, &coord_label) {
+    let project = match extract_project_from_pages_labeled_with_catalog(
+        name,
+        extracted_pages,
+        &coord_label,
+        catalog,
+    ) {
         Ok((proj, _)) => proj,
         Err(err)
             if err.contains("Nenhum")
@@ -564,21 +670,76 @@ pub fn ocr_pdf_tiles(
     Ok((project, total_ocr_words, engine_name))
 }
 
+/// Executa OCR em uma imagem P&ID local usando o catálogo padrão.
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn import_scanned_image(path: &Path) -> Result<Project, String> {
+    import_scanned_image_with_catalog(path, &Catalog::default())
+}
+
 /// Executa OCR em uma imagem P&ID local:
-/// 1. Se `oar-ocr` (PP-OCRv5) estiver compilado e com modelos disponíveis, usa-o primeiro.
+/// 1. Se `oar-ocr` (PP-OCRv5) estiver compilado e com modelos disponíveis, roteia seus spans
+///    pelo motor espacial completo (`extract_project_from_pages_labeled_with_catalog`) para preservar
+///    unidades, alarmes, segurança e carimbo.
 /// 2. Caso contrário, executa OCR nativo em tiles sobrepostos (`Windows.Media.Ocr` no Windows 10/11
 ///    ou `tesseract` CLI no Linux/macOS) e extrai bolhas/tags ISA-5.1 pelo motor espacial completo.
-pub fn import_scanned_image(path: &Path) -> Result<Project, String> {
+pub fn import_scanned_image_with_catalog(
+    path: &Path,
+    catalog: &Catalog,
+) -> Result<Project, String> {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("scanned-pid")
         .to_string();
 
+    let img = image::open(path).map_err(|e| format!("Falha ao abrir imagem para OCR: {e}"))?;
+    let orig_w = img.width().max(1);
+    let orig_h = img.height().max(1);
+
     if pid_ocr::ocr_backend_enabled() {
         let config = OcrModelConfig::from_env();
         if let Ok(engine) = OarOcrEngine::new(&config) {
             if let Ok(spans) = engine.recognize_image_path(path, 1) {
+                let words: Vec<Word> = spans
+                    .iter()
+                    .filter(|s| s.confidence >= config.min_confidence && !s.text.trim().is_empty())
+                    .map(|s| {
+                        let rot = s.orientation_deg.is_some_and(|d| {
+                            let norm = d.rem_euclid(360.0);
+                            (norm - 90.0).abs() <= 35.0 || (norm - 270.0).abs() <= 35.0
+                        });
+                        Word {
+                            text: s.text.trim().to_string(),
+                            b: s.bbox,
+                            rotated: Some(rot),
+                        }
+                    })
+                    .collect();
+                if !words.is_empty() {
+                    let page = ExtractedPage {
+                        width: f64::from(orig_w),
+                        height: f64::from(orig_h),
+                        words,
+                        annotation_words: 0,
+                        total_paths: 0,
+                        short_paths: 0,
+                        ocr_reason: None,
+                    };
+                    if let Ok((mut project, _)) = extract_project_from_pages_labeled_with_catalog(
+                        &name,
+                        vec![page],
+                        "image-px-top-left; PP-OCRv5 (oar-ocr)",
+                        catalog,
+                    ) {
+                        if !project.instruments.is_empty() {
+                            for inst in &mut project.instruments {
+                                inst.layer = "OCR".to_string();
+                            }
+                            return Ok(project);
+                        }
+                    }
+                }
                 let candidates = extract_pid_tags_from_spans(&spans, config.min_confidence);
                 if !candidates.is_empty() {
                     return Ok(candidates_to_project(name, &candidates));
@@ -587,29 +748,36 @@ pub fn import_scanned_image(path: &Path) -> Result<Project, String> {
         }
     }
 
-    let img = image::open(path).map_err(|e| format!("Falha ao abrir imagem para OCR: {e}"))?;
-    let orig_w = img.width().max(1);
-    let orig_h = img.height().max(1);
-
     // Subdivide imagens grandes em tiles sobrepostos cobrindo 100% da folha (inclusive A0 300+ DPI).
+    let session = OcrBatchSession::open()?;
+    let max_native_dim = session.max_native_dim();
     let tile_rects = compute_ocr_tile_rects(orig_w, orig_h);
     let mut page_words: Vec<Word> = Vec::new();
-    let mut engine_name = active_ocr_engine_name();
+    let mut engine_name = session.engine_name();
 
     for (x0, y0, x1, y1) in tile_rects {
         let cw = x1.saturating_sub(x0).max(1);
         let ch = y1.saturating_sub(y0).max(1);
         let mut crop = img.crop_imm(x0, y0, cw, ch);
 
-        // Se o recorte for pequeno (< 1400px no maior lado), amplia 2× para OCR ler bolhas pequenas.
-        let upscale = if cw.max(ch) < 1400 {
-            crop = crop.resize_exact(cw * 2, ch * 2, image::imageops::FilterType::CatmullRom);
-            2.0
+        // Amplia recortes pequenos para ler bolhas finas sem ultrapassar o teto nativo do OCR
+        // (evita upscale seguido de downscale borrado em Windows.Media.Ocr).
+        let max_side = cw.max(ch);
+        let upscale = if max_side < 1400 && max_side < max_native_dim {
+            let factor = (f64::from(max_native_dim) / f64::from(max_side)).min(2.0);
+            if factor > 1.05 {
+                let nw = ((f64::from(cw) * factor).round() as u32).clamp(1, max_native_dim);
+                let nh = ((f64::from(ch) * factor).round() as u32).clamp(1, max_native_dim);
+                crop = crop.resize_exact(nw, nh, image::imageops::FilterType::CatmullRom);
+                f64::from(nw) / f64::from(cw)
+            } else {
+                1.0
+            }
         } else {
             1.0
         };
 
-        let (raw_words, eng) = recognize_image_words_raw(&crop, true)?;
+        let (raw_words, eng) = recognize_image_words_raw(&session, &crop, true)?;
         engine_name = eng;
         let mapped: Vec<Word> = raw_words
             .into_iter()
@@ -637,7 +805,8 @@ pub fn import_scanned_image(path: &Path) -> Result<Project, String> {
         ocr_reason: None,
     };
     let label = format!("image-px-top-left; {engine_name}");
-    let (mut project, _) = extract_project_from_pages_labeled(&name, vec![page], &label)?;
+    let (mut project, _) =
+        extract_project_from_pages_labeled_with_catalog(&name, vec![page], &label, catalog)?;
     for inst in &mut project.instruments {
         inst.layer = "OCR".to_string();
     }
@@ -738,6 +907,17 @@ mod tests {
         // Imagem original 400×200: um ponto em (100, 50) vai em 90° CW para (200 - 50, 100) = (150, 100).
         // Retângulo original [100, 30, 120, 50] -> rotacionado [150, 100, 170, 120].
         let orig = unrotate_cw90_bbox([150.0, 100.0, 170.0, 120.0], 400.0, 200.0);
+        assert!((orig[0] - 100.0).abs() < 1e-6);
+        assert!((orig[1] - 30.0).abs() < 1e-6);
+        assert!((orig[2] - 120.0).abs() < 1e-6);
+        assert!((orig[3] - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn unrotate_cw270_maps_bbox_back_to_original_image() {
+        // Imagem original 400×200: um ponto em (100, 30) vai em 270° CW para (30, 400 - 100) = (30, 300).
+        // Retângulo original [100, 30, 120, 50] -> rotacionado [30, 280, 50, 300].
+        let orig = unrotate_cw270_bbox([30.0, 280.0, 50.0, 300.0], 400.0, 200.0);
         assert!((orig[0] - 100.0).abs() < 1e-6);
         assert!((orig[1] - 30.0).abs() < 1e-6);
         assert!((orig[2] - 120.0).abs() < 1e-6);

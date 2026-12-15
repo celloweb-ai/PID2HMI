@@ -61,6 +61,7 @@ pub enum SourcePreviewPayload {
         lines_path: String,
         circles: Vec<[f64; 3]>,
         texts: Vec<CadTextItem>,
+        truncated: bool,
     },
     PdfDocument {
         file_name: String,
@@ -187,41 +188,46 @@ pub fn build_cad_source_preview(file_name: &str, drawing: &pid_dxf::Drawing) -> 
     let mut seg_count = 0usize;
     let mut circles = Vec::new();
     let mut texts = Vec::new();
+    let mut truncated = false;
 
     for e in &drawing.entities {
         if let (Some(x1), Some(y1), Some(x2), Some(y2)) = (e.start_x, e.start_y, e.end_x, e.end_y) {
-            if seg_count < MAX_CAD_SEGMENTS
-                && x1.is_finite()
-                && y1.is_finite()
-                && x2.is_finite()
-                && y2.is_finite()
-            {
-                let (sx1, sy1) = transform.map(x1, y1);
-                let (sx2, sy2) = transform.map(x2, y2);
-                let _ = write!(lines_path, "M{sx1:.1} {sy1:.1}L{sx2:.1} {sy2:.1}");
-                seg_count += 1;
+            if x1.is_finite() && y1.is_finite() && x2.is_finite() && y2.is_finite() {
+                if seg_count < MAX_CAD_SEGMENTS {
+                    let (sx1, sy1) = transform.map(x1, y1);
+                    let (sx2, sy2) = transform.map(x2, y2);
+                    let _ = write!(lines_path, "M{sx1:.1} {sy1:.1}L{sx2:.1} {sy2:.1}");
+                    seg_count += 1;
+                } else {
+                    truncated = true;
+                }
             }
         } else if let (Some(cx), Some(cy), Some(r)) = (e.center_x, e.center_y, e.radius) {
-            if circles.len() < MAX_CAD_CIRCLES && cx.is_finite() && cy.is_finite() && r.is_finite()
-            {
-                let (scx, scy) = transform.map(cx, cy);
-                let sr = (r.abs() * scale).clamp(0.8, 400.0);
-                circles.push([
-                    (scx * 10.0).round() / 10.0,
-                    (scy * 10.0).round() / 10.0,
-                    (sr * 10.0).round() / 10.0,
-                ]);
+            if cx.is_finite() && cy.is_finite() && r.is_finite() {
+                if circles.len() < MAX_CAD_CIRCLES {
+                    let (scx, scy) = transform.map(cx, cy);
+                    let sr = (r.abs() * scale).clamp(0.8, 400.0);
+                    circles.push([
+                        (scx * 10.0).round() / 10.0,
+                        (scy * 10.0).round() / 10.0,
+                        (sr * 10.0).round() / 10.0,
+                    ]);
+                } else {
+                    truncated = true;
+                }
             }
-        } else if texts.len() < MAX_CAD_TEXTS {
-            if let (Some(x), Some(y), Some(content)) = (e.start_x, e.start_y, e.text_content()) {
-                let clean = content.trim();
-                if !clean.is_empty() && clean.len() <= 48 && x.is_finite() && y.is_finite() {
+        } else if let (Some(x), Some(y), Some(content)) = (e.start_x, e.start_y, e.text_content()) {
+            let clean = content.trim();
+            if !clean.is_empty() && clean.len() <= 48 && x.is_finite() && y.is_finite() {
+                if texts.len() < MAX_CAD_TEXTS {
                     let (sx, sy) = transform.map(x, y);
                     texts.push(CadTextItem {
                         x: (sx * 10.0).round() / 10.0,
                         y: (sy * 10.0).round() / 10.0,
                         text: clean.to_string(),
                     });
+                } else {
+                    truncated = true;
                 }
             }
         }
@@ -236,26 +242,29 @@ pub fn build_cad_source_preview(file_name: &str, drawing: &pid_dxf::Drawing) -> 
             lines_path,
             circles,
             texts,
+            truncated,
         },
         cad_transform: Some(transform),
     }
 }
 
-/// Constrói o payload de prévia real para um arquivo PDF (bytes em base64 + dimensões exatas de cada página).
-pub fn build_pdf_source_preview(path: &Path) -> Result<SourceBackdrop, String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+/// Constrói o payload de prévia real para um arquivo PDF a partir de bytes já carregados em memória
+/// (evita releitura dupla do disco em importações de PDF grandes — `AUD-M06`).
+pub fn build_pdf_source_preview_from_bytes(
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<SourceBackdrop, String> {
     let limit = crate::pdf::max_pdf_bytes();
-    if meta.len() > limit {
+    if bytes.len() as u64 > limit {
         return Err(format!(
             "PDF excede o limite de {} MB para visualização.",
             limit / (1024 * 1024)
         ));
     }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if bytes.len() < 5 || &bytes[..5] != b"%PDF-" {
         return Err("Assinatura PDF inválida.".into());
     }
-    let doc = PdfDocument::from_bytes(bytes.clone())
+    let doc = PdfDocument::from_bytes(bytes.to_vec())
         .map_err(|e| format!("Falha ao abrir PDF para prévia: {e}"))?;
     let page_count = doc.page_count().unwrap_or(1).clamp(1, 100);
     let mut pages = Vec::with_capacity(page_count);
@@ -273,20 +282,35 @@ pub fn build_pdf_source_preview(path: &Path) -> Result<SourceBackdrop, String> {
         };
         pages.push([w, h]);
     }
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "document.pdf".to_string());
-    let pdf_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let pdf_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
     Ok(SourceBackdrop {
         payload: SourcePreviewPayload::PdfDocument {
-            file_name,
+            file_name: file_name.to_string(),
             page_count,
             pages,
             pdf_base64,
         },
         cad_transform: None,
     })
+}
+
+/// Constrói o payload de prévia real para um arquivo PDF (bytes em base64 + dimensões exatas de cada página).
+#[allow(dead_code)]
+pub fn build_pdf_source_preview(path: &Path) -> Result<SourceBackdrop, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let limit = crate::pdf::max_pdf_bytes();
+    if meta.len() > limit {
+        return Err(format!(
+            "PDF excede o limite de {} MB para visualização.",
+            limit / (1024 * 1024)
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "document.pdf".to_string());
+    build_pdf_source_preview_from_bytes(&file_name, &bytes)
 }
 
 /// Constrói o payload de prévia real para imagens (PNG, JPEG, WebP direto; TIFF/BMP convertidos para PNG).

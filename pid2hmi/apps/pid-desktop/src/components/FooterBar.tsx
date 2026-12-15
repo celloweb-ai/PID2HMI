@@ -1,4 +1,5 @@
-import { ArrowLeft, ArrowRight, Loader2, Undo2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, Copy, Loader2, Undo2, X } from "lucide-react";
 import type { ActiveNav, AppSnapshot } from "../types";
 import { tr, type Lang } from "../i18n";
 
@@ -8,6 +9,7 @@ interface FooterBarProps {
   snapshot: AppSnapshot;
   busy: boolean;
   notice: { kind: "info" | "success" | "error"; text: string } | null;
+  onDismissNotice?: () => void;
   onUndo: () => void;
   lang: Lang;
 }
@@ -20,13 +22,31 @@ export function FooterBar({
   snapshot,
   busy,
   notice,
+  onDismissNotice,
   onUndo,
   lang,
 }: FooterBarProps) {
   const { quality, tag_db_count, can_undo } = snapshot;
+  const [expandedNotice, setExpandedNotice] = useState(false);
+  const [copiedNotice, setCopiedNotice] = useState(false);
+
+  useEffect(() => {
+    setExpandedNotice(false);
+    setCopiedNotice(false);
+  }, [notice?.text]);
+
   const stepIdx = WORKFLOW_ORDER.indexOf(active);
   const canGoBack = stepIdx > 0;
   const canGoNext = stepIdx >= 0 && stepIdx < WORKFLOW_ORDER.length - 1;
+  const isLongNotice = Boolean(notice && (notice.text.length > 90 || notice.kind === "error"));
+
+  const handleCopyNotice = () => {
+    if (!notice || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(notice.text).then(() => {
+      setCopiedNotice(true);
+      window.setTimeout(() => setCopiedNotice(false), 1800);
+    });
+  };
 
   const defaultHint = tr(
     lang,
@@ -40,6 +60,62 @@ export function FooterBar({
       {busy && (
         <div className="neu-progress-track mb-2 h-1.5 w-full">
           <div className="neu-progress-fill h-full w-2/5 animate-pulse" />
+        </div>
+      )}
+
+      {/* Expanded full error/long notice banner so long messages are never lost to truncation */}
+      {!busy && notice && expandedNotice && (
+        <div
+          style={{
+            borderColor:
+              notice.kind === "error"
+                ? "var(--hmi-danger)"
+                : notice.kind === "success"
+                  ? "var(--hmi-teal)"
+                  : "var(--hmi-divider)",
+            backgroundColor: "var(--hmi-subtle)",
+            color:
+              notice.kind === "error"
+                ? "var(--hmi-danger)"
+                : notice.kind === "success"
+                  ? "var(--hmi-teal)"
+                  : "var(--hmi-text)",
+          }}
+          className="mb-2 flex items-start justify-between gap-3 rounded-xl border px-3 py-2 text-[11.5px]"
+        >
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words font-medium select-text">
+            {notice.text}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleCopyNotice}
+              title={tr(lang, "Copiar mensagem completa", "Copy full message")}
+              className="hmi-btn h-6 px-2 text-[10.5px]"
+            >
+              {copiedNotice ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              <span>{copiedNotice ? tr(lang, "Copiado", "Copied") : tr(lang, "Copiar", "Copy")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExpandedNotice(false)}
+              title={tr(lang, "Recolher mensagem", "Collapse message")}
+              className="hmi-btn h-6 px-2 text-[10.5px]"
+            >
+              {tr(lang, "Recolher", "Collapse")}
+            </button>
+            {onDismissNotice && (
+              <button
+                type="button"
+                onClick={onDismissNotice}
+                aria-label={tr(lang, "Dispensar aviso", "Dismiss notice")}
+                title={tr(lang, "Dispensar aviso", "Dismiss notice")}
+                className="hmi-btn h-6 w-6 p-0"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -84,7 +160,7 @@ export function FooterBar({
         </div>
 
         {/* Center: Live Notice / Hint */}
-        <div className="min-w-0 flex-1 truncate text-center text-[11.5px]">
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 text-center text-[11.5px]">
           {busy ? (
             <span
               style={{ color: "var(--hmi-teal)" }}
@@ -94,21 +170,48 @@ export function FooterBar({
               {tr(lang, "Processando no motor Rust…", "Processing in Rust engine…")}
             </span>
           ) : notice ? (
-            <span
-              style={{
-                color:
-                  notice.kind === "error"
-                    ? "var(--hmi-danger)"
-                    : notice.kind === "success"
-                      ? "var(--hmi-teal)"
-                      : "var(--hmi-muted)",
-              }}
-              className="font-semibold"
-            >
-              {notice.text}
-            </span>
+            <>
+              <span
+                style={{
+                  color:
+                    notice.kind === "error"
+                      ? "var(--hmi-danger)"
+                      : notice.kind === "success"
+                        ? "var(--hmi-teal)"
+                        : "var(--hmi-muted)",
+                }}
+                title={notice.text}
+                onClick={isLongNotice ? () => setExpandedNotice((v) => !v) : undefined}
+                className={`min-w-0 truncate font-semibold ${isLongNotice ? "cursor-pointer underline decoration-dotted" : ""}`}
+              >
+                {notice.text}
+              </span>
+              {isLongNotice && !expandedNotice && (
+                <button
+                  type="button"
+                  onClick={() => setExpandedNotice(true)}
+                  title={tr(lang, "Expandir mensagem completa", "Expand full message")}
+                  className="hmi-btn h-6 shrink-0 px-2 text-[10px]"
+                >
+                  {tr(lang, "Ver", "View")}
+                </button>
+              )}
+              {onDismissNotice && (
+                <button
+                  type="button"
+                  onClick={onDismissNotice}
+                  aria-label={tr(lang, "Dispensar aviso", "Dismiss notice")}
+                  title={tr(lang, "Dispensar aviso", "Dismiss notice")}
+                  className="hmi-btn h-6 w-6 shrink-0 p-0"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </>
           ) : (
-            <span style={{ color: "var(--hmi-muted)" }}>{defaultHint}</span>
+            <span style={{ color: "var(--hmi-muted)" }} className="truncate">
+              {defaultHint}
+            </span>
           )}
         </div>
 

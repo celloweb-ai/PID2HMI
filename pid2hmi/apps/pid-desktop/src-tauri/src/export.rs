@@ -189,25 +189,17 @@ impl ExportArtifact {
     }
 }
 
-fn isa_alarm_prefix(tag: &str) -> &'static str {
-    let (_, letters, _) = pid_pipeline::extract_isa_parts(tag);
-    if letters.starts_with("PD") || letters.starts_with("DP") {
-        return "PDA";
-    }
-    match letters.chars().next() {
-        Some('P') => "PA",
-        Some('T') => "TA",
-        Some('L') => "LA",
-        Some('F') => "FA",
-        Some('V') => "VA",
-        Some('A') => "AA",
-        _ => "",
-    }
-}
-
 fn instrument_alarm_codes(inst: &Instrument) -> Vec<String> {
     let mut out = Vec::new();
-    let pfx = isa_alarm_prefix(&inst.tag);
+    let prefix_source = if !inst.function.trim().is_empty() {
+        inst.function.as_str()
+    } else {
+        inst.tag.as_str()
+    };
+    let mut pfx = pid_pipeline::StructuredAlarmLimits::isa_alarm_prefix(prefix_source);
+    if pfx.is_empty() {
+        pfx = pid_pipeline::StructuredAlarmLimits::isa_alarm_prefix(&inst.tag);
+    }
     if let Some(al) = &inst.alarms {
         if al.ll.is_some() {
             out.push(if pfx.is_empty() {
@@ -240,6 +232,13 @@ fn instrument_alarm_codes(inst: &Instrument) -> Vec<String> {
         if !out.is_empty() {
             return out;
         }
+        // Se o engenheiro limpou manualmente os alarmes (`assignment_source` contém `manual`),
+        // não re-injeta códigos de alarme por heurística do tag (`AUD-M04`).
+        if inst.assignment_source.contains("manual") {
+            return out;
+        }
+    } else if inst.assignment_source.contains("manual") {
+        return out;
     }
     let (_, letters, _) = pid_pipeline::extract_isa_parts(&inst.tag);
     pid_pipeline::infer_tag_alarm_codes(&letters)
@@ -379,23 +378,137 @@ fn to_structured_alarms(inst: &Instrument) -> Option<pid_pipeline::StructuredAla
     })
 }
 
+fn is_valve_tag_prefix(prefix: &str) -> bool {
+    matches!(
+        prefix,
+        "XV" | "SDV"
+            | "BDV"
+            | "ESV"
+            | "ESDV"
+            | "SSV"
+            | "MOV"
+            | "AOV"
+            | "PCV"
+            | "FCV"
+            | "LCV"
+            | "TCV"
+            | "PV"
+            | "FV"
+            | "LV"
+            | "TV"
+            | "CV"
+            | "HV"
+            | "BV"
+            | "GV"
+            | "MV"
+            | "NRV"
+            | "CHK"
+            | "PSV"
+            | "PRV"
+            | "RV"
+            | "SV"
+            | "TSV"
+            | "PSE"
+            | "RD"
+            | "SOV"
+    )
+}
+
+fn classify_valve_kind_for_override(tag: &str, desc: &str) -> pid_pipeline::ValveKind {
+    let (_, prefix, _) = pid_pipeline::extract_isa_parts(tag);
+    let desc_up = desc.to_ascii_uppercase();
+    match prefix.as_str() {
+        "PSV" | "PRV" | "RV" | "SV" | "TSV" => pid_pipeline::ValveKind::PressureSafetyAngle {
+            setpoint: String::new(),
+            setting: None,
+            note: None,
+        },
+        "PSE" | "RD" => pid_pipeline::ValveKind::RuptureDisc {
+            burst_pressure: String::new(),
+            burst_setting: None,
+        },
+        "SDV" | "BDV" | "ESV" | "ESDV" | "SSV" | "XV" => {
+            pid_pipeline::ValveKind::ShutdownActuated {
+                fail_mode: String::new(),
+                size: String::new(),
+                solenoid_tag: None,
+            }
+        }
+        "MOV" => pid_pipeline::ValveKind::MotorOperated {
+            fail_mode: String::new(),
+            size: String::new(),
+        },
+        "SOV" => pid_pipeline::ValveKind::SolenoidTwoWay {
+            fail_mode: String::new(),
+            size: String::new(),
+        },
+        "NRV" | "CHK" => pid_pipeline::ValveKind::CheckNonReturn,
+        "PCV" | "FCV" | "LCV" | "TCV" | "PV" | "FV" | "LV" | "TV" | "AOV" | "CV" => {
+            pid_pipeline::ValveKind::ControlModulating {
+                fail_mode: String::new(),
+                size: String::new(),
+            }
+        }
+        _ if desc_up.contains("CHECK") => pid_pipeline::ValveKind::CheckNonReturn,
+        _ => pid_pipeline::ValveKind::ManualIsolation,
+    }
+}
+
+fn classify_equipment_kind_for_override(tag: &str, desc: &str) -> pid_pipeline::EquipmentKind {
+    let (_, prefix, _) = pid_pipeline::extract_isa_parts(tag);
+    let desc_up = desc.to_ascii_uppercase();
+    match prefix.as_str() {
+        "P" | "PMP" | "PU" | "PBA" | "PBB" | "PBC" | "PBD" | "PBG" | "PAT" => {
+            pid_pipeline::EquipmentKind::CentrifugalPump
+        }
+        "K" | "C" | "CMP" | "COMP" | "KBA" | "KBB" | "KBC" | "KBE" | "CBA" | "CBB" | "CBC"
+        | "CBD" | "CBE" => pid_pipeline::EquipmentKind::Compressor,
+        "E" | "HX" | "HE" | "EX" | "HBG" | "HPL" | "HBE" | "HBC" | "HBA" | "HCA" => {
+            pid_pipeline::EquipmentKind::HeatExchanger
+        }
+        "T" | "TK" => pid_pipeline::EquipmentKind::Tank,
+        "FLT" | "STR" | "FIL" | "SPS" => pid_pipeline::EquipmentKind::DuplexFilter,
+        _ if desc_up.contains("HORIZONTAL") => pid_pipeline::EquipmentKind::HorizontalVessel,
+        _ => pid_pipeline::EquipmentKind::VerticalVessel,
+    }
+}
+
+fn instrument_subtype_for_graph(tag: &str) -> pid_pipeline::NodeSubtype {
+    let (_, letters, _) = pid_pipeline::extract_isa_parts(tag);
+    match letters.chars().next() {
+        Some('F') => pid_pipeline::NodeSubtype::FlowInstrument,
+        Some('T') => pid_pipeline::NodeSubtype::TempInstrument,
+        Some('P') => pid_pipeline::NodeSubtype::PressureInstrument,
+        Some('L') => pid_pipeline::NodeSubtype::LevelInstrument,
+        Some('A') => pid_pipeline::NodeSubtype::AnalyzerInstrument,
+        _ => pid_pipeline::NodeSubtype::GenericInstrument,
+    }
+}
+
 fn sync_process_graph_with_review(
     pg: &mut pid_pipeline::ProcessGraph,
     active_insts: &std::collections::HashSet<String>,
     active_valves: &std::collections::HashSet<String>,
     rejected_tags: &std::collections::HashSet<String>,
-    by_tag: &HashMap<String, &Instrument>,
+    by_tag: &HashMap<String, Vec<&Instrument>>,
+    model_instruments: &[pid_pipeline::InstrumentNode],
 ) {
     let mut dropped_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut dropped_valves: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut existing_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for node in &mut pg.nodes {
         let key = pid_pipeline::normalize_tag_canonical(&node.tag);
+        existing_keys.insert(key.clone());
         if node.subtype.is_instrument() {
             if !active_insts.contains(&key) {
                 dropped_ids.insert(node.id.clone());
-            } else if let Some(edited) = by_tag.get(&key) {
+            } else if let Some(edited) = by_tag.get(&key).and_then(|v| v.first().copied()) {
                 node.unit = edited.unit.trim().to_string();
+                let fn_clean = edited.function.trim().to_ascii_uppercase();
+                node.transmitter_tag = (!fn_clean.is_empty()).then_some(fn_clean);
+                let desc_clean = edited.description.trim().to_string();
+                node.detail_note = (!desc_clean.is_empty()).then_some(desc_clean);
                 node.alarms = instrument_alarm_codes(edited);
                 node.alarm_limits = to_structured_alarms(edited);
                 node.safety = Some(edited.safety.clone());
@@ -405,7 +518,11 @@ fn sync_process_graph_with_review(
             if !active_valves.contains(&key) {
                 dropped_ids.insert(node.id.clone());
                 dropped_valves.insert(node.id.clone());
-            } else if let Some(edited) = by_tag.get(&key) {
+            } else if let Some(edited) = by_tag.get(&key).and_then(|v| v.first().copied()) {
+                let desc_clean = edited.description.trim().to_string();
+                if !desc_clean.is_empty() {
+                    node.detail_note = Some(desc_clean);
+                }
                 node.safety = Some(edited.safety.clone());
                 node.is_psd = edited.safety.is_confirmed_shutdown();
             }
@@ -414,62 +531,165 @@ fn sync_process_graph_with_review(
         }
     }
 
-    if dropped_ids.is_empty() {
-        return;
-    }
+    // AUD-C06: Insere instrumentos adicionados na Etapa 2 (ReviewStep) para que apareçam no SVG 4K topológico
+    // e sincroniza vínculos de sinal (`attached_to: Equipment | Valve`) quando o nó-alvo existir no grafo.
+    let target_id_by_tag: HashMap<String, String> = pg
+        .nodes
+        .iter()
+        .filter(|n| !dropped_ids.contains(&n.id))
+        .map(|n| (pid_pipeline::normalize_tag_canonical(&n.tag), n.id.clone()))
+        .collect();
+    let default_train = pg
+        .nodes
+        .iter()
+        .find(|n| n.subtype.is_equipment() && !dropped_ids.contains(&n.id))
+        .and_then(|n| n.train_hint)
+        .or(Some(0));
 
-    // Stitch linear process pipes around removed valves so remaining equipment does not turn orphan.
-    let mut stitched: Vec<pid_pipeline::GraphEdge> = Vec::new();
-    let mut stitch_seq = 0usize;
-    for vid in &dropped_valves {
-        let incoming: Vec<&pid_pipeline::GraphEdge> = pg
-            .edges
-            .iter()
-            .filter(|e| {
-                e.domain == pid_pipeline::EdgeDomain::ProcessPipe
-                    && e.to_node == *vid
-                    && !dropped_ids.contains(&e.from_node)
-            })
-            .collect();
-        let outgoing: Vec<&pid_pipeline::GraphEdge> = pg
-            .edges
-            .iter()
-            .filter(|e| {
-                e.domain == pid_pipeline::EdgeDomain::ProcessPipe
-                    && e.from_node == *vid
-                    && !dropped_ids.contains(&e.to_node)
-            })
-            .collect();
-        if incoming.len() == 1 && outgoing.len() == 1 {
-            stitch_seq += 1;
-            let inc = incoming[0];
-            let out = outgoing[0];
-            stitched.push(pid_pipeline::GraphEdge {
-                id: format!("stitch-{stitch_seq}-{}-{}", inc.from_node, out.to_node),
-                domain: pid_pipeline::EdgeDomain::ProcessPipe,
-                line_number: if !inc.line_number.is_empty() {
-                    inc.line_number.clone()
-                } else {
-                    out.line_number.clone()
-                },
-                from_node: inc.from_node.clone(),
-                from_port: inc.from_port.clone(),
-                to_node: out.to_node.clone(),
-                to_port: out.to_port.clone(),
-                label: inc.label.clone().or_else(|| out.label.clone()),
-                is_psd: false,
-                is_crossover: inc.is_crossover || out.is_crossover,
-                is_bypass: inc.is_bypass || out.is_bypass,
-                is_return_path: inc.is_return_path || out.is_return_path,
-                anchor_edge: inc.anchor_edge.clone().or_else(|| out.anchor_edge.clone()),
-            });
+    let mut added_nodes: Vec<pid_pipeline::GraphNode> = Vec::new();
+    let mut added_edges: Vec<pid_pipeline::GraphEdge> = Vec::new();
+    for (idx, inst_node) in model_instruments.iter().enumerate() {
+        let key = pid_pipeline::normalize_tag_canonical(&inst_node.tag);
+        if existing_keys.contains(&key) {
+            // Se o usuário alterou `attached_to` para um equipamento/válvula existente, atualiza aresta de sinal
+            let target_tag = match &inst_node.attached_to {
+                pid_pipeline::AttachmentRef::Equipment { tag }
+                | pid_pipeline::AttachmentRef::Valve { tag } => {
+                    Some(pid_pipeline::normalize_tag_canonical(tag))
+                }
+                _ => None,
+            };
+            if let (Some(tt), Some(node_id)) = (target_tag, target_id_by_tag.get(&key)) {
+                if let Some(src_id) = target_id_by_tag.get(&tt) {
+                    let already_linked = pg.edges.iter().any(|e| {
+                        e.domain == pid_pipeline::EdgeDomain::ControlSignal
+                            && e.from_node == *src_id
+                            && e.to_node == *node_id
+                    });
+                    if !already_linked {
+                        added_edges.push(pid_pipeline::GraphEdge {
+                            id: format!("review-sig-{idx}-{src_id}-{node_id}"),
+                            domain: pid_pipeline::EdgeDomain::ControlSignal,
+                            line_number: String::new(),
+                            from_node: src_id.clone(),
+                            from_port: "signal_out".to_string(),
+                            to_node: node_id.clone(),
+                            to_port: "signal_in".to_string(),
+                            label: None,
+                            is_psd: inst_node.is_psd,
+                            is_crossover: false,
+                            is_bypass: false,
+                            is_return_path: false,
+                            anchor_edge: None,
+                        });
+                    }
+                }
+            }
+            continue;
         }
+        existing_keys.insert(key.clone());
+        let node_id = format!("review-inst-{idx}-{key}");
+        let mut gnode = pid_pipeline::GraphNode::new(
+            node_id.clone(),
+            inst_node.tag.clone(),
+            instrument_subtype_for_graph(&inst_node.tag),
+        );
+        gnode.train_hint = default_train;
+        gnode.unit = inst_node.unit.clone();
+        gnode.transmitter_tag = inst_node.transmitter_tag.clone();
+        gnode.detail_note = inst_node.detail_note.clone();
+        gnode.alarms = inst_node.alarms.clone();
+        gnode.alarm_limits = inst_node.alarm_limits.clone();
+        gnode.safety = inst_node.safety.clone();
+        gnode.is_psd = inst_node.is_psd;
+        gnode.is_local_gauge = inst_node.is_local_gauge;
+
+        let target_tag = match &inst_node.attached_to {
+            pid_pipeline::AttachmentRef::Equipment { tag }
+            | pid_pipeline::AttachmentRef::Valve { tag } => {
+                Some(pid_pipeline::normalize_tag_canonical(tag))
+            }
+            _ => None,
+        };
+        if let Some(tt) = target_tag {
+            if let Some(src_id) = target_id_by_tag.get(&tt) {
+                added_edges.push(pid_pipeline::GraphEdge {
+                    id: format!("review-add-sig-{idx}-{src_id}-{node_id}"),
+                    domain: pid_pipeline::EdgeDomain::ControlSignal,
+                    line_number: String::new(),
+                    from_node: src_id.clone(),
+                    from_port: "signal_out".to_string(),
+                    to_node: node_id.clone(),
+                    to_port: "signal_in".to_string(),
+                    label: None,
+                    is_psd: inst_node.is_psd,
+                    is_crossover: false,
+                    is_bypass: false,
+                    is_return_path: false,
+                    anchor_edge: None,
+                });
+            }
+        }
+        added_nodes.push(gnode);
     }
 
-    pg.nodes.retain(|n| !dropped_ids.contains(&n.id));
-    pg.edges
-        .retain(|e| !dropped_ids.contains(&e.from_node) && !dropped_ids.contains(&e.to_node));
-    pg.edges.extend(stitched);
+    if !dropped_ids.is_empty() {
+        // Stitch linear process pipes around removed valves so remaining equipment does not turn orphan.
+        let mut stitched: Vec<pid_pipeline::GraphEdge> = Vec::new();
+        let mut stitch_seq = 0usize;
+        for vid in &dropped_valves {
+            let incoming: Vec<&pid_pipeline::GraphEdge> = pg
+                .edges
+                .iter()
+                .filter(|e| {
+                    e.domain == pid_pipeline::EdgeDomain::ProcessPipe
+                        && e.to_node == *vid
+                        && !dropped_ids.contains(&e.from_node)
+                })
+                .collect();
+            let outgoing: Vec<&pid_pipeline::GraphEdge> = pg
+                .edges
+                .iter()
+                .filter(|e| {
+                    e.domain == pid_pipeline::EdgeDomain::ProcessPipe
+                        && e.from_node == *vid
+                        && !dropped_ids.contains(&e.to_node)
+                })
+                .collect();
+            if incoming.len() == 1 && outgoing.len() == 1 {
+                stitch_seq += 1;
+                let inc = incoming[0];
+                let out = outgoing[0];
+                stitched.push(pid_pipeline::GraphEdge {
+                    id: format!("stitch-{stitch_seq}-{}-{}", inc.from_node, out.to_node),
+                    domain: pid_pipeline::EdgeDomain::ProcessPipe,
+                    line_number: if !inc.line_number.is_empty() {
+                        inc.line_number.clone()
+                    } else {
+                        out.line_number.clone()
+                    },
+                    from_node: inc.from_node.clone(),
+                    from_port: inc.from_port.clone(),
+                    to_node: out.to_node.clone(),
+                    to_port: out.to_port.clone(),
+                    label: inc.label.clone().or_else(|| out.label.clone()),
+                    is_psd: inc.is_psd || out.is_psd,
+                    is_crossover: inc.is_crossover || out.is_crossover,
+                    is_bypass: inc.is_bypass || out.is_bypass,
+                    is_return_path: inc.is_return_path || out.is_return_path,
+                    anchor_edge: inc.anchor_edge.clone().or_else(|| out.anchor_edge.clone()),
+                });
+            }
+        }
+
+        pg.nodes.retain(|n| !dropped_ids.contains(&n.id));
+        pg.edges
+            .retain(|e| !dropped_ids.contains(&e.from_node) && !dropped_ids.contains(&e.to_node));
+        pg.edges.extend(stitched);
+    }
+
+    pg.nodes.extend(added_nodes);
+    pg.edges.extend(added_edges);
 }
 
 /// Converte o `Project` desktop (ou sincroniza edições do usuário sobre um `HmiModel` semântico
@@ -504,11 +724,14 @@ pub fn project_to_hmi_model(
         // de lista revisada intencionalmente vazia / todos rejeitados / todos removidos.
         let review_active = project.review_initialized || !project.instruments.is_empty();
         if review_active {
-            let by_tag: HashMap<String, &Instrument> = project
-                .instruments
-                .iter()
-                .map(|i| (pid_pipeline::normalize_tag_canonical(&i.tag), i))
-                .collect();
+            // Agrupa por tag canônica preservando expansões multi-função (`expand_registry_multiple = true`, AUD-C07).
+            let mut by_tag: HashMap<String, Vec<&Instrument>> = HashMap::new();
+            for i in &project.instruments {
+                by_tag
+                    .entry(pid_pipeline::normalize_tag_canonical(&i.tag))
+                    .or_default()
+                    .push(i);
+            }
             let rejected_tags: std::collections::HashSet<String> = project
                 .instruments
                 .iter()
@@ -520,45 +743,54 @@ pub fn project_to_hmi_model(
             //    estruturados, segurança tipada SEG-P02 e vínculo hidráulico TOP-P02).
             let mut matched_keys: std::collections::HashSet<String> =
                 std::collections::HashSet::new();
+            let mut extra_expanded_insts: Vec<pid_pipeline::InstrumentNode> = Vec::new();
             model.instruments.retain_mut(|node| {
                 let key = pid_pipeline::normalize_tag_canonical(&node.tag);
-                if let Some(edited) = by_tag.get(&key) {
-                    matched_keys.insert(key);
-                    if !is_included(edited.decision, only_accepted) {
+                if let Some(entries) = by_tag.get(&key) {
+                    matched_keys.insert(key.clone());
+                    let eligible: Vec<&Instrument> = entries
+                        .iter()
+                        .copied()
+                        .filter(|e| is_instrument_in_export_scope(e, only_accepted))
+                        .collect();
+                    let Some(first) = eligible.first().copied() else {
                         return false;
+                    };
+                    let apply_inst = |dst: &mut pid_pipeline::InstrumentNode,
+                                      edited: &Instrument| {
+                        dst.unit = edited.unit.trim().to_string();
+                        let fn_clean = edited.function.trim().to_ascii_uppercase();
+                        dst.transmitter_tag = (!fn_clean.is_empty()).then_some(fn_clean);
+                        let desc_clean = edited.description.trim().to_string();
+                        dst.detail_note = (!desc_clean.is_empty()).then_some(desc_clean);
+                        dst.alarms = instrument_alarm_codes(edited);
+                        dst.alarm_limits = to_structured_alarms(edited);
+                        dst.safety = Some(edited.safety.clone());
+                        dst.is_psd = edited.safety.is_confirmed_shutdown();
+                        dst.attached_to = edited.attached_to.clone();
+                    };
+                    apply_inst(node, first);
+                    for extra in eligible.iter().skip(1) {
+                        let mut clone_node = node.clone();
+                        let fn_tag = extra.function.trim().to_ascii_uppercase();
+                        if !fn_tag.is_empty() && fn_tag != node.tag {
+                            clone_node.tag = fn_tag;
+                        }
+                        apply_inst(&mut clone_node, extra);
+                        extra_expanded_insts.push(clone_node);
                     }
-                    node.unit = edited.unit.trim().to_string();
-                    let fn_clean = edited.function.trim().to_ascii_uppercase();
-                    node.transmitter_tag = if fn_clean.is_empty() {
-                        None
-                    } else {
-                        Some(fn_clean)
-                    };
-                    let desc_clean = edited.description.trim().to_string();
-                    node.detail_note = if desc_clean.is_empty() {
-                        None
-                    } else {
-                        Some(desc_clean)
-                    };
-                    // ALM-P01: preserva contrato completo de alarmes (Value vs Configured + unidade + origem)
-                    node.alarms = instrument_alarm_codes(edited);
-                    node.alarm_limits = to_structured_alarms(edited);
-                    // SEG-P02: sincroniza classificação de segurança explicitamente revisada (nunca via HH/LL)
-                    node.safety = Some(edited.safety.clone());
-                    node.is_psd = edited.safety.is_confirmed_shutdown();
-                    // TOP-P02: sincroniza associação hidráulica revisada
-                    node.attached_to = edited.attached_to.clone();
                     true
                 } else {
                     false
                 }
             });
+            model.instruments.extend(extra_expanded_insts);
 
             model.valves.retain_mut(|v| {
                 let key = pid_pipeline::normalize_tag_canonical(&v.tag);
-                if let Some(edited) = by_tag.get(&key) {
+                if let Some(edited) = by_tag.get(&key).and_then(|v| v.first().copied()) {
                     matched_keys.insert(key);
-                    if !is_included(edited.decision, only_accepted) {
+                    if !is_instrument_in_export_scope(edited, only_accepted) {
                         return false;
                     }
                     v.safety = Some(edited.safety.clone());
@@ -568,42 +800,94 @@ pub fn project_to_hmi_model(
                 }
             });
 
-            // Remove equipamentos explicitamente rejeitados na revisão, preservando equipamentos
-            // legítimos de processo quando o usuário removeu apenas instrumentos (TOP-P03).
-            if !rejected_tags.is_empty() {
-                model.equipment.retain(|eq| {
-                    let key = pid_pipeline::normalize_tag_canonical(&eq.tag);
-                    !rejected_tags.contains(&key)
-                });
-            }
+            // Equipamentos: remove explicitamente rejeitados e respeita escopo quando o equipamento
+            // existe na lista revisada, preservando equipamentos base quando o revisor editou só instrumentos (TOP-P03).
+            model.equipment.retain(|eq| {
+                let key = pid_pipeline::normalize_tag_canonical(&eq.tag);
+                if rejected_tags.contains(&key) {
+                    return false;
+                }
+                if let Some(entries) = by_tag.get(&key) {
+                    matched_keys.insert(key);
+                    entries
+                        .iter()
+                        .any(|e| is_instrument_in_export_scope(e, only_accepted))
+                } else {
+                    true
+                }
+            });
 
-            // 2. Inclui tags adicionados manualmente pelo revisor que não existiam no modelo base.
-            //    SEG-P01/SEG-P02: NUNCA infere PSD por HH/LL; usa `inst.safety`.
-            //    TOP-P02: NUNCA força `MainDischarge`; usa `inst.attached_to` (default `Unassigned`).
+            // 2. Inclui tags adicionados manualmente pelo revisor que não existiam no modelo base,
+            //    classificando corretamente válvulas e equipamentos em vez de forçar `InstrumentNode` (`AUD-C07`).
             for inst in &project.instruments {
                 let key = pid_pipeline::normalize_tag_canonical(&inst.tag);
-                if matched_keys.contains(&key) || !is_included(inst.decision, only_accepted) {
+                if matched_keys.contains(&key)
+                    || !is_instrument_in_export_scope(inst, only_accepted)
+                {
                     continue;
                 }
-                let fn_clean = inst.function.trim().to_ascii_uppercase();
-                let desc_clean = inst.description.trim().to_string();
-                let alarms = instrument_alarm_codes(inst);
-                let alarm_limits = to_structured_alarms(inst);
-                let is_psd = inst.safety.is_confirmed_shutdown();
-                model.instruments.push(pid_pipeline::InstrumentNode {
-                    tag: key,
-                    transmitter_tag: (!fn_clean.is_empty()).then_some(fn_clean),
-                    unit: inst.unit.trim().to_string(),
-                    alarms,
-                    alarm_limits,
-                    is_psd,
-                    safety: Some(inst.safety.clone()),
-                    is_local_gauge: false,
-                    detail_note: (!desc_clean.is_empty()).then_some(desc_clean),
-                    linked_to: None,
-                    attached_to: inst.attached_to.clone(),
-                    controls_valve: None,
-                });
+                matched_keys.insert(key.clone());
+                let (_, prefix, _) = pid_pipeline::extract_isa_parts(&key);
+                if is_valve_tag_prefix(&prefix) {
+                    let kind = classify_valve_kind_for_override(&key, &inst.description);
+                    let lane_hint = match &kind {
+                        pid_pipeline::ValveKind::PressureSafetyAngle { .. }
+                        | pid_pipeline::ValveKind::RuptureDisc { .. } => {
+                            pid_pipeline::LaneHint::Flare
+                        }
+                        _ => pid_pipeline::LaneHint::Main,
+                    };
+                    model.valves.push(pid_pipeline::ValveNode {
+                        tag: key,
+                        kind,
+                        line_ref: String::new(),
+                        lane_hint,
+                        order: (model.valves.len() as u32) + 1,
+                        normal_state: None,
+                        spec_break: None,
+                        safety: Some(inst.safety.clone()),
+                    });
+                } else if is_structural_process_tag(&key)
+                    && !matches!(prefix.as_str(), "FE" | "FO" | "RO")
+                {
+                    let label = if !inst.description.trim().is_empty() {
+                        inst.description.trim().to_string()
+                    } else {
+                        key.clone()
+                    };
+                    model.equipment.push(pid_pipeline::EquipmentNode {
+                        tag: key,
+                        label,
+                        subtitle: String::new(),
+                        ref_doc: None,
+                        kind: classify_equipment_kind_for_override(&inst.tag, &inst.description),
+                        is_primary: model.equipment.is_empty(),
+                        motor_tag: None,
+                        motor_power: None,
+                        nozzles: Vec::new(),
+                        zone_hint: pid_pipeline::ZoneHint::MainProcess,
+                    });
+                } else {
+                    let fn_clean = inst.function.trim().to_ascii_uppercase();
+                    let desc_clean = inst.description.trim().to_string();
+                    let alarms = instrument_alarm_codes(inst);
+                    let alarm_limits = to_structured_alarms(inst);
+                    let is_psd = inst.safety.is_confirmed_shutdown();
+                    model.instruments.push(pid_pipeline::InstrumentNode {
+                        tag: key,
+                        transmitter_tag: (!fn_clean.is_empty()).then_some(fn_clean),
+                        unit: inst.unit.trim().to_string(),
+                        alarms,
+                        alarm_limits,
+                        is_psd,
+                        safety: Some(inst.safety.clone()),
+                        is_local_gauge: false,
+                        detail_note: (!desc_clean.is_empty()).then_some(desc_clean),
+                        linked_to: None,
+                        attached_to: inst.attached_to.clone(),
+                        controls_valve: None,
+                    });
+                }
             }
 
             // 3. Remove sinais de controle órfãos cujas extremidades foram removidas na revisão
@@ -624,7 +908,7 @@ pub fn project_to_hmi_model(
                     && (active_insts.contains(&t) || active_valves.contains(&t))
             });
 
-            // 4. Sincroniza `process_graph` para evitar modelo híbrido (TOP-P03)
+            // 4. Sincroniza `process_graph` para evitar modelo híbrido (TOP-P03 / AUD-C06)
             if let Some(ref mut pg) = model.process_graph {
                 sync_process_graph_with_review(
                     pg,
@@ -632,6 +916,7 @@ pub fn project_to_hmi_model(
                     &active_valves,
                     &rejected_tags,
                     &by_tag,
+                    &model.instruments,
                 );
             }
         }
@@ -720,6 +1005,7 @@ pub fn resolve_export_stem(project: &Project, model: &pid_pipeline::HmiModel) ->
 
 /// Regra única e determinística de stem usada simultaneamente por frontend (`AppSnapshot`),
 /// diálogos de salvamento, exportações avulsas e pacote ZIP (C1 / COD-02).
+/// Calcula diretamente a partir dos instrumentos sem reconstruir um `HmiModel` completo (`AUD-H03`).
 pub fn resolve_project_export_stem(
     project: &Project,
     override_model: Option<&pid_pipeline::HmiModel>,
@@ -727,8 +1013,24 @@ pub fn resolve_project_export_stem(
     if let Some(m) = override_model {
         return resolve_export_stem(project, m);
     }
-    let model = project_to_hmi_model(project, false, None);
-    resolve_export_stem(project, &model)
+    if let Some(primary_eq) = project.instruments.iter().find(|i| {
+        if i.decision == crate::domain::ReviewDecision::Rejected {
+            return false;
+        }
+        let (_, pfx, _) = pid_pipeline::extract_isa_parts(&i.tag);
+        is_structural_process_tag(&i.tag) && !matches!(pfx.as_str(), "FE" | "FO" | "RO")
+    }) {
+        let stem = pid_pipeline::sanitize_stem(&primary_eq.tag);
+        if !stem.is_empty() && !stem.eq_ignore_ascii_case("PROCESS") {
+            return stem;
+        }
+    }
+    let raw_title = strip_known_file_extension(&project.name);
+    if !raw_title.trim().is_empty() {
+        pid_pipeline::sanitize_stem(raw_title)
+    } else {
+        "PID2HMI".to_string()
+    }
 }
 
 /// Gera os artefatos de exportação AVEVA PI Vision (SVG / PNG / JPG / ZIP) aplicando o
@@ -820,27 +1122,46 @@ pub fn build_artifacts_with_model(
     Ok(artifacts)
 }
 
-/// Abre o diálogo nativo de salvamento e executa validação bloqueante + geração + gravação atômica em background.
+/// Executa validação bloqueante (QA Gate) + geração dos artefatos ANTES de abrir o diálogo nativo
+/// de salvamento, evitando solicitar destino quando a exportação está bloqueada (`AUD-H20` / `EXP-P01`).
 pub async fn export_via_dialog(
     project: Project,
     target: ExportTarget,
     only_accepted: bool,
     override_model: Option<pid_pipeline::HmiModel>,
 ) -> Result<Option<String>, String> {
-    if override_model.is_none()
-        && !project
-            .instruments
-            .iter()
-            .any(|i| is_instrument_in_export_scope(i, only_accepted))
-    {
-        return Err(
-            "Nenhum instrumento elegível para exportar. Carregue um P&ID (ou o modelo demo P-101A) e aprove os tags desejados."
-                .to_string(),
-        );
+    let has_scoped_insts = project
+        .instruments
+        .iter()
+        .any(|i| is_instrument_in_export_scope(i, only_accepted));
+    if !has_scoped_insts {
+        let empty_override = override_model.as_ref().is_none_or(|m| {
+            let synced = project_to_hmi_model(&project, only_accepted, Some(m));
+            synced.instruments.is_empty() && synced.valves.is_empty() && synced.equipment.is_empty()
+        });
+        if empty_override {
+            return Err(
+                "Nenhum instrumento elegível para exportar. Carregue um P&ID (ou o modelo demo P-101A) e aprove os tags desejados."
+                    .to_string(),
+            );
+        }
     }
 
     let preview_stem = resolve_project_export_stem(&project, override_model.as_ref());
     let default_name = target.filename_for_stem(&preview_stem);
+
+    // Pré-gera e valida no QA Gate ANTES de abrir o diálogo de salvamento do SO.
+    let (mut artifacts, audit, overlay_count, qa_report) = tokio::task::spawn_blocking(move || {
+        build_artifacts_with_audit(&project, target, only_accepted, override_model.as_ref())
+    })
+    .await
+    .map_err(|e| format!("Export worker failed: {e}"))??;
+
+    let art = artifacts
+        .pop()
+        .ok_or_else(|| "Nenhum artefato de exportação gerado.".to_string())?;
+    let bytes = art.into_bytes();
+
     let (filter_name, exts) = target.file_filter();
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_file_name(&default_name)
@@ -852,27 +1173,14 @@ pub async fn export_via_dialog(
     };
     let dest_path = file.path().to_path_buf();
     let file_name = file.file_name();
-    let (audit, overlay_count, qa_report) = tokio::task::spawn_blocking(move || {
-        let (mut artifacts, audit, overlay_count, qa_report) =
-            build_artifacts_with_audit(&project, target, only_accepted, override_model.as_ref())?;
-        let art = artifacts
-            .pop()
-            .ok_or_else(|| "Nenhum artefato de exportação gerado.".to_string())?;
-        let bytes = art.into_bytes();
+
+    tokio::task::spawn_blocking(move || {
         // EXP-P01: gravação atômica somente após aprovação do QA Gate.
         pid_pipeline::write_file_atomic(&dest_path, &bytes)
-            .map_err(|e| format!("Falha ao gravar arquivo de exportação: {e}"))?;
-        Ok::<
-            (
-                pid_pipeline::LayoutAudit,
-                usize,
-                pid_pipeline::ExportValidationReport,
-            ),
-            String,
-        >((audit, overlay_count, qa_report))
+            .map_err(|e| format!("Falha ao gravar arquivo de exportação: {e}"))
     })
     .await
-    .map_err(|e| format!("Export worker failed: {e}"))??;
+    .map_err(|e| format!("Export write worker failed: {e}"))??;
 
     let mut notes = vec![format!(
         "{} colisões residuais",

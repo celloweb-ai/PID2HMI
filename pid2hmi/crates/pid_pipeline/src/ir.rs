@@ -554,18 +554,22 @@ impl PressureSetting {
         if is_bare_pressure_unit(trimmed) {
             return Some(Self::from_unit_only(trimmed));
         }
-        let cleaned = trimmed
-            .strip_prefix("SET ")
-            .or_else(|| trimmed.strip_prefix("set "))
-            .or_else(|| trimmed.strip_prefix("BURST "))
-            .or_else(|| trimmed.strip_prefix("burst "))
-            .unwrap_or(trimmed)
-            .trim();
+        // Case-insensitive strip of explicit SET / BURST prefixes (with optional `:`)
+        let mut cleaned = trimmed;
+        for kw in ["SET", "BURST"] {
+            if cleaned.len() >= kw.len() && cleaned[..kw.len()].eq_ignore_ascii_case(kw) {
+                let rest = &cleaned[kw.len()..];
+                if rest.starts_with(':') || rest.starts_with(char::is_whitespace) {
+                    cleaned = rest.trim_start_matches(':').trim();
+                    break;
+                }
+            }
+        }
         if is_bare_pressure_unit(cleaned) {
             return Some(Self::from_unit_only(cleaned));
         }
 
-        // Split leading numeric token (supports integer/decimal with `.` or `,`)
+        // Split leading numeric token (supports integer/decimal with `.` or `,` and thousands `,`)
         let num_end = cleaned
             .char_indices()
             .take_while(|(i, c)| {
@@ -579,7 +583,33 @@ impl PressureSetting {
             .unwrap_or(0);
 
         if num_end > 0 {
-            let num_str = cleaned[..num_end].replace(',', ".");
+            let raw_num = &cleaned[..num_end];
+            let num_str = if raw_num.contains(',') && raw_num.contains('.') {
+                let last_comma = raw_num.rfind(',').unwrap_or(0);
+                let last_dot = raw_num.rfind('.').unwrap_or(0);
+                if last_dot > last_comma {
+                    raw_num.replace(',', "")
+                } else {
+                    raw_num.replace('.', "").replace(',', ".")
+                }
+            } else if raw_num.contains(',') {
+                let unsigned = raw_num.trim_start_matches(['+', '-']);
+                let parts: Vec<&str> = unsigned.split(',').collect();
+                let is_thousands = parts.len() >= 2
+                    && !parts[0].is_empty()
+                    && parts[0].len() <= 3
+                    && parts[0].bytes().all(|b| b.is_ascii_digit())
+                    && parts[1..]
+                        .iter()
+                        .all(|p| p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()));
+                if is_thousands {
+                    raw_num.replace(',', "")
+                } else {
+                    raw_num.replace(',', ".")
+                }
+            } else {
+                raw_num.to_string()
+            };
             let unit_part = cleaned[num_end..].trim();
             if let Ok(v) = num_str.parse::<f64>() {
                 if v.is_finite() {
@@ -696,10 +726,16 @@ impl StructuredAlarmLimits {
         out
     }
 
-    fn isa_alarm_prefix(tag: &str) -> &'static str {
+    pub fn isa_alarm_prefix(tag: &str) -> &'static str {
         let (_, letters, _) = extract_isa_parts(tag);
         if letters.starts_with("PD") || letters.starts_with("DP") {
             "PDA"
+        } else if letters.starts_with("FD") {
+            "FDA"
+        } else if letters.starts_with("TD") {
+            "TDA"
+        } else if letters.starts_with("LD") {
+            "LDA"
         } else {
             match letters.chars().next() {
                 Some('P') => "PA",
@@ -708,6 +744,18 @@ impl StructuredAlarmLimits {
                 Some('F') => "FA",
                 Some('V') => "VA",
                 Some('A') => "AA",
+                Some('S') => "SA",
+                Some('Z') => "ZA",
+                Some('X') => "XA",
+                Some('U') => "UA",
+                Some('G') => "GA",
+                Some('W') => "WA",
+                Some('E') => "EA",
+                Some('I') => "IA",
+                Some('J') => "JA",
+                Some('Q') => "QA",
+                Some('C') => "CA",
+                Some('D') => "DA",
                 _ => "",
             }
         }
@@ -792,13 +840,13 @@ impl StructuredAlarmLimits {
         };
         for raw in codes {
             let up = raw.trim().to_ascii_uppercase();
-            if up.ends_with("HH") || up == "HH" {
+            if up.ends_with("HH") || up == "HH" || up == "HIHI" {
                 out.hh = Some(StructuredAlarmLimit::Configured);
-            } else if up.ends_with("LL") || up == "LL" {
+            } else if up.ends_with("LL") || up == "LL" || up == "LOLO" {
                 out.ll = Some(StructuredAlarmLimit::Configured);
-            } else if up.ends_with('H') || up == "H" {
+            } else if up.ends_with('H') || up == "H" || up == "HI" || up == "HIGH" {
                 out.h = Some(StructuredAlarmLimit::Configured);
-            } else if up.ends_with('L') || up == "L" {
+            } else if up.ends_with('L') || up == "L" || up == "LO" || up == "LOW" {
                 out.l = Some(StructuredAlarmLimit::Configured);
             }
         }
@@ -808,6 +856,7 @@ impl StructuredAlarmLimits {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HmiModel {
+    #[serde(default)]
     pub metadata: DisplayMetadata,
     #[serde(default)]
     pub topology_confidence: TopologyConfidence,
@@ -863,12 +912,19 @@ impl HmiModel {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DisplayMetadata {
-    pub doc_number: String,       // ex: "PID-100-001"
-    pub revision: String,         // ex: "A"
-    pub title: String,            // ex: "PROCESS CIRCULATION PUMP A"
-    pub primary_tag: String,      // ex: "P-101A"
-    pub module_code: String,      // ex: "UNIT 100"
-    pub project_name: String,     // ex: "PROCESS PLANT HMI"
+    #[serde(default)]
+    pub doc_number: String, // ex: "PID-100-001"
+    #[serde(default)]
+    pub revision: String, // ex: "A"
+    #[serde(default)]
+    pub title: String, // ex: "PROCESS CIRCULATION PUMP A"
+    #[serde(default)]
+    pub primary_tag: String, // ex: "P-101A"
+    #[serde(default)]
+    pub module_code: String, // ex: "UNIT 100"
+    #[serde(default)]
+    pub project_name: String, // ex: "PROCESS PLANT HMI"
+    #[serde(default)]
     pub equipment_rating: String, // ex: "API 610"
 }
 
@@ -889,6 +945,7 @@ pub enum EquipmentKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EquipmentNode {
     pub tag: String,
+    #[serde(default)]
     pub label: String,
     #[serde(default)]
     pub subtitle: String,
@@ -927,6 +984,7 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NavPackageNode {
     pub tag: String,
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub subtitle: String,
@@ -1145,6 +1203,7 @@ pub enum AttachmentRef {
         tag: String,
     },
     AuxZone {
+        #[serde(default)]
         zone: ZoneHint,
     },
 }
@@ -1210,8 +1269,11 @@ pub enum ConnectorDirection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OffPageConnector {
     pub direction: ConnectorDirection,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub line_number: String,
+    #[serde(default)]
     pub sheet_ref: String,
     #[serde(default)]
     pub pipe_class: PipeClass,
@@ -1221,7 +1283,9 @@ pub struct OffPageConnector {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PipeEdge {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub line_number: String,
     #[serde(default)]
     pub service_code: String,
@@ -1297,7 +1361,8 @@ pub fn normalize_tag_canonical(raw: &str) -> String {
     out
 }
 
-/// Classifies a pipe line number / service code into `MainProcess`, `AuxReliefLube`, or `Drain`.
+/// Classifies a pipe line number / service code into `MainProcess`, `AuxReliefLube`, `Drain`,
+/// `Utility`, or `Sample`.
 pub fn classify_pipe_class(line_number: &str, service_code: &str, dest_hint: &str) -> PipeClass {
     let combined = format!("{line_number} {service_code} {dest_hint}").to_ascii_uppercase();
     if combined.contains("-DC-")
@@ -1308,6 +1373,31 @@ pub fn classify_pipe_class(line_number: &str, service_code: &str, dest_hint: &st
         || combined.contains("CASING")
     {
         return PipeClass::Drain;
+    }
+    if combined.contains("-SM-")
+        || combined.contains("-SA-")
+        || combined.contains("SAMPLE")
+        || combined.contains("ANALYZER")
+    {
+        return PipeClass::Sample;
+    }
+    if combined.contains("-CW-")
+        || combined.contains("-IA-")
+        || combined.contains("-PA-")
+        || combined.contains("-N2-")
+        || combined.contains("-NW-")
+        || combined.contains("-SW-")
+        || combined.contains("-FW-")
+        || combined.contains("-ST-")
+        || combined.contains("-PW-")
+        || combined.contains("UTILITY")
+        || combined.contains("INSTRUMENT AIR")
+        || combined.contains("PLANT AIR")
+        || combined.contains("NITROGEN")
+        || combined.contains("COOLING WATER")
+        || combined.contains("STEAM")
+    {
+        return PipeClass::Utility;
     }
     if combined.contains("-FL-")
         || combined.contains("-LO-")
@@ -1350,12 +1440,11 @@ pub fn clean_pid_display_title(raw: &str) -> String {
             c.is_whitespace() || matches!(c, ':' | '-' | '–' | '—' | '/' | '.')
         });
         let up = trimmed.to_uppercase();
-        let mut matched_len: Option<usize> = None;
+        let mut matched_chars: Option<usize> = None;
         for prefix in LABEL_PREFIXES {
             if up.starts_with(prefix) {
-                let Some(rest) = trimmed.get(prefix.len()..) else {
-                    continue;
-                };
+                let p_chars = prefix.chars().count();
+                let rest: String = trimmed.chars().skip(p_chars).collect();
                 if rest.is_empty()
                     || rest.starts_with(':')
                     || rest.starts_with('-')
@@ -1363,9 +1452,6 @@ pub fn clean_pid_display_title(raw: &str) -> String {
                     || rest.starts_with('—')
                     || rest.starts_with(' ')
                 {
-                    // Require explicit separator (`:` / `-` / `–` / `—`) for bare `TITLE`
-                    // so legitimate titles starting with "Title ..." aren't eaten unexpectedly
-                    // unless followed by `:` or a P&ID boilerplate phrase.
                     let has_sep = rest.trim_start().starts_with(':')
                         || rest.trim_start().starts_with('-')
                         || rest.trim_start().starts_with('–')
@@ -1376,16 +1462,15 @@ pub fn clean_pid_display_title(raw: &str) -> String {
                         || rest.trim().to_uppercase().starts_with("P&ID")
                         || rest.trim().to_uppercase().starts_with("DIAGRAMA")
                     {
-                        matched_len = Some(prefix.len());
+                        matched_chars = Some(p_chars);
                         break;
                     }
                 }
             }
         }
-        if let Some(len) = matched_len {
-            s = trimmed
-                .get(len..)
-                .unwrap_or("")
+        if let Some(n_chars) = matched_chars {
+            let next: String = trimmed.chars().skip(n_chars).collect();
+            s = next
                 .trim_start_matches(|c: char| {
                     c.is_whitespace() || matches!(c, ':' | '-' | '–' | '—' | '/')
                 })
@@ -1538,7 +1623,171 @@ pub fn extract_isa_parts(tag: &str) -> (Option<String>, String, String) {
     )
 }
 
+/// Returns true when `prefix` is clearly an ISA-5.1 measurement/control/indicator/switch/alarm
+/// instrument prefix so description keywords like `"PUMP SUCTION PRESSURE"` or `"COOLER OUTLET TEMP"`
+/// never hijack an instrument into an equipment or valve node (`AUD-C04`).
+fn is_known_isa_instrument_prefix(prefix: &str) -> bool {
+    if prefix.len() < 2 || !prefix.bytes().all(|b| b.is_ascii_uppercase()) {
+        return false;
+    }
+    if matches!(
+        prefix,
+        "PV" | "TV"
+            | "LV"
+            | "FV"
+            | "XV"
+            | "HV"
+            | "BV"
+            | "GV"
+            | "MV"
+            | "CV"
+            | "RV"
+            | "SV"
+            | "EV"
+            | "UV"
+            | "ZV"
+            | "PCV"
+            | "TCV"
+            | "LCV"
+            | "FCV"
+            | "HCV"
+            | "XCV"
+            | "PSV"
+            | "PRV"
+            | "TSV"
+            | "PSE"
+            | "RD"
+            | "SDV"
+            | "BDV"
+            | "ESDV"
+            | "ESV"
+            | "MOV"
+            | "AOV"
+            | "SOV"
+            | "NRV"
+            | "CKV"
+            | "CHV"
+            | "FE"
+            | "FO"
+            | "RO"
+            | "HX"
+            | "HE"
+            | "EX"
+            | "TK"
+            | "EQ"
+            | "GB"
+            | "PU"
+            | "FL"
+            | "RX"
+            | "PBE"
+            | "PMP"
+            | "PBA"
+            | "PBB"
+            | "PBC"
+            | "PBD"
+            | "PBG"
+            | "PAT"
+            | "CMP"
+            | "COMP"
+            | "KBA"
+            | "KBB"
+            | "KBC"
+            | "KBE"
+            | "CBA"
+            | "CBB"
+            | "CBC"
+            | "CBD"
+            | "CBE"
+            | "HBG"
+            | "HPL"
+            | "HBE"
+            | "HBC"
+            | "HBA"
+            | "HCA"
+            | "VES"
+            | "SEP"
+            | "DRUM"
+            | "ZZZ"
+            | "MBD"
+            | "MBK"
+            | "MBS"
+            | "MBA"
+            | "MBV"
+            | "MBF"
+            | "MAJ"
+            | "MPC"
+            | "FLT"
+            | "STR"
+            | "FIL"
+            | "SPS"
+    ) {
+        return false;
+    }
+    let first = prefix.as_bytes()[0];
+    if !matches!(
+        first,
+        b'P' | b'T'
+            | b'L'
+            | b'F'
+            | b'A'
+            | b'V'
+            | b'Z'
+            | b'S'
+            | b'W'
+            | b'Q'
+            | b'X'
+            | b'U'
+            | b'H'
+            | b'E'
+            | b'I'
+            | b'J'
+            | b'K'
+            | b'G'
+            | b'D'
+            | b'M'
+            | b'Y'
+            | b'B'
+    ) {
+        return false;
+    }
+    let tail = &prefix[1..];
+    tail.bytes().all(|b| {
+        matches!(
+            b,
+            b'D' | b'I'
+                | b'T'
+                | b'C'
+                | b'R'
+                | b'G'
+                | b'E'
+                | b'S'
+                | b'A'
+                | b'H'
+                | b'L'
+                | b'K'
+                | b'Y'
+                | b'Q'
+                | b'O'
+                | b'X'
+                | b'Z'
+                | b'W'
+        )
+    }) && (tail.contains('I')
+        || tail.contains('T')
+        || tail.contains('G')
+        || tail.contains('S')
+        || tail.contains('A')
+        || tail.contains('C')
+        || tail.contains('R')
+        || tail.contains('E')
+        || tail.contains('Y')
+        || tail.contains('K'))
+}
+
 fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind> {
+    if is_known_isa_instrument_prefix(prefix) {
+        return None;
+    }
     if matches!(
         prefix,
         "PBE" | "P" | "PMP" | "PU" | "PBA" | "PBB" | "PBC" | "PBD" | "PBG" | "PAT"
@@ -1568,7 +1817,7 @@ fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind>
     }
     if matches!(
         prefix,
-        "E" | "HX" | "HE" | "EX" | "AC" | "HBG" | "HPL" | "HBE" | "HBC" | "HBA" | "HCA"
+        "E" | "HX" | "HE" | "EX" | "HBG" | "HPL" | "HBE" | "HBC" | "HBA" | "HCA"
     ) || desc_up.contains("EXCHANGER")
         || desc_up.contains("COOLER")
         || desc_up.contains("HEATER")
@@ -1581,11 +1830,13 @@ fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind>
     {
         return Some(EquipmentKind::DuplexFilter);
     }
+    if prefix == "TK" || (matches!(prefix, "T" | "D" | "V" | "EQ") && desc_up.contains("TANK")) {
+        return Some(EquipmentKind::Tank);
+    }
     if matches!(
         prefix,
         "V" | "D"
             | "T"
-            | "TK"
             | "VES"
             | "SEP"
             | "DRUM"
@@ -1602,12 +1853,14 @@ fn classify_equipment_kind(prefix: &str, desc_up: &str) -> Option<EquipmentKind>
         || desc_up.contains("DRUM")
         || desc_up.contains("TANK")
     {
+        if desc_up.contains("TANK") && !desc_up.contains("VESSEL") && !desc_up.contains("DRUM") {
+            return Some(EquipmentKind::Tank);
+        }
         if !desc_up.contains("VERTICAL")
             && (desc_up.contains("HORIZONTAL")
                 || desc_up.contains("STORAGE")
                 || desc_up.contains("SURGE")
-                || desc_up.contains("RECEIVER")
-                || desc_up.contains("TANK"))
+                || desc_up.contains("RECEIVER"))
         {
             return Some(EquipmentKind::HorizontalVessel);
         }
@@ -1746,7 +1999,7 @@ pub fn model_from_simple_instruments(
         return model;
     }
 
-    let mut seen_keys: HashSet<(String, String)> = HashSet::new();
+    let mut seen_tags: HashSet<String> = HashSet::new();
     let mut valves = Vec::new();
     let mut insts = Vec::new();
     let mut flow_elements = Vec::new();
@@ -1754,11 +2007,22 @@ pub fn model_from_simple_instruments(
     let mut area_codes: HashSet<String> = HashSet::new();
 
     for (idx, item) in instruments.iter().enumerate() {
-        let tag = normalize_tag_canonical(&item.tag);
+        let raw_tag = normalize_tag_canonical(&item.tag);
         let fn_key = normalize_tag_canonical(&item.function);
-        if tag.is_empty() || !seen_keys.insert((tag.clone(), fn_key)) {
+        if raw_tag.is_empty() {
             continue;
         }
+        let tag = if seen_tags.insert(raw_tag.clone()) {
+            raw_tag
+        } else if !fn_key.is_empty()
+            && fn_key.contains('-')
+            && fn_key.chars().any(|c| c.is_ascii_digit())
+            && seen_tags.insert(fn_key.clone())
+        {
+            fn_key
+        } else {
+            continue;
+        };
         let (area_opt, prefix, _suffix) = extract_isa_parts(&tag);
         if let Some(area) = area_opt {
             area_codes.insert(area);
@@ -1935,8 +2199,8 @@ pub fn model_from_simple_instruments(
 
         // 3. Check / Non-Return valves
         if matches!(eff_prefix.as_str(), "NRV" | "CKV" | "CHV" | "CVK")
-            || desc_up.contains("CHECK VALVE")
-            || desc_up.contains("NON-RETURN")
+            || (!is_known_isa_instrument_prefix(&eff_prefix)
+                && (desc_up.contains("CHECK VALVE") || desc_up.contains("NON-RETURN")))
         {
             valves.push(ValveNode {
                 tag,
@@ -2008,6 +2272,12 @@ pub fn model_from_simple_instruments(
                 .as_ref()
                 .and_then(|s| s.formatted_value())
                 .unwrap_or_default();
+            let relief_safety = item.safety.clone().unwrap_or_else(|| {
+                SafetyClassification::confirmed(
+                    vec![SafetyFunction::Relief],
+                    SafetyProvenance::ImportedExplicitField,
+                )
+            });
             valves.push(ValveNode {
                 tag,
                 kind: ValveKind::PressureSafetyAngle {
@@ -2020,16 +2290,15 @@ pub fn model_from_simple_instruments(
                 order: (idx as u32) + 1,
                 normal_state: explicit_normal_state,
                 spec_break: None,
-                safety: Some(SafetyClassification::confirmed(
-                    vec![SafetyFunction::Relief],
-                    SafetyProvenance::ImportedExplicitField,
-                )),
+                safety: Some(relief_safety),
             });
             continue;
         }
 
         // 5b. Rupture discs (PSE / RD) — burst pressure strictly separate from PSV setpoint & bare unit
-        if matches!(eff_prefix.as_str(), "PSE" | "RD") || desc_up.contains("RUPTURE DISC") {
+        if matches!(eff_prefix.as_str(), "PSE" | "RD")
+            || (!is_known_isa_instrument_prefix(&eff_prefix) && desc_up.contains("RUPTURE DISC"))
+        {
             let burst_setting = item
                 .relief_setting
                 .clone()
@@ -2038,6 +2307,12 @@ pub fn model_from_simple_instruments(
                 .as_ref()
                 .and_then(|s| s.formatted_value())
                 .unwrap_or_default();
+            let rd_safety = item.safety.clone().unwrap_or_else(|| {
+                SafetyClassification::confirmed(
+                    vec![SafetyFunction::Relief],
+                    SafetyProvenance::ImportedExplicitField,
+                )
+            });
             valves.push(ValveNode {
                 tag,
                 kind: ValveKind::RuptureDisc {
@@ -2049,16 +2324,15 @@ pub fn model_from_simple_instruments(
                 order: (idx as u32) + 1,
                 normal_state: explicit_normal_state,
                 spec_break: None,
-                safety: Some(SafetyClassification::confirmed(
-                    vec![SafetyFunction::Relief],
-                    SafetyProvenance::ImportedExplicitField,
-                )),
+                safety: Some(rd_safety),
             });
             continue;
         }
 
         // 6. Primary flow elements (Orifice / Venturi)
-        if matches!(eff_prefix.as_str(), "FE" | "FO" | "RO") || desc_up.contains("VENTURI") {
+        if matches!(eff_prefix.as_str(), "FE" | "FO" | "RO")
+            || (!is_known_isa_instrument_prefix(&eff_prefix) && desc_up.contains("VENTURI"))
+        {
             let element_type = if desc_up.contains("VENTURI") {
                 "VENTURI".to_string()
             } else {
@@ -2244,7 +2518,9 @@ pub fn model_from_simple_instruments(
             });
             if let Some(matched_valve) = stem_only {
                 inst.controls_valve = Some(matched_valve.tag.clone());
-                inst.attached_to = AttachmentRef::MainDischarge;
+                if matches!(inst.attached_to, AttachmentRef::Unassigned) {
+                    inst.attached_to = AttachmentRef::MainDischarge;
+                }
                 model.control_signals.push(SignalEdge {
                     from_tag: inst.tag.clone(),
                     to_tag: matched_valve.tag.clone(),
@@ -2264,14 +2540,15 @@ pub fn model_from_simple_instruments(
                     && (fe_suf == suffix || loop_stem(&fe_suf) == stem)
             }) {
                 inst.linked_to = Some(matched_fe.tag.clone());
-                inst.attached_to = AttachmentRef::MainDischarge;
+                if matches!(inst.attached_to, AttachmentRef::Unassigned) {
+                    inst.attached_to = AttachmentRef::MainDischarge;
+                }
             }
         }
 
-        // Link confirmed PSD / ESD / FGS trip instruments to same-loop shutdown/solenoid valves
-        // (`SDV`, `ESDV`, `BDV`, `XV`, `SSV`, `ESV`, `SOV`) so safety interlock dashed lines render
-        // cleanly without ever fabricating interlocks on unconfirmed tags (SEG-P01).
-        if inst.controls_valve.is_none() {
+        // Link confirmed PSD / ESD / FGS trip instruments (never local field gauges) to same-loop
+        // shutdown/solenoid valves (`SDV`, `ESDV`, `BDV`, `XV`, `SSV`, `ESV`, `SOV`).
+        if inst.controls_valve.is_none() && !inst.is_local_gauge {
             let inst_sk = inst.effective_safety().signal_safety_kind();
             const SHUTDOWN_VALVE_PREFIXES: &[&str] =
                 &["ESDV", "ESV", "SDV", "BDV", "SSV", "XV", "SOV"];

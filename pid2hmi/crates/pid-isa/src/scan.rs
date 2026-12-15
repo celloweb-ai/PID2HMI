@@ -6,7 +6,7 @@
 //! uma regra de contexto, e uma lista de letras de funcao conhecidas pode reforcar o filtro.
 //! Hifen duplo e espaco depois do hifen (`PI-4170--03`, `PAHH-1150A1- 01`) sao aceitos.
 //! Limites: tags quebradas em duas linhas nao sao unidas (junte as linhas antes) e a regra
-//! de codigo de linha e heuristica. Nao foi compilado nem testado.
+//! de codigo de linha e heuristica.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -14,7 +14,6 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::registry::TagRegistry;
 use crate::tag::{parse_tag, IsaTag};
 
 /// Uma tag encontrada no texto.
@@ -46,16 +45,6 @@ impl Default for ScanOptions {
             allow_lowercase: false,
             reject_line_codes: true,
             function_letters: None,
-        }
-    }
-}
-
-impl ScanOptions {
-    /// Usa como lista de permissao as letras de funcao do registro.
-    pub fn with_registry(registry: &TagRegistry) -> Self {
-        ScanOptions {
-            function_letters: Some(registry.function_letters()),
-            ..ScanOptions::default()
         }
     }
 }
@@ -202,7 +191,6 @@ pub fn find_tags_with(text: &str, options: &ScanOptions) -> Vec<TagMatch> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{RegistryEntry, RegistryStatus};
 
     fn codes(matches: &[TagMatch]) -> Vec<String> {
         matches.iter().map(|m| m.tag.full_code()).collect()
@@ -310,20 +298,6 @@ mod tests {
         };
         let m = find_tags_with("PI 3326-41 e VC1 FOO 12", &opts);
         assert_eq!(codes(&m), vec!["PI-3326-41"]);
-    }
-
-    #[test]
-    fn opcoes_a_partir_do_registro() {
-        let registry = TagRegistry::from_entries(vec![RegistryEntry::new(
-            "PIT-3326-41",
-            "PI-3326-41",
-            "barg",
-            "descricao",
-            RegistryStatus::Active,
-        )]);
-        let opts = ScanOptions::with_registry(&registry);
-        let m = find_tags_with("PIT 3326-41, PI 3326-41 e XYZ 12", &opts);
-        assert_eq!(codes(&m), vec!["PIT-3326-41", "PI-3326-41"]);
     }
 
     #[test]

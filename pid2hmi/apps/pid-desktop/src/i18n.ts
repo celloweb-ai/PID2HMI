@@ -22,6 +22,10 @@ export function sourceLabel(lang: Lang, src?: string): string {
           return tr(lang, "Demo P-101A", "P-101A Demo");
         case "hmi_model_json":
           return tr(lang, "Modelo JSON", "Model JSON");
+        case "pdf_drawing":
+          return tr(lang, "Desenho PDF", "PDF Drawing");
+        case "vlm_extraction":
+          return tr(lang, "Extração VLM", "VLM Extraction");
         default:
           return p;
       }

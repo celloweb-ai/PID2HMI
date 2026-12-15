@@ -7,7 +7,6 @@
 //! - [`import`]: serviço de inspeção e importação Excel (`.xlsx`) via `calamine` (MIT).
 //! - [`export`]: serviço de exportação Excel (`.xlsx`) e geração de modelo padrão via `rust_xlsxwriter` (MIT OR Apache-2.0).
 //! - [`storage`]: persistência atômica da base em disco (JSON).
-//! - [`screen_gen`]: ponte para geração de telas HMI normalizadas (ISA-101) a partir da base de tags.
 
 pub mod error;
 pub mod export;
@@ -15,7 +14,6 @@ pub mod hmi_rules;
 pub mod import;
 pub mod mapping;
 pub mod model;
-pub mod screen_gen;
 pub mod storage;
 pub mod validation;
 
@@ -32,10 +30,6 @@ pub use mapping::{auto_detect_mapping, normalize_header, ColumnMapping, MappedFi
 pub use model::{
     AlarmLimit, AlarmLimits, ImportAuditEntry, ImportMode, RowError, TagDatabase, TagRecord,
     TagStatus,
-};
-pub use screen_gen::{
-    build_screen_from_tags, render_experion_screen_svg, render_normalized_screen_svg,
-    AlarmIndicator, AlarmSeverity, NormalizedScreenModel, NormalizedTagFaceplate,
 };
 pub use storage::{default_database_path, load_database, save_database};
 pub use validation::{

@@ -199,9 +199,18 @@ pub fn load_session_result_from_path(
             session.schema_version
         ));
     }
+    let has_custom_settings = !session.auto_assign_on_import
+        || !session.allow_isa_heuristic
+        || !session.auto_accept_resolved
+        || session.expand_registry_multiple
+        || session.last_source_path.is_some()
+        || !session.project.name.trim().is_empty()
+        || session.project.review_initialized
+        || session.catalog != Catalog::default();
     if session.project.instruments.is_empty()
         && session.experion_model.is_none()
         && session.registry.is_empty()
+        && !has_custom_settings
     {
         return Ok(None);
     }
@@ -222,12 +231,12 @@ pub fn clear_session_at_path(path: &std::path::Path) -> Result<(), String> {
         Err(e) => Err(format!("Falha ao limpar arquivo de sessão: {e}")),
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unit {
     pub canonical: String,
     pub aliases: Vec<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Catalog {
     pub units: Vec<Unit>,
 }
@@ -323,10 +332,24 @@ impl Catalog {
         if v.is_empty() {
             return Some(String::new());
         }
-        self.units
+        // 1. Exact case-sensitive match always wins (preserves distinct SI prefixes like `mbar` vs `Mbar`, `mW` vs `MW`).
+        if let Some(u) = self
+            .units
             .iter()
             .find(|u| u.canonical == v || u.aliases.iter().any(|a| a == v))
-            .map(|u| u.canonical.clone())
+        {
+            return Some(u.canonical.clone());
+        }
+        // 2. Unambiguous ASCII case-insensitive fallback (`BARG` -> `barg`, `KPA` -> `kPa`, `DEGC` -> `degC`, `AUD-M04`).
+        let mut ci_matches = self.units.iter().filter(|u| {
+            u.canonical.eq_ignore_ascii_case(v)
+                || u.aliases.iter().any(|a| a.eq_ignore_ascii_case(v))
+        });
+        let first = ci_matches.next()?;
+        if ci_matches.next().is_some() {
+            return None;
+        }
+        Some(first.canonical.clone())
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -512,7 +535,12 @@ pub fn enrich(project: &Project, rows: &[Mapping], expand: bool) -> Project {
                     }
                 }
                 n.assignment_source = "registry".into();
-                n.decision = ReviewDecision::Pending;
+                // Preserva decisão já revisada (`Accepted`/`Rejected`); só mantém `Pending` se ainda não foi aceito (`AUD-M04`).
+                if i.decision == ReviewDecision::Pending {
+                    n.decision = ReviewDecision::Pending;
+                } else {
+                    n.decision = i.decision;
+                }
                 out.instruments.push(n);
             }
         } else {
@@ -599,6 +627,18 @@ fn split_optional_unit_prefix(tag: &str) -> (Option<&str>, &str) {
     (None, tag)
 }
 
+fn heuristic_hmi_letters(letters: &str) -> Option<String> {
+    let base = letters.strip_suffix('T')?;
+    if base.is_empty() {
+        return None;
+    }
+    if base.ends_with('I') {
+        Some(base.to_string())
+    } else {
+        Some(format!("{base}I"))
+    }
+}
+
 pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
     if tag.contains('/') {
         return None;
@@ -629,7 +669,7 @@ pub fn infer_isa_hmi_function(tag: &str) -> Option<String> {
         if !is_valid_isa_transmitter_modifier(&parsed.modifier) {
             return None;
         }
-        if let Some(hmi_letters) = pid_isa::heuristic_hmi_letters(&letters) {
+        if let Some(hmi_letters) = heuristic_hmi_letters(&letters) {
             if parsed.measured_variable == "X" {
                 return None;
             }
@@ -699,12 +739,13 @@ pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
             if is_repeated_letters(&letters) || letters == "ST" {
                 return None;
             }
-            // Special handling for widely used shaft vibration tags (`VXI`, `VXT`, `VYI`, `VYT`, `VZI`, `VZT`)
+            // Vibration amplitude convention (`mm/s pk`, `mm/s rms`, `mm/s p-p`, `mm/s`) must NEVER
+            // be guessed heuristically (`AUD-M04` / metrology invariant).
             if matches!(
                 letters.as_str(),
                 "VXI" | "VXT" | "VYI" | "VYT" | "VZI" | "VZT"
             ) {
-                return catalog.normalize("mm/s").filter(|u| !u.is_empty());
+                return None;
             }
             let report = pid_isa::check_tag(&parsed);
             if !report.warnings.is_empty() {
@@ -777,7 +818,7 @@ pub fn infer_isa_default_unit(tag: &str, catalog: &Catalog) -> Option<String> {
         ("T", _) => "degC",
         ("F", m) if !m.contains('Q') => "m3/h",
         ("L", _) => "%",
-        ("V", _) => "mm/s",
+        ("V", _) => return None,
         ("A", _) => "ppm",
         ("S", "I" | "IT" | "IC" | "IR") => "rpm",
         ("Z", "I" | "IT" | "IC") => "%",
@@ -1085,32 +1126,82 @@ pub fn enrich_from_tag_database(
                 continue;
             }
             matched += 1;
-            if !tag_rec.description.is_empty() {
+            let mut changed = false;
+            if inst.description.trim().is_empty() && !tag_rec.description.trim().is_empty() {
                 inst.description = tag_rec.description.clone();
+                changed = true;
             }
-            if !tag_rec.engineering_unit.is_empty() {
+            if inst.unit.trim().is_empty() && !tag_rec.engineering_unit.trim().is_empty() {
                 inst.unit = catalog
                     .normalize(&tag_rec.engineering_unit)
                     .unwrap_or_else(|| tag_rec.engineering_unit.clone());
+                changed = true;
             }
-            if inst.function.is_empty() {
+            if inst.function.trim().is_empty() {
                 if let Some(ft) = tag_rec.function_tag() {
-                    inst.function = ft.to_string();
+                    if !ft.trim().is_empty() {
+                        inst.function = ft.trim().to_string();
+                        changed = true;
+                    }
                 }
             }
             if tag_rec.alarms.has_any() {
-                inst.alarms = Some(tag_rec.alarms.clone());
+                let dst = inst
+                    .alarms
+                    .get_or_insert_with(pid_tags::AlarmLimits::default);
+                for (dst_lim, src_lim) in [
+                    (&mut dst.ll, &tag_rec.alarms.ll),
+                    (&mut dst.l, &tag_rec.alarms.l),
+                    (&mut dst.h, &tag_rec.alarms.h),
+                    (&mut dst.hh, &tag_rec.alarms.hh),
+                ] {
+                    if let Some(src) = src_lim {
+                        let should_upgrade = dst_lim.is_none()
+                            || (matches!(dst_lim, Some(pid_tags::AlarmLimit::Configured))
+                                && matches!(src, pid_tags::AlarmLimit::Value(_)));
+                        if should_upgrade {
+                            *dst_lim = Some(src.clone());
+                            changed = true;
+                        }
+                    }
+                }
             }
-            inst.assignment_source = combine_source(&inst.assignment_source, "tag_db");
+            if inst.safety.confirmation == pid_pipeline::SafetyConfirmation::Unverified
+                && inst.safety.functions.is_empty()
+                && inst.safety.suggested_function.is_none()
+            {
+                let (_, letters, _) = pid_pipeline::extract_isa_parts(&inst.tag);
+                let suggested = pid_pipeline::suggest_safety_heuristic(
+                    &letters,
+                    &inst.description,
+                    &inst.layer,
+                );
+                if suggested.confirmation == pid_pipeline::SafetyConfirmation::SuggestedPending {
+                    inst.safety = suggested;
+                    changed = true;
+                }
+            }
+            if changed {
+                inst.assignment_source = combine_source(&inst.assignment_source, "tag_db");
+            }
         }
     }
     (out, matched)
 }
 
 /// Gera um `Project` normalizado diretamente a partir de registros da base de tags
-/// sem necessidade de cadastro manual de cada tag.
+/// sem necessidade de cadastro manual de cada tag, usando o catálogo padrão.
+#[cfg(test)]
 pub fn project_from_tag_records(name: &str, records: &[&pid_tags::TagRecord]) -> Project {
-    let catalog = Catalog::default();
+    project_from_tag_records_with_catalog(name, records, &Catalog::default())
+}
+
+/// Gera um `Project` normalizado a partir de registros da base de tags usando o catálogo de unidades ativo (`AUD-M04`).
+pub fn project_from_tag_records_with_catalog(
+    name: &str,
+    records: &[&pid_tags::TagRecord],
+    catalog: &Catalog,
+) -> Project {
     let cols = ((records.len() as f64).sqrt().ceil() as usize).max(1);
     let instruments = records
         .iter()
@@ -1174,10 +1265,33 @@ fn is_dxf_bubble_number(s: &str) -> bool {
         && pid_isa::parse_tag(&format!("PIT-{cleaned}")).is_ok()
 }
 
+fn is_valid_dxf_candidate_tag(tag: &str) -> bool {
+    let upper = tag.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return false;
+    }
+    let (_, core) = split_optional_unit_prefix(&upper);
+    let Some((letters, suffix)) = core.split_once('-') else {
+        return false;
+    };
+    if letters.is_empty() || suffix.is_empty() {
+        return false;
+    }
+    let primary_letters = letters.split('/').next().unwrap_or(letters);
+    if crate::pdf::NON_INSTRUMENT_ABBREVS.contains(&primary_letters) {
+        return false;
+    }
+    if crate::pdf::is_piping_spec_or_reducer_suffix(suffix) {
+        return false;
+    }
+    true
+}
+
 fn drawing_to_project_inner(
     name: &str,
     drawing: &pid_dxf::Drawing,
     require_tags: bool,
+    catalog: &Catalog,
 ) -> Result<Project, String> {
     let mut out = Project {
         name: name.into(),
@@ -1207,8 +1321,14 @@ fn drawing_to_project_inner(
             }
         }
         if let Some(content) = entity.text_content() {
+            if crate::pdf::is_narrative_drawing_note_or_stamp(content.trim()) {
+                continue;
+            }
             let mut found_any = false;
             let mut push_cad_tag = |tag: String| -> Result<(), String> {
+                if !is_valid_dxf_candidate_tag(&tag) {
+                    return Ok(());
+                }
                 found_any = true;
                 if seen.insert(tag.clone()) {
                     if out.instruments.len() >= MAX_CANDIDATES {
@@ -1449,6 +1569,9 @@ fn drawing_to_project_inner(
             } else {
                 continue;
             };
+            if !is_valid_dxf_candidate_tag(&tag) {
+                continue;
+            }
             if seen.insert(tag.clone()) {
                 if out.instruments.len() >= MAX_CANDIDATES {
                     return Err(format!(
@@ -1475,6 +1598,86 @@ fn drawing_to_project_inner(
         }
     }
 
+    // Passo 3 (`AUD-H09`): Extração espacial de unidades, alarmes, dicas PSD/ESD e título de carimbo em CAD.
+    if min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite() {
+        let span_x = (max_x - min_x).abs().max(1.0);
+        let span_y = (max_y - min_y).abs().max(1.0);
+        let scale = 1000.0 / span_x.max(span_y);
+        let page_w = (span_x * scale).max(100.0);
+        let page_h = (span_y * scale).max(100.0);
+        let mut cad_words: Vec<crate::pdf::Word> = Vec::new();
+        let mut used_words: HashSet<usize> = HashSet::new();
+
+        for (idx, entity) in drawing.entities.iter().enumerate() {
+            let (Some(x), Some(y), Some(content)) =
+                (entity.start_x, entity.start_y, entity.text_content())
+            else {
+                continue;
+            };
+            if !x.is_finite() || !y.is_finite() {
+                continue;
+            }
+            let nx = (x - min_x) * scale;
+            let ny = (max_y - y) * scale;
+            let is_matched = matched_entities.contains(&idx);
+            let mut cursor_x = nx;
+            for line in content.lines() {
+                let mut lx = cursor_x;
+                for tok in line.split_whitespace() {
+                    let w_est = (tok.chars().count() as f64 * 4.5).max(8.0);
+                    let wi = cad_words.len();
+                    cad_words.push(crate::pdf::Word {
+                        text: tok.to_string(),
+                        b: [lx, ny - 5.0, lx + w_est, ny + 5.0],
+                        rotated: Some(false),
+                    });
+                    if is_matched {
+                        used_words.insert(wi);
+                    }
+                    lx += w_est + 4.0;
+                }
+                cursor_x = nx;
+            }
+        }
+
+        if !cad_words.is_empty() {
+            let inst_coords_norm: Vec<(usize, [f64; 4])> = out
+                .instruments
+                .iter()
+                .enumerate()
+                .filter_map(|(i, inst)| {
+                    let (ix, iy) = (inst.x?, inst.y?);
+                    if !ix.is_finite() || !iy.is_finite() {
+                        return None;
+                    }
+                    let nx = (ix - min_x) * scale;
+                    let ny = (max_y - iy) * scale;
+                    Some((i, [nx - 8.0, ny - 6.0, nx + 8.0, ny + 6.0]))
+                })
+                .collect();
+            crate::pdf::enrich_cad_project_from_spatial_words(
+                &mut out,
+                [page_w, page_h],
+                &cad_words,
+                &used_words,
+                catalog,
+                &inst_coords_norm,
+            );
+            let cad_page = crate::pdf::ExtractedPage {
+                width: page_w,
+                height: page_h,
+                words: cad_words,
+                annotation_words: 0,
+                total_paths: 0,
+                short_paths: 0,
+                ocr_reason: None,
+            };
+            if let Some(title) = crate::pdf::extract_titleblock_title(&[cad_page]) {
+                out.name = title;
+            }
+        }
+    }
+
     if require_tags && out.instruments.is_empty() {
         return Err("No candidate tags / Nenhuma tag candidata".into());
     }
@@ -1485,6 +1688,14 @@ fn drawing_to_project_inner(
 /// para renderização fiel do desenho original na prévia.
 pub fn parse_cad_file_with_drawing(
     path: &std::path::Path,
+) -> Result<(Project, pid_dxf::Drawing), String> {
+    parse_cad_file_with_drawing_and_catalog(path, &Catalog::default())
+}
+
+/// Variante de [`parse_cad_file_with_drawing`] que usa o catálogo de unidades ativo da sessão.
+pub fn parse_cad_file_with_drawing_and_catalog(
+    path: &std::path::Path,
+    catalog: &Catalog,
 ) -> Result<(Project, pid_dxf::Drawing), String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let limit = max_cad_bytes();
@@ -1500,7 +1711,7 @@ pub fn parse_cad_file_with_drawing(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "drawing.dxf".to_string());
     let drawing = pid_dxf::parse_cad_file(path).map_err(|e| e.to_string())?;
-    let project = drawing_to_project_inner(&name, &drawing, false)?;
+    let project = drawing_to_project_inner(&name, &drawing, false, catalog)?;
     Ok((project, drawing))
 }
 
@@ -1516,7 +1727,7 @@ fn parse_dxf(name: &str, source: &str) -> Result<Project, String> {
         ));
     }
     let drawing = pid_dxf::parse_dxf(source).map_err(|e| e.to_string())?;
-    drawing_to_project_inner(name, &drawing, true)
+    drawing_to_project_inner(name, &drawing, true, &Catalog::default())
 }
 
 #[cfg(test)]
@@ -1528,7 +1739,10 @@ mod tests {
         c.validate().unwrap();
         assert_eq!(c.normalize("bar g").unwrap(), "barg");
         assert_eq!(c.normalize("bar").unwrap(), "bar");
-        assert!(c.normalize("BARG").is_none());
+        assert_eq!(c.normalize("BARG").unwrap(), "barg");
+        assert_eq!(c.normalize("KPA").unwrap(), "kPa");
+        assert_eq!(c.normalize("DEGC").unwrap(), "degC");
+        assert_ne!(c.normalize("bara"), c.normalize("barg"));
         assert_eq!(c.normalize("").unwrap(), "");
     }
     #[test]
@@ -1811,7 +2025,8 @@ mod tests {
         assert_eq!(by_tag("FIT-2040-12"), ("FI-2040-12", "m3/h", "accepted"));
         assert_eq!(by_tag("FQIT-1040-51"), ("FQI-1040-51", "", "accepted"));
         assert_eq!(by_tag("LIT-3010-04"), ("LI-3010-04", "%", "accepted"));
-        assert_eq!(by_tag("VIT-5001-01"), ("VI-5001-01", "mm/s", "accepted"));
+        // Vibração não inventa unidade heurística (`mm/s pk` != `mm/s rms` != `mm/s`, AUD-M04)
+        assert_eq!(by_tag("VIT-5001-01"), ("VI-5001-01", "", "accepted"));
         assert_eq!(by_tag("AIT-6001-02"), ("AI-6001-02", "ppm", "accepted"));
 
         // Válvulas, chaves e alarmes: recebem função HMI sem inventar unidade analógica
@@ -1830,7 +2045,7 @@ mod tests {
         assert_eq!(by_tag("LG/LIT-3326-17"), ("", "", "pending"));
 
         assert_eq!(report.functions_assigned, 14);
-        assert_eq!(report.units_assigned, 7);
+        assert_eq!(report.units_assigned, 6);
         assert_eq!(report.unresolved, 5);
 
         // Nenhuma unidade inferida (nem válvulas aceitas sem unidade) pode gerar conflito no QualityReport
@@ -2041,10 +2256,8 @@ mod tests {
             infer_isa_default_unit("EIT-1211-01", &cat).as_deref(),
             Some("V")
         );
-        assert_eq!(
-            infer_isa_default_unit("VXI-1211-01", &cat).as_deref(),
-            Some("mm/s")
-        );
+        // Vibração nunca recebe unidade heurística automática (`mm/s pk` vs `mm/s rms`, AUD-M04)
+        assert_eq!(infer_isa_default_unit("VXI-1211-01", &cat), None);
         // Mixed/discrete/ambiguous must remain None
         assert_eq!(infer_isa_default_unit("TI/VI/KI-12", &cat), None);
         assert_eq!(infer_isa_default_unit("LG/LIT-3326-17", &cat), None);

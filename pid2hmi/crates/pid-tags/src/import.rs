@@ -298,7 +298,7 @@ pub fn import_xlsx_bytes(
         .unwrap_or_else(current_operator_name);
 
     let start_row_excel = range.start().map_or(1, |(r, _)| r as usize + 1);
-    let mut parsed_records: Vec<TagRecord> = Vec::new();
+    let mut parsed_records: Vec<(usize, TagRecord)> = Vec::new();
     let mut errors: Vec<RowError> = Vec::new();
     let mut skipped_blank = 0usize;
 
@@ -440,7 +440,7 @@ pub fn import_xlsx_bytes(
             continue;
         }
 
-        parsed_records.push(record);
+        parsed_records.push((excel_row_no, record));
     }
 
     if options.mode == ImportMode::Replace {
@@ -462,10 +462,21 @@ pub fn import_xlsx_bytes(
     let mut updated_tags = Vec::new();
     let incoming_has_status = status_col.is_some();
 
-    for record in parsed_records {
+    for (excel_row_no, record) in parsed_records {
         let tag_label = record.tag.clone();
         let was_new = if options.mode == ImportMode::Merge {
-            db.merge_validated(record, incoming_has_status)
+            match db.merge_validated(record, incoming_has_status) {
+                Ok(is_new) => is_new,
+                Err(err) => {
+                    errors.push(RowError {
+                        row_number: excel_row_no,
+                        tag: tag_label,
+                        column: "Alarmes".to_string(),
+                        message: err.to_string(),
+                    });
+                    continue;
+                }
+            }
         } else {
             db.upsert_validated(record)
         };

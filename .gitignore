@@ -13,3 +13,10 @@ tauri.local-signing.conf.json
 # Local IDE / OS noise
 .DS_Store
 Thumbs.db
+
+# Local scratch scripts & operator logs (never commit client/project identifiers — NEU-01..04)
+/TITLE_EXTRACTION_PROMPT.md
+/ocr_rename.py
+/ocr_results.txt
+/renomeacao_log.txt
+/renomear_arquivos.py

@@ -29,6 +29,7 @@ import {
   type SafetyClassification,
   type SafetyFunction,
   type UpdateInstrumentInput,
+  type ZoneHint,
 } from "../types";
 import { decisionLabel, sourceLabel, tr, type Lang } from "../i18n";
 
@@ -63,7 +64,7 @@ function attachmentFromKey(k: string): AttachmentRef {
   if (k.startsWith("eq:")) return { kind: "equipment", tag: k.slice(3) };
   if (k.startsWith("v:")) return { kind: "valve", tag: k.slice(2) };
   if (k.startsWith("drain:")) return { kind: "drain_line", branch: Number(k.slice(6)) || 0 };
-  if (k.startsWith("aux:")) return { kind: "aux_zone", zone: k.slice(4) };
+  if (k.startsWith("aux:")) return { kind: "aux_zone", zone: k.slice(4) as ZoneHint };
   return UNASSIGNED_ATTACH;
 }
 
@@ -85,9 +86,10 @@ function attachmentGroupLabel(a: AttachmentRef | undefined, lang: Lang): string 
   }
 }
 
-function fallbackValidateIsaTag(raw: string): IsaTagValidationDto {
+function fallbackValidateIsaTag(raw: string, lang: Lang): IsaTagValidationDto {
   const trimmed = raw.trim().toUpperCase();
-  const m = trimmed.match(/^([A-Z])([A-Z]{0,4})[- ]?(\d+[A-Z0-9-]*)$/);
+  // Suporta tags com prefixo de unidade/área (ex.: 10-PIT-101, M10-PIT-1211-01) além de PIT-101 (`AUD-H22`)
+  const m = trimmed.match(/^(?:([A-Z]?\d{1,3})-)?([A-Z])([A-Z]{0,4})[- ]?(\d+[A-Z0-9-]*)$/);
   if (!m) {
     return {
       valid: false,
@@ -97,12 +99,17 @@ function fallbackValidateIsaTag(raw: string): IsaTagValidationDto {
       suffix: "",
       kind: "invalid",
       warnings: [],
-      error: "Formato esperado ISA-5.1: letras de função + número de malha (ex.: PIT-101).",
+      error: tr(
+        lang,
+        "Formato esperado ISA-5.1: letras de função + número de malha (ex.: PIT-101 ou 10-PIT-101).",
+        "Expected ISA-5.1 format: function letters + loop number (e.g., PIT-101 or 10-PIT-101)."
+      ),
       suggested_function: null,
       suggested_unit: null,
     };
   }
-  const letters = `${m[1]}${m[2]}`;
+  const unitPrefix = m[1] ? `${m[1]}-` : "";
+  const letters = `${m[2]}${m[3]}`;
   const isAlarm =
     letters.length > 2 &&
     (letters.endsWith("AHH") ||
@@ -111,10 +118,10 @@ function fallbackValidateIsaTag(raw: string): IsaTagValidationDto {
       letters.endsWith("AL"));
   return {
     valid: true,
-    normalized: `${letters}-${m[3]}`,
-    measured_variable: m[1],
+    normalized: `${unitPrefix}${letters}-${m[4]}`,
+    measured_variable: m[2],
     function_letters: letters,
-    suffix: m[3],
+    suffix: m[4],
     kind: isAlarm ? "alarm_designation" : "instrument",
     warnings: [],
     error: null,
@@ -126,11 +133,13 @@ function fallbackValidateIsaTag(raw: string): IsaTagValidationDto {
 interface ReviewStepProps {
   snapshot: AppSnapshot;
   selectedIndex: number | null;
+  inspectNonce?: number;
   onSelectIndex: (idx: number | null) => void;
   onAddInstrument: (input: AddInstrumentInput) => Promise<void>;
-  onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
+  onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<boolean>;
   onBulkDecision: (indices: number[], decision: ReviewDecision) => Promise<void>;
   onBulkSafety?: (indices: number[], safety: SafetyClassification) => Promise<void>;
+  onConfirmPendingSafety?: () => Promise<void>;
   onRunAutoAssign: () => Promise<void>;
   onNavigate: (nav: ActiveNav) => void;
   busy: boolean;
@@ -143,11 +152,13 @@ type GroupMode = "none" | "layer" | "attachment";
 export function ReviewStep({
   snapshot,
   selectedIndex,
+  inspectNonce = 0,
   onSelectIndex,
   onAddInstrument,
   onUpdateInstrument,
   onBulkDecision,
   onBulkSafety,
+  onConfirmPendingSafety,
   onRunAutoAssign,
   onNavigate,
   busy,
@@ -204,17 +215,17 @@ export function ReviewStep({
             if (!cancelled) setAddTagValidation(res);
           })
           .catch(() => {
-            if (!cancelled) setAddTagValidation(fallbackValidateIsaTag(raw));
+            if (!cancelled) setAddTagValidation(fallbackValidateIsaTag(raw, lang));
           });
       } else {
-        setAddTagValidation(fallbackValidateIsaTag(raw));
+        setAddTagValidation(fallbackValidateIsaTag(raw, lang));
       }
     }, 180);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [addOpen, addForm.tag]);
+  }, [addOpen, addForm.tag, lang]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -236,6 +247,16 @@ export function ReviewStep({
   useEffect(() => {
     setPage(1);
   }, [query, filter, groupBy, pageSize]);
+
+  // When navigating via ToolsView "Inspect Tag", clear filters and jump to the exact page (`AUD-H22`)
+  useEffect(() => {
+    if (inspectNonce <= 0 || selectedIndex === null) return;
+    setQuery("");
+    setFilter("all");
+    if (pageSize > 0) {
+      setPage(Math.floor(selectedIndex / pageSize) + 1);
+    }
+  }, [inspectNonce, selectedIndex, pageSize]);
 
   const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -285,6 +306,21 @@ export function ReviewStep({
   const [editSafety, setEditSafety] = useState<SafetyClassification>(DEFAULT_SAFETY);
   const [editAttach, setEditAttach] = useState<AttachmentRef>(UNASSIGNED_ATTACH);
 
+  const activeInstFingerprint = activeInst
+    ? [
+        activeInst.tag,
+        activeInst.function,
+        activeInst.unit,
+        activeInst.description ?? "",
+        formatAlarmLimit(activeInst.alarms?.ll),
+        formatAlarmLimit(activeInst.alarms?.l),
+        formatAlarmLimit(activeInst.alarms?.h),
+        formatAlarmLimit(activeInst.alarms?.hh),
+        JSON.stringify(activeInst.safety ?? DEFAULT_SAFETY),
+        attachmentKey(activeInst.attached_to),
+      ].join("\u001f")
+    : "";
+
   useEffect(() => {
     if (activeInst) {
       setEditFn(activeInst.function);
@@ -297,19 +333,9 @@ export function ReviewStep({
       setEditSafety(activeInst.safety ?? DEFAULT_SAFETY);
       setEditAttach(activeInst.attached_to ?? UNASSIGNED_ATTACH);
     }
-  }, [
-    activeIdx,
-    activeInst?.tag,
-    activeInst?.function,
-    activeInst?.unit,
-    activeInst?.description,
-    activeInst?.alarms?.ll,
-    activeInst?.alarms?.l,
-    activeInst?.alarms?.h,
-    activeInst?.alarms?.hh,
-    activeInst?.safety,
-    activeInst?.attached_to,
-  ]);
+    // Sync only on primitive backend fingerprint or revision change, never unstable object refs (`AUD-H22`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeIdx, activeInstFingerprint, snapshot.source_revision]);
 
   // Debounced live ISA-5.1 validation on edited Function Tag in inspector (P3 #10)
   useEffect(() => {
@@ -327,17 +353,17 @@ export function ReviewStep({
             if (!cancelled) setEditFnValidation(res);
           })
           .catch(() => {
-            if (!cancelled) setEditFnValidation(fallbackValidateIsaTag(raw));
+            if (!cancelled) setEditFnValidation(fallbackValidateIsaTag(raw, lang));
           });
       } else {
-        setEditFnValidation(fallbackValidateIsaTag(raw));
+        setEditFnValidation(fallbackValidateIsaTag(raw, lang));
       }
     }, 200);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [editFn]);
+  }, [editFn, lang]);
 
   const openAddModal = () => {
     setAddErr(null);
@@ -369,6 +395,8 @@ export function ReviewStep({
       onClick={() => setAddOpen(false)}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         className="hmi-panel w-full max-w-md rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -685,10 +713,10 @@ export function ReviewStep({
     alarmsOverride?: { ll: string; l: string; h: string; hh: string },
     safetyOverride?: SafetyClassification,
     attachOverride?: AttachmentRef
-  ) => {
-    if (activeIdx === null || !activeInst) return;
+  ): Promise<boolean> => {
+    if (activeIdx === null || !activeInst) return false;
     const al = alarmsOverride ?? { ll: editLL, l: editL, h: editH, hh: editHH };
-    await onUpdateInstrument({
+    const ok = await onUpdateInstrument({
       index: activeIdx,
       function: editFn,
       unit: editUnit,
@@ -702,6 +730,16 @@ export function ReviewStep({
       safety: safetyOverride ?? editSafety,
       attached_to: attachOverride ?? editAttach,
     });
+    if (!ok) {
+      // Revert optimistic local overrides if backend rejected the edit (`AUD-H22`)
+      setEditLL(formatAlarmLimit(activeInst.alarms?.ll));
+      setEditL(formatAlarmLimit(activeInst.alarms?.l));
+      setEditH(formatAlarmLimit(activeInst.alarms?.h));
+      setEditHH(formatAlarmLimit(activeInst.alarms?.hh));
+      setEditSafety(activeInst.safety ?? DEFAULT_SAFETY);
+      setEditAttach(activeInst.attached_to ?? UNASSIGNED_ATTACH);
+    }
+    return ok;
   };
 
   const toggleGroupCollapse = (key: string) => {
@@ -1309,6 +1347,7 @@ export function ReviewStep({
                       ["psd", "PSD"],
                       ["esd", "ESD"],
                       ["fgs", "F&G"],
+                      ["relief", tr(lang, "Alívio", "Relief")],
                     ] as Array<[SafetyFunction, string]>
                   ).map(([fnId, lbl]) => {
                     const active = editSafety.functions.includes(fnId);
@@ -1414,67 +1453,60 @@ export function ReviewStep({
                   </div>
                 )}
 
-                {onBulkSafety && filtered.length > 1 && (() => {
-                  const pendingSuggestedIndices = filtered
-                    .filter(
-                      ({ inst }) =>
-                        inst.safety?.confirmation === "suggested_pending" &&
-                        Boolean(inst.safety?.suggested_function)
-                    )
-                    .map(({ index }) => index);
+                {(onBulkSafety || onConfirmPendingSafety) && filtered.length > 1 && (() => {
+                  const pendingSuggestedCount = snapshot.project.instruments.filter(
+                    (inst) =>
+                      inst.decision !== "rejected" &&
+                      inst.safety?.confirmation === "suggested_pending" &&
+                      Boolean(inst.safety?.suggested_function)
+                  ).length;
                   return (
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-[10.5px]">
-                      {pendingSuggestedIndices.length > 0 && (
+                      {onConfirmPendingSafety && pendingSuggestedCount > 0 && (
                         <button
                           type="button"
                           disabled={!ready}
                           title={tr(
                             lang,
-                            "Confirmar em lote todas as sugestões PSD/ESD/F&G nos tags filtrados",
-                            "Bulk-confirm all PSD/ESD/F&G suggestions across filtered tags"
+                            "Confirmar em lote todas as sugestões PSD/ESD/F&G preservando a função sugerida de cada tag",
+                            "Bulk-confirm all PSD/ESD/F&G suggestions while preserving each tag's suggested function"
                           )}
-                          onClick={() =>
-                            void onBulkSafety(pendingSuggestedIndices, {
-                              functions: [],
-                              suggested_function: null,
-                              provenance: "manual_review",
-                              confirmation: "confirmed",
-                              note: null,
-                            })
-                          }
+                          onClick={() => void onConfirmPendingSafety()}
                           className="hmi-btn hmi-btn-emerald h-7 px-2.5 text-[10.5px]"
                         >
                           {tr(
                             lang,
-                            `Confirmar PSD/ESD sugeridos (${pendingSuggestedIndices.length})`,
-                            `Confirm suggested PSD/ESD (${pendingSuggestedIndices.length})`
+                            `Confirmar PSD/ESD sugeridos (${pendingSuggestedCount})`,
+                            `Confirm suggested PSD/ESD (${pendingSuggestedCount})`
                           )}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        disabled={!ready}
-                        title={tr(lang, "Remover a classificação de segurança em lote de todos os tags filtrados", "Bulk-clear safety classification on all filtered tags")}
-                        onClick={() =>
-                          void onBulkSafety(
-                            filtered.map(({ index }) => index),
-                            {
-                              functions: [],
-                              suggested_function: null,
-                              provenance: "manual_review",
-                              confirmation: "unverified",
-                              note: null,
-                            }
-                          )
-                        }
-                        className="hmi-btn h-7 px-2.5 text-[10.5px]"
-                      >
-                        {tr(
-                          lang,
-                          `Limpar segurança nos ${filtered.length} filtrados`,
-                          `Clear safety on ${filtered.length} filtered`
-                        )}
-                      </button>
+                      {onBulkSafety && (
+                        <button
+                          type="button"
+                          disabled={!ready}
+                          title={tr(lang, "Remover a classificação de segurança em lote de todos os tags filtrados", "Bulk-clear safety classification on all filtered tags")}
+                          onClick={() =>
+                            void onBulkSafety(
+                              filtered.map(({ index }) => index),
+                              {
+                                functions: [],
+                                suggested_function: null,
+                                provenance: "manual_review",
+                                confirmation: "unverified",
+                                note: null,
+                              }
+                            )
+                          }
+                          className="hmi-btn h-7 px-2.5 text-[10.5px]"
+                        >
+                          {tr(
+                            lang,
+                            `Limpar segurança nos ${filtered.length} filtrados`,
+                            `Clear safety on ${filtered.length} filtered`
+                          )}
+                        </button>
+                      )}
                     </div>
                   );
                 })()}

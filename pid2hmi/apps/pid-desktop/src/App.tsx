@@ -14,6 +14,7 @@ import type {
   StaticMetadata,
   UpdateInstrumentInput,
   UpsertTagInput,
+  VlmConfigInput,
   XlsxInspectDto,
 } from "./types";
 import { StepperHeader } from "./components/StepperHeader";
@@ -36,11 +37,12 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
   topology_confidence: "unverified",
   topology_verification: {
     source: "unknown",
-    extraction_coverage: "unknown",
-    conflicts_count: 0,
-    structural_validation_passed: false,
+    extraction_coverage: { kind: "unknown" },
+    conflict_count: 0,
+    conflicts: [],
+    structural_validation_passed: null,
     human_reviewed: false,
-    review_note: null,
+    reviewed_by: null,
     invalidated_reason: null,
   },
   resolved_export_stem: "PID2HMI",
@@ -91,7 +93,14 @@ const EMPTY_SNAPSHOT: AppSnapshot = {
 
 export function App() {
   const [nav, setNav] = useState<ActiveNav>("import");
-  const [lang, setLang] = useState<Lang>("pt");
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      const saved = window.localStorage.getItem("pid2hmi-lang");
+      return saved === "en" ? "en" : "pt";
+    } catch {
+      return "pt";
+    }
+  });
   const [dark, setDark] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem("pid2hmi-theme") === "dark";
@@ -104,8 +113,17 @@ export function App() {
   const [showHelp, setShowHelp] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [exiting, setExiting] = useState(false);
   const allowExitRef = useRef(false);
+  const augmentedRevisionsRef = useRef<Set<number>>(new Set());
+  const [inspectNonce, setInspectNonce] = useState(0);
+  // Persisted in App state so switching tabs never discards VLM form inputs (AUD-C09 / AUD-H20)
+  const [vlmEndpoint, setVlmEndpoint] = useState("https://api.openai.com/v1/chat/completions");
+  const [vlmModel, setVlmModel] = useState("gpt-4o");
+  const [vlmApiKey, setVlmApiKey] = useState("");
+  const [vlmRequireCompleteTiles, setVlmRequireCompleteTiles] = useState(true);
+  const [pdfiumDir, setPdfiumDir] = useState("");
   const [snapshot, setSnapshot] = useState<AppSnapshot>(EMPTY_SNAPSHOT);
   const [sourcePreview, setSourcePreview] = useState<SourcePreviewPayload>({ kind: "none" });
   const [meta, setMeta] = useState<StaticMetadata>({
@@ -126,9 +144,18 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5500);
+    const ms = toast.kind === "error" ? 12000 : 5500;
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("pid2hmi-lang", lang);
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [lang]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -149,6 +176,7 @@ export function App() {
         setShowHelp(false);
         setShowAbout(false);
         setShowExitConfirm(false);
+        setShowClearConfirm(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -172,8 +200,17 @@ export function App() {
     };
   }, [snapshot.source_revision]);
 
+  const renameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelPendingRename = useCallback(() => {
+    if (renameTimerRef.current) {
+      clearTimeout(renameTimerRef.current);
+      renameTimerRef.current = null;
+    }
+  }, []);
+
   const handleSmartImport = useCallback(
     (res: SmartImportResult) => {
+      cancelPendingRename();
       if (res.kind === "project_loaded") {
         setSnapshot(res.snapshot);
         setSelectedIndex(res.snapshot.project.instruments.length > 0 ? 0 : null);
@@ -191,7 +228,7 @@ export function App() {
         notify("info", lang === "pt" ? res.summary_pt : res.summary_en);
       }
     },
-    [lang, notify]
+    [cancelPendingRename, lang, notify]
   );
 
   // Keep latest dirty state and language in refs for native close-confirmation hook (P2 #4)
@@ -269,18 +306,23 @@ export function App() {
     };
     window.addEventListener("beforeunload", onBeforeUnload);
 
+    let disposed = false;
     let unlistenClose: (() => void) | undefined;
     if (isTauriRuntime()) {
       void getCurrentWindow()
         .onCloseRequested((event) => {
-          if (allowExitRef.current || !hasUnsavedRef.current) {
+          if (disposed || allowExitRef.current || !hasUnsavedRef.current) {
             return;
           }
           event.preventDefault();
           setShowExitConfirm(true);
         })
         .then((fn) => {
-          unlistenClose = fn;
+          if (disposed) {
+            fn();
+          } else {
+            unlistenClose = fn;
+          }
         })
         .catch(() => {
           // Fallback to beforeunload if window event listener is unavailable
@@ -288,6 +330,7 @@ export function App() {
     }
 
     return () => {
+      disposed = true;
       window.removeEventListener("beforeunload", onBeforeUnload);
       if (unlistenClose) unlistenClose();
     };
@@ -296,9 +339,11 @@ export function App() {
   // Native Tauri v2 Drag & Drop listener (accepts ANY file directly)
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void getCurrentWebview()
       .onDragDropEvent(async (event) => {
+        if (disposed) return;
         if (event.payload.type === "over") {
           setDragOver(true);
         } else if (event.payload.type === "leave") {
@@ -319,26 +364,32 @@ export function App() {
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       });
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, [handleSmartImport, notify]);
 
-  const renameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
-      if (renameTimerRef.current) clearTimeout(renameTimerRef.current);
+      cancelPendingRename();
     };
-  }, []);
+  }, [cancelPendingRename]);
 
-  const runAction = async (fn: () => Promise<void>) => {
+  const runAction = async (fn: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
     try {
       await fn();
+      return true;
     } catch (e) {
       notify("error", String(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -359,14 +410,15 @@ export function App() {
     });
 
   const handleClearSession = () => {
-    const confirmMsg = tr(
-      lang,
-      "Limpar a sessão atual e iniciar um projeto em branco? (A Base de Tags Excel não será apagada.)",
-      "Clear the current session and start a blank project? (The Excel Tag Database will remain intact.)"
-    );
-    if (!window.confirm(confirmMsg)) return;
+    setShowClearConfirm(true);
+  };
+
+  const confirmClearSession = () => {
+    setShowClearConfirm(false);
+    cancelPendingRename();
     void runAction(async () => {
       const next = await api.clearSession();
+      augmentedRevisionsRef.current.clear();
       setSnapshot(next);
       setSourcePreview({ kind: "none" });
       setSelectedIndex(null);
@@ -375,15 +427,18 @@ export function App() {
     });
   };
 
-  const handleUndo = () =>
+  const handleUndo = () => {
+    cancelPendingRename();
     void runAction(async () => {
       const prev = await api.undoLastImport();
       setSnapshot(prev);
       setSelectedIndex(null);
       notify("info", tr(lang, "Última alteração desfeita.", "Last change undone."));
     });
+  };
 
   const handleLoadSampleDemo = async () => {
+    cancelPendingRename();
     await runAction(async () => {
       const next = await api.loadSampleProcessDemo();
       setSnapshot(next);
@@ -397,6 +452,30 @@ export function App() {
           `Sample P-101A demo loaded (${count} tags ready for AVEVA PI Vision).`
         )
       );
+    });
+  };
+
+  const handleRunVlmExtraction = async (
+    vlmConfig: VlmConfigInput,
+    vlmConsentAcknowledged: boolean,
+    pdfiumPath: string | null
+  ): Promise<boolean> => {
+    cancelPendingRename();
+    return runAction(async () => {
+      const res = await api.runVlmExtractionOnSource(
+        vlmConfig,
+        vlmConsentAcknowledged,
+        pdfiumPath
+      );
+      if (res.kind === "project_loaded") {
+        setSnapshot(res.snapshot);
+        setSelectedIndex(res.snapshot.project.instruments.length > 0 ? 0 : null);
+        // Step 1 VLM extraction ALWAYS transitions to Step 2 Review before Step 4 Export (AUD-C09)
+        setNav("review");
+        const msg = lang === "pt" ? res.summary_pt : res.summary_en;
+        const hasWarning = msg.includes("ATENÇÃO") || msg.includes("WARNING");
+        notify(hasWarning ? "info" : "success", msg);
+      }
     });
   };
 
@@ -445,6 +524,8 @@ export function App() {
                       ? {
                           ...prev,
                           has_unsaved_changes: updated.has_unsaved_changes,
+                          can_undo: updated.can_undo,
+                          resolved_export_stem: updated.resolved_export_stem,
                           quality: updated.quality,
                           events: updated.events,
                         }
@@ -476,6 +557,17 @@ export function App() {
             busy={busy}
             dragOver={dragOver}
             lang={lang}
+            vlmEndpoint={vlmEndpoint}
+            onSetVlmEndpoint={setVlmEndpoint}
+            vlmModel={vlmModel}
+            onSetVlmModel={setVlmModel}
+            vlmApiKey={vlmApiKey}
+            onSetVlmApiKey={setVlmApiKey}
+            vlmRequireCompleteTiles={vlmRequireCompleteTiles}
+            onSetVlmRequireCompleteTiles={setVlmRequireCompleteTiles}
+            pdfiumDir={pdfiumDir}
+            onSetPdfiumDir={setPdfiumDir}
+            onRunVlmExtraction={handleRunVlmExtraction}
             onPickAny={() =>
               void runAction(async () => {
                 const res = await api.pickAndImportAny();
@@ -507,13 +599,14 @@ export function App() {
           <ReviewStep
             snapshot={snapshot}
             selectedIndex={selectedIndex}
+            inspectNonce={inspectNonce}
             onSelectIndex={setSelectedIndex}
             onAddInstrument={handleAddInstrument}
-            onUpdateInstrument={async (input: UpdateInstrumentInput) => {
-              await runAction(async () => {
+            onUpdateInstrument={(input: UpdateInstrumentInput) =>
+              runAction(async () => {
                 setSnapshot(await api.updateInstrument(input));
-              });
-            }}
+              })
+            }
             onBulkDecision={async (indices, decision) => {
               await runAction(async () => {
                 setSnapshot(await api.bulkSetDecision(indices, decision));
@@ -536,6 +629,23 @@ export function App() {
                     lang,
                     `Classificação de segurança aplicada a ${indices.length} tag(s).`,
                     `Safety classification applied to ${indices.length} tag(s).`
+                  )
+                );
+              });
+            }}
+            onConfirmPendingSafety={async () => {
+              await runAction(async () => {
+                setSnapshot(
+                  await api.confirmPendingSafetySuggestions(
+                    tr(lang, "Confirmado em lote na Etapa 2 (Revisão)", "Bulk-confirmed in Step 2 (Review)")
+                  )
+                );
+                notify(
+                  "success",
+                  tr(
+                    lang,
+                    "Sugestões de segurança PSD/ESD/F&G confirmadas preservando a função de cada tag.",
+                    "PSD/ESD/F&G safety suggestions confirmed preserving each tag's function."
                   )
                 );
               });
@@ -566,6 +676,7 @@ export function App() {
             sourcePreview={sourcePreview}
             selectedIndex={selectedIndex}
             onSelectIndex={setSelectedIndex}
+            augmentedRevisionsRef={augmentedRevisionsRef}
             acceptedOnly={acceptedOnly}
             onSetAcceptedOnly={setAcceptedOnly}
             onUpdateInstrument={async (input) => {
@@ -579,7 +690,11 @@ export function App() {
             }}
             onConfirmTopology={async () => {
               await runAction(async () => {
-                setSnapshot(await api.confirmTopology("Revisado na prévia Experion 4K"));
+                setSnapshot(
+                  await api.confirmTopology(
+                    tr(lang, "Revisado na prévia Experion 4K", "Reviewed in Experion 4K preview")
+                  )
+                );
                 notify(
                   "success",
                   tr(
@@ -593,7 +708,9 @@ export function App() {
             onConfirmPendingSafety={async () => {
               await runAction(async () => {
                 setSnapshot(
-                  await api.confirmPendingSafetySuggestions("Revisado na prévia Experion 4K")
+                  await api.confirmPendingSafetySuggestions(
+                    tr(lang, "Revisado na prévia Experion 4K", "Reviewed in Experion 4K preview")
+                  )
                 );
                 notify(
                   "success",
@@ -624,7 +741,7 @@ export function App() {
                 const summary = await api.exportProject(target, onlyAccepted);
                 if (summary) {
                   setSnapshot(await api.getState());
-                  const hasWarning = summary.includes("ATENÇÃO");
+                  const hasWarning = summary.includes("ATENÇÃO") || summary.includes("WARNING");
                   notify(
                     hasWarning ? "info" : "success",
                     `${tr(lang, "Exportado", "Exported")}: ${summary}`
@@ -632,24 +749,14 @@ export function App() {
                 }
               });
             }}
-            onExportExperionZip={async (
-              onlyAccepted,
-              vlmConfig,
-              vlmConsentAcknowledged,
-              pdfiumDir
-            ) => {
+            onExportExperionZip={async (onlyAccepted) => {
               let completed = false;
               await runAction(async () => {
-                const summary = await api.exportExperionPipelineZip(
-                  onlyAccepted,
-                  vlmConfig,
-                  vlmConsentAcknowledged,
-                  pdfiumDir
-                );
+                const summary = await api.exportExperionPipelineZip(onlyAccepted);
                 if (summary) {
                   completed = true;
                   setSnapshot(await api.getState());
-                  const hasWarning = summary.includes("ATENÇÃO");
+                  const hasWarning = summary.includes("ATENÇÃO") || summary.includes("WARNING");
                   notify(
                     hasWarning ? "info" : "success",
                     `${tr(lang, "Pacote PI Vision gerado", "PI Vision bundle exported")}: ${summary}`
@@ -661,7 +768,11 @@ export function App() {
             onLoadSampleDemo={handleLoadSampleDemo}
             onConfirmTopology={async () => {
               await runAction(async () => {
-                setSnapshot(await api.confirmTopology("Revisado antes da exportação"));
+                setSnapshot(
+                  await api.confirmTopology(
+                    tr(lang, "Revisado antes da exportação", "Reviewed before export")
+                  )
+                );
                 notify(
                   "success",
                   tr(
@@ -675,7 +786,9 @@ export function App() {
             onConfirmPendingSafety={async () => {
               await runAction(async () => {
                 setSnapshot(
-                  await api.confirmPendingSafetySuggestions("Revisado antes da exportação")
+                  await api.confirmPendingSafetySuggestions(
+                    tr(lang, "Revisado antes da exportação", "Reviewed before export")
+                  )
                 );
                 notify(
                   "success",
@@ -841,6 +954,7 @@ export function App() {
             }}
             onInspectTag={(idx) => {
               setSelectedIndex(idx);
+              setInspectNonce((n) => n + 1);
               setNav("review");
             }}
             busy={busy}
@@ -856,6 +970,7 @@ export function App() {
         snapshot={snapshot}
         busy={busy}
         notice={toast}
+        onDismissNotice={() => setToast(null)}
         onUndo={handleUndo}
         lang={lang}
       />
@@ -869,6 +984,51 @@ export function App() {
         lang={lang}
       />
 
+      {/* Non-blocking Clear Session Confirmation Modal (replaces synchronous window.confirm) */}
+      {showClearConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+          onClick={() => setShowClearConfirm(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="hmi-panel w-full max-w-md space-y-4 rounded-3xl p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h2 style={{ color: "var(--hmi-text)" }} className="text-base font-extrabold">
+                {tr(lang, "Iniciar nova sessão?", "Start a new session?")}
+              </h2>
+              <p style={{ color: "var(--hmi-muted)" }} className="mt-1.5 text-xs leading-relaxed">
+                {tr(
+                  lang,
+                  "Limpar a sessão atual e iniciar um projeto em branco? A Base de Tags Excel (.xlsx) não será apagada.",
+                  "Clear the current session and start a blank project? The Excel Tag Database (.xlsx) will remain intact."
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm(false)}
+                className="hmi-btn h-8 px-3.5 text-xs"
+              >
+                {tr(lang, "Cancelar", "Cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={confirmClearSession}
+                className="hmi-btn hmi-btn-danger h-8 px-4 text-xs"
+              >
+                {tr(lang, "Limpar sessão", "Clear session")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Non-blocking Exit Confirmation Modal (replaces synchronous window.confirm in WebView2) */}
       {showExitConfirm && (
         <div
@@ -876,6 +1036,8 @@ export function App() {
           onClick={() => !exiting && setShowExitConfirm(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="hmi-panel w-full max-w-md space-y-4 rounded-3xl p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >

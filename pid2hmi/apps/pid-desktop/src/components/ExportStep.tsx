@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,
@@ -6,7 +6,6 @@ import {
   Copy,
   Download,
   FileOutput,
-  Settings2,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
@@ -18,7 +17,6 @@ import type {
   ExportTargetInfo,
   ExportValidationReport,
   PipelineProgress,
-  VlmConfigInput,
 } from "../types";
 import { tr, type Lang } from "../i18n";
 
@@ -28,12 +26,7 @@ interface ExportStepProps {
   acceptedOnly: boolean;
   onSetAcceptedOnly: (v: boolean) => void;
   onExport: (target: ExportTarget, acceptedOnly: boolean) => Promise<void>;
-  onExportExperionZip: (
-    acceptedOnly: boolean,
-    vlmConfig: VlmConfigInput | null,
-    vlmConsentAcknowledged: boolean,
-    pdfiumDir: string | null
-  ) => Promise<boolean>;
+  onExportExperionZip: (acceptedOnly: boolean) => Promise<boolean>;
   onLoadSampleDemo: () => Promise<void>;
   onConfirmTopology?: () => Promise<void>;
   onConfirmPendingSafety?: () => Promise<void>;
@@ -66,17 +59,17 @@ export function ExportStep({
   lang,
 }: ExportStepProps) {
   const [selectedTarget, setSelectedTarget] = useState<ExportTarget>("experion_4k_pivision_zip");
-  const [showVlmPanel, setShowVlmPanel] = useState(false);
-  const [vlmEndpoint, setVlmEndpoint] = useState("https://api.openai.com/v1/chat/completions");
-  const [vlmModel, setVlmModel] = useState("gpt-4o");
-  const [vlmApiKey, setVlmApiKey] = useState("");
-  const [requireCompleteTiles, setRequireCompleteTiles] = useState(true);
-  const [showVlmConsent, setShowVlmConsent] = useState(false);
-  const [pdfiumDir, setPdfiumDir] = useState("");
   const [progress, setProgress] = useState<PipelineProgress | null>(null);
   const [qaReport, setQaReport] = useState<ExportValidationReport | null>(null);
   const [qaLoading, setQaLoading] = useState(false);
   const [qaCopied, setQaCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setProgress(null);
@@ -121,7 +114,6 @@ export function ExportStep({
     ? quality.accepted + structuralPending
     : Math.max(0, quality.total - quality.rejected);
   const hasExportableContent = snapshot.has_experion_model || exportCount > 0;
-  const vlmConfigured = Boolean(vlmApiKey.trim() && vlmEndpoint.trim());
 
   const safeStem = snapshot.resolved_export_stem || "Experion_HMI";
 
@@ -135,7 +127,7 @@ export function ExportStep({
     let cancelled = false;
     setQaLoading(true);
     void api
-      .renderExperion4kPreview(false, acceptedOnly)
+      .renderExperion4kPreview(acceptedOnly)
       .then((dto) => {
         if (!cancelled) setQaReport(dto.qa_report);
       })
@@ -153,6 +145,8 @@ export function ExportStep({
     acceptedOnly,
     snapshot.source_revision,
     snapshot.topology_confidence,
+    snapshot.project.instruments,
+    snapshot.project.name,
     quality.accepted,
     quality.pending,
     quality.rejected,
@@ -180,11 +174,12 @@ export function ExportStep({
     ];
     void navigator.clipboard?.writeText(lines.join("\n")).then(() => {
       setQaCopied(true);
-      setTimeout(() => setQaCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setQaCopied(false), 2000);
     });
   };
 
-  const executeExperionPipeline = async (vlmConsentAcknowledged: boolean) => {
+  const executeExperionPipeline = async () => {
     setProgress({
       stage: "ingest",
       percent: 5,
@@ -194,37 +189,15 @@ export function ExportStep({
         "Starting Experion PKS 4K pipeline (SVG, PNG & JPG for AVEVA PI Vision)..."
       ),
     });
-    const vlmCfg: VlmConfigInput | null = vlmConfigured
-      ? {
-          endpoint_url: vlmEndpoint.trim(),
-          api_key: vlmApiKey.trim(),
-          model: vlmModel.trim() || "gpt-4o",
-          timeout_secs: 90,
-          require_complete_tiles: requireCompleteTiles,
-        }
-      : null;
-    const completed = await onExportExperionZip(
-      acceptedOnly,
-      vlmCfg,
-      vlmConsentAcknowledged,
-      pdfiumDir.trim() || null
-    );
+    const completed = await onExportExperionZip(acceptedOnly);
     if (!completed) {
       setProgress(null);
     }
   };
 
-  const triggerExperionPipeline = () => {
-    if (vlmConfigured) {
-      setShowVlmConsent(true);
-      return;
-    }
-    void executeExperionPipeline(false);
-  };
-
   const handlePrimaryExport = () => {
     if (selectedTarget === "experion_4k_pivision_zip") {
-      triggerExperionPipeline();
+      void executeExperionPipeline();
     } else {
       void onExport(selectedTarget, acceptedOnly);
     }
@@ -233,15 +206,15 @@ export function ExportStep({
   const packagePreviewLines: string[] =
     selectedTarget === "experion_4k_pivision_zip"
       ? [
-          `${safeStem}_Experion_4K.svg  (3840×2160 · ≤ 2 MB · 9 camadas)`,
-          `${safeStem}_Experion_3072x1806.png  (Lossless RGB8 · escala 0.8)`,
+          `${safeStem}_Experion_4K.svg  (${tr(lang, "3840×2160 · ≤ 2 MB · 9 camadas", "3840×2160 · ≤ 2 MB · 9 layers")})`,
+          `${safeStem}_Experion_3072x1806.png  (${tr(lang, "Lossless RGB8 · escala 0.8", "Lossless RGB8 · 0.8 scale")})`,
           `${safeStem}_Experion_4K.png  (Lossless RGB8 · 3840×2160)`,
           `${safeStem}_Experion_3072x1806.jpg  (RGB8 Q=96 · 3072×1806)`,
           `${safeStem}_Experion_4K.jpg  (RGB8 Q=96 · 3840×2160)`,
-          `${safeStem}_overlay_map.json  (coordenadas dos boxes vazios PI Vision)`,
+          `${safeStem}_overlay_map.json  (${tr(lang, "coordenadas dos boxes vazios PI Vision", "empty PI Vision box coordinates")})`,
         ]
       : selectedTarget === "experion_4k_svg"
-        ? [`${safeStem}_Experion_4K.svg  (3840×2160 · ≤ 2 MB · 9 camadas)`]
+        ? [`${safeStem}_Experion_4K.svg  (${tr(lang, "3840×2160 · ≤ 2 MB · 9 camadas", "3840×2160 · ≤ 2 MB · 9 layers")})`]
         : selectedTarget === "pi_vision_3072_png"
           ? [`${safeStem}_Experion_3072x1806.png  (Lossless RGB8 · #C0C0C0)`]
           : selectedTarget === "experion_4k_png"
@@ -252,86 +225,6 @@ export function ExportStep({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-      {/* Explicit VLM External Transmission Consent Modal (SEG-02 / SEG-03) */}
-      {showVlmConsent && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
-          onClick={() => setShowVlmConsent(false)}
-        >
-          <div
-            className="hmi-panel w-full max-w-lg space-y-4 p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-2 text-sm font-bold text-[var(--hmi-warning)]">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>
-                {tr(
-                  lang,
-                  "Confirmar envio de dados do P&ID ao endpoint VLM",
-                  "Confirm P&ID data transmission to VLM endpoint"
-                )}
-              </span>
-            </div>
-            <div className="space-y-2 text-xs leading-relaxed">
-              <p>
-                {tr(
-                  lang,
-                  "Ao continuar, o PID2HMI transmitirá os seguintes dados do documento de origem para extração assistida:",
-                  "By continuing, PID2HMI will transmit the following source document data for assisted extraction:"
-                )}
-              </p>
-              <ul
-                style={{ color: "var(--hmi-muted)" }}
-                className="list-disc space-y-1 pl-5 text-[11.5px]"
-              >
-                <li>
-                  {tr(
-                    lang,
-                    "Recortes PNG em alta resolução do P&ID (incluindo legenda/carimbo).",
-                    "High-resolution PNG tiles of the P&ID (including titleblock)."
-                  )}
-                </li>
-                <li>
-                  {tr(
-                    lang,
-                    "Dicas de texto vetorial extraídas do PDF/DXF.",
-                    "Vector text hints extracted from the PDF/DXF."
-                  )}
-                </li>
-              </ul>
-              <div className="hmi-subtle p-2.5 text-[11px]">
-                <div style={{ color: "var(--hmi-muted)" }} className="font-bold uppercase">
-                  {tr(lang, "Endpoint de destino", "Destination endpoint")}
-                </div>
-                <div className="font-mono-tech mt-0.5 break-all font-semibold">{vlmEndpoint}</div>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowVlmConsent(false)}
-                title={tr(lang, "Fechar sem enviar dados ao endpoint VLM", "Close without sending data to VLM endpoint")}
-                className="hmi-btn h-8 px-3.5 text-xs"
-              >
-                {tr(lang, "Cancelar (não enviar)", "Cancel (do not send)")}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setShowVlmConsent(false);
-                  void executeExperionPipeline(true);
-                }}
-                title={tr(lang, "Autorizar o envio dos recortes do P&ID ao endpoint VLM configurado", "Authorize sending P&ID tiles to the configured VLM endpoint")}
-                className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
-              >
-                {tr(lang, "Confirmar envio ao VLM", "Confirm VLM transmission")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Left Configuration Rail */}
       <aside
         style={{
@@ -415,82 +308,7 @@ export function ExportStep({
               <Sparkles style={{ color: "var(--hmi-warning)" }} className="h-3.5 w-3.5" />
               <span>{tr(lang, "Carregar Demo (P-101A)", "Load Demo (P-101A)")}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setShowVlmPanel((v) => !v)}
-              title={tr(
-                lang,
-                "Configurar endpoint de IA visual (VLM) opcional e caminho local da biblioteca pdfium.dll",
-                "Configure optional Vision Language Model (VLM) endpoint and local pdfium.dll folder"
-              )}
-              className={`hmi-btn h-9 w-full px-3 text-[11.5px] ${showVlmPanel ? "hmi-btn-indigo" : ""}`}
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span>{tr(lang, "VLM / PDFium (Opcional)", "VLM / PDFium (Optional)")}</span>
-            </button>
           </div>
-
-          {showVlmPanel && (
-            <div style={{ borderTop: "1px solid var(--hmi-divider)" }} className="space-y-2.5 pt-3.5">
-              <label className="block">
-                <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
-                  {tr(lang, "Endpoint VLM (HTTPS ou localhost)", "VLM Endpoint (HTTPS or localhost)")}
-                </span>
-                <input
-                  type="text"
-                  value={vlmEndpoint}
-                  onChange={(e) => setVlmEndpoint(e.target.value)}
-                  className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
-                />
-              </label>
-              <label className="block">
-                <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
-                  {tr(lang, "Modelo VLM", "VLM Model")}
-                </span>
-                <input
-                  type="text"
-                  value={vlmModel}
-                  onChange={(e) => setVlmModel(e.target.value)}
-                  className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
-                />
-              </label>
-              <label className="block">
-                <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
-                  {tr(lang, "API Key (vazio = offline)", "API Key (empty = offline)")}
-                </span>
-                <input
-                  type="password"
-                  value={vlmApiKey}
-                  onChange={(e) => setVlmApiKey(e.target.value)}
-                  placeholder="sk-..."
-                  className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
-                />
-              </label>
-              <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-[11px]">
-                <input
-                  type="checkbox"
-                  checked={requireCompleteTiles}
-                  onChange={(e) => setRequireCompleteTiles(e.target.checked)}
-                  className="neu-switch"
-                />
-                <span>
-                  {tr(lang, "Bloquear exportação se algum tile VLM falhar", "Block export if any VLM tile fails")}
-                </span>
-              </label>
-              <label className="block">
-                <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
-                  {tr(lang, "Pasta pdfium.dll (opcional)", "pdfium.dll folder (optional)")}
-                </span>
-                <input
-                  type="text"
-                  value={pdfiumDir}
-                  onChange={(e) => setPdfiumDir(e.target.value)}
-                  placeholder="C:\PID2HMI\"
-                  className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
-                />
-              </label>
-            </div>
-          )}
         </div>
 
         {/* Batch / Export Summary Recessed Card */}
@@ -544,7 +362,7 @@ export function ExportStep({
 
             <button
               type="button"
-              disabled={busy || !hasExportableContent}
+              disabled={busy || !hasExportableContent || blockingCount > 0}
               onClick={handlePrimaryExport}
               title={
                 blockingCount > 0
@@ -657,7 +475,13 @@ export function ExportStep({
                   ) : (
                     <AlertTriangle className="h-5 w-5" />
                   )}
-                  {qaLoading ? "…" : blockingCount > 0 ? blockingCount : totalAlertCount}
+                  {qaLoading
+                    ? "…"
+                    : blockingCount > 0
+                      ? blockingCount
+                      : totalAlertCount > 0
+                        ? totalAlertCount
+                        : qaWarningCount}
                 </span>
                 {quality.unit_conflicts.length > 0 && (
                   <button

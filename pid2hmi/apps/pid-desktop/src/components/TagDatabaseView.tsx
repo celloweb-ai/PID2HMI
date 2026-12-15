@@ -313,22 +313,49 @@ export function TagDatabaseView({
             </button>
           )}
 
-          {filtered.length > 0 && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onGenerateScreen(filtered.slice(0, 200).map((r) => r.tag))}
-              title={tr(
-                lang,
-                "Criar um novo projeto/tela Experion PKS diretamente a partir dos tags filtrados (até 200 tags)",
-                "Create a new Experion PKS screen project directly from the filtered tags (up to 200 tags)"
-              )}
-              className="hmi-btn hmi-btn-violet h-8 px-3 text-xs"
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              <span>{tr(lang, "Gerar Tela Experion", "Generate Experion Screen")}</span>
-            </button>
-          )}
+          {filtered.length > 0 && (() => {
+            const screenCandidates =
+              statusFilter === "struck"
+                ? filtered
+                : filtered.filter((r) => formatTagStatus(r.status).toLowerCase() !== "struck");
+            if (screenCandidates.length === 0) return null;
+            const cappedCount = Math.min(screenCandidates.length, 200);
+            const willTruncate = screenCandidates.length > 200;
+            return (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void onGenerateScreen(screenCandidates.slice(0, 200).map((r) => r.tag))
+                }
+                title={
+                  willTruncate
+                    ? tr(
+                        lang,
+                        `Atenção: ${screenCandidates.length} tags filtrados excedem o limite de 200 tags por tela — apenas os primeiros 200 (excluindo Cancelados) serão incluídos.`,
+                        `Warning: ${screenCandidates.length} filtered tags exceed the 200-tag screen cap — only the first 200 (excluding Struck) will be included.`
+                      )
+                    : tr(
+                        lang,
+                        `Criar um novo projeto/tela Experion PKS com ${cappedCount} tag(s) filtrado(s) (excluindo Cancelados)`,
+                        `Create a new Experion PKS screen project from ${cappedCount} filtered tag(s) (excluding Struck)`
+                      )
+                }
+                className="hmi-btn hmi-btn-violet h-8 px-3 text-xs"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>
+                  {willTruncate
+                    ? tr(
+                        lang,
+                        `Gerar Tela (200/${screenCandidates.length})`,
+                        `Generate Screen (200/${screenCandidates.length})`
+                      )
+                    : tr(lang, "Gerar Tela Experion", "Generate Experion Screen")}
+                </span>
+              </button>
+            );
+          })()}
         </div>
       </div>
 
@@ -386,7 +413,7 @@ export function TagDatabaseView({
               ["all", tr(lang, "Todos", "All"), tr(lang, "Exibir todos os tags da Base Excel", "Show all Excel DB tags")],
               ["active", tr(lang, "Ativos", "Active"), tr(lang, "Filtrar apenas tags com status Ativo", "Filter only Active tags")],
               ["inactive", tr(lang, "Inativos", "Inactive"), tr(lang, "Filtrar apenas tags com status Inativo", "Filter only Inactive tags")],
-              ["struck", tr(lang, "Tachados", "Struck"), tr(lang, "Filtrar tags tachados / excluídos", "Filter Struck / deleted tags")],
+              ["struck", tr(lang, "Cancelados", "Struck"), tr(lang, "Filtrar tags cancelados / excluídos", "Filter Struck / deleted tags")],
               ["future", tr(lang, "Futuro", "Future"), tr(lang, "Filtrar tags marcados como Escopo Futuro", "Filter Future scope tags")],
             ].map(([id, label, tip]) => (
               <button
@@ -593,7 +620,11 @@ export function TagDatabaseView({
       {/* XLSX Import Mapping Modal */}
       {pendingXlsx && activeMapping && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-          <div className="hmi-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="hmi-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl"
+          >
             <div
               style={{ borderColor: "var(--hmi-divider)" }}
               className="flex items-center justify-between border-b px-5 py-4"
@@ -691,6 +722,8 @@ export function TagDatabaseView({
                       ["l", "L"],
                       ["h", "H"],
                       ["hh", "HH"],
+                      ["origin", tr(lang, "Origem", "Origin")],
+                      ["updated_at", tr(lang, "Atualizado em", "Updated At")],
                     ] as Array<[keyof ColumnMapping, string]>
                   ).map(([field, label]) => (
                     <div key={field}>
@@ -784,7 +817,7 @@ export function TagDatabaseView({
       {/* Manual Add/Edit Tag Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-          <div className="hmi-panel w-full max-w-lg rounded-3xl">
+          <div role="dialog" aria-modal="true" className="hmi-panel w-full max-w-lg rounded-3xl">
             <div
               style={{ borderColor: "var(--hmi-divider)" }}
               className="flex items-center justify-between border-b px-5 py-4"
@@ -935,7 +968,7 @@ export function TagDatabaseView({
       {/* Confirm Delete Dialog */}
       {confirmDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-          <div className="hmi-panel w-full max-w-sm rounded-3xl p-5">
+          <div role="dialog" aria-modal="true" className="hmi-panel w-full max-w-sm rounded-3xl p-5">
             <h3 style={{ color: "var(--hmi-text)" }} className="text-sm font-bold">
               {tr(lang, "Excluir tag da base?", "Delete tag from database?")}
             </h3>

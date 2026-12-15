@@ -82,7 +82,7 @@ fn collect_signal_segment_rects(plan: &LayoutPlan) -> Vec<(String, Rect)> {
             let w = (x1 - x2).abs().max(2.0) + 8.0;
             let h = (y1 - y2).abs().max(2.0) + 8.0;
             out.push((
-                format!("signal-seg:{}:{}:{s_idx}:{p_idx}", sig.from_tag, sig.to_tag),
+                format!("signal-seg|{}|{}|{s_idx}|{p_idx}", sig.from_tag, sig.to_tag),
                 Rect::new(min_x, min_y, w, h),
             ));
         }
@@ -128,9 +128,12 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
         .filter_map(|e| e.motor_rect.map(|m| m.max_x()))
         .fold(0.0_f64, f64::max);
     if motor_max_x > 0.0 {
+        let max_canvas_x =
+            crate::design_constants::CANVAS_W - crate::design_constants::OUTER_MARGIN;
         for pkg in &mut plan.nav_packages {
             if pkg.node.is_motor_panel {
-                let min_allowed_x = motor_max_x + MIN_MOTOR_LATERAL_GAP;
+                let min_allowed_x = (motor_max_x + MIN_MOTOR_LATERAL_GAP)
+                    .min((max_canvas_x - pkg.rect.w).max(crate::design_constants::OUTER_MARGIN));
                 if pkg.rect.min_x() < min_allowed_x {
                     pkg.rect.x = min_allowed_x;
                     resolved_count += 1;
@@ -241,9 +244,11 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                         plan.instruments[i].rect.x = next_x;
                     } else {
                         plan.instruments[i].rect.x = zmin;
-                        // Avoid pushing an instrument right onto Y_MAIN (1120) or outside its zone
+                        // On flat single-train layouts, avoid pushing an instrument onto Y_MAIN (1120)
                         let next_y = b.max_y() + min_gap;
-                        plan.instruments[i].rect.y = if (next_y..next_y + a.h).contains(&1120.0) {
+                        plan.instruments[i].rect.y = if !plan.is_topology_driven
+                            && (next_y..next_y + a.h).contains(&crate::design_constants::Y_MAIN)
+                        {
                             1225.0_f64.min(zy_max - a.h).max(zy_min)
                         } else {
                             next_y.clamp(zy_min, (zy_max - a.h).max(zy_min))
@@ -454,7 +459,7 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                     };
                     let mut chosen = None;
                     for &(cx_c, cy_c) in &cands {
-                        let r = text_rect(cx_c, cy_c, &v.node.tag, 18.0, true, &v.label_anchor);
+                        let r = text_rect(cx_c, cy_c, &v.node.tag, 20.0, true, &v.label_anchor);
                         if r.intersection_area(&v.body_rect) > 4.0 {
                             continue;
                         }
@@ -495,15 +500,36 @@ pub fn resolve_collisions(plan: &mut LayoutPlan) -> LayoutAudit {
                 });
                 if collides {
                     let st = v.node.normal_state.as_deref().unwrap_or("");
-                    let cands = [
-                        (v.cx, v.cy - 42.0),
-                        (v.cx + 28.0, v.cy - 28.0),
-                        (v.cx - 28.0, v.cy - 28.0),
-                        (v.cx, v.cy + 58.0),
-                    ];
-                    if let Some((nx, ny, nr)) = pick_zero_overlap_candidate(
-                        st, 15.0, true, "middle", &cands, &occupied, &state_id,
-                    ) {
+                    let picked = if v.is_vertical {
+                        let v_cands: [(f64, f64, &str); 4] = [
+                            (v.cx - 28.0, v.cy + 5.0, "end"),
+                            (v.cx + 28.0, v.cy + 5.0, "start"),
+                            (v.cx - 28.0, v.cy - 18.0, "end"),
+                            (v.cx + 28.0, v.cy - 18.0, "start"),
+                        ];
+                        v_cands.into_iter().find_map(|(cx_c, cy_c, anch)| {
+                            pick_zero_overlap_candidate(
+                                st,
+                                15.0,
+                                true,
+                                anch,
+                                &[(cx_c, cy_c)],
+                                &occupied,
+                                &state_id,
+                            )
+                        })
+                    } else {
+                        let cands = [
+                            (v.cx, v.cy - 42.0),
+                            (v.cx + 28.0, v.cy - 28.0),
+                            (v.cx - 28.0, v.cy - 28.0),
+                            (v.cx, v.cy + 58.0),
+                        ];
+                        pick_zero_overlap_candidate(
+                            st, 15.0, true, "middle", &cands, &occupied, &state_id,
+                        )
+                    };
+                    if let Some((nx, ny, nr)) = picked {
                         *sx = nx;
                         *sy = ny;
                         *sr = nr;
@@ -673,6 +699,10 @@ fn reanchor_moved_signals(plan: &mut LayoutPlan) {
                         sig.points[1].0 = new_start.0;
                     } else if (sig.points[1].1 - old_start.1).abs() < 1.0 {
                         sig.points[1].1 = new_start.1;
+                    } else {
+                        // Insert orthogonal elbow so segment 0->1 never becomes diagonal
+                        let elbow = (new_start.0, sig.points[1].1);
+                        sig.points.insert(1, elbow);
                     }
                 }
             }
@@ -697,12 +727,23 @@ fn reanchor_moved_signals(plan: &mut LayoutPlan) {
                 } else {
                     (dst.max_x(), dst.cy())
                 };
-                sig.points[last_idx] = new_end;
-                if last_idx >= 2 {
+                if last_idx == 1 {
+                    if (first.0 - new_end.0).abs() > 1.0 && (first.1 - new_end.1).abs() > 1.0 {
+                        let mid_y = (first.1 + new_end.1) * 0.5;
+                        sig.points = vec![first, (first.0, mid_y), (new_end.0, mid_y), new_end];
+                    } else {
+                        sig.points[1] = new_end;
+                    }
+                } else {
+                    sig.points[last_idx] = new_end;
                     if (sig.points[last_idx - 1].0 - old_end.0).abs() < 1.0 {
                         sig.points[last_idx - 1].0 = new_end.0;
                     } else if (sig.points[last_idx - 1].1 - old_end.1).abs() < 1.0 {
                         sig.points[last_idx - 1].1 = new_end.1;
+                    } else {
+                        // Insert orthogonal elbow so segment (last-1)->last never becomes diagonal
+                        let elbow = (sig.points[last_idx - 1].0, new_end.1);
+                        sig.points.insert(last_idx, elbow);
                     }
                 }
             }
@@ -804,12 +845,27 @@ fn reroute_colliding_signals(plan: &mut LayoutPlan) -> usize {
         if let Some(sb) = &v.spec_break_label {
             obstacles.push((sb.id.clone(), sb.rect));
         }
+        if let Some(badge) = v.safety_badge_rect {
+            obstacles.push((format!("valve-badge:{}", v.node.tag), badge));
+        }
     }
     for eq in &plan.equipment {
         obstacles.push((
             format!("equip:{}", eq.node.tag),
             eq.body_rect.expanded(-4.0),
         ));
+        if let Some(m) = eq.motor_rect {
+            obstacles.push((format!("motor:{}", eq.node.tag), m.expanded(-2.0)));
+        }
+    }
+    for pkg in &plan.nav_packages {
+        obstacles.push((format!("nav:{}", pkg.node.tag), pkg.rect.expanded(-4.0)));
+    }
+    for fe in &plan.flow_elements {
+        obstacles.push((format!("fe:{}", fe.node.tag), fe.rect.expanded(-2.0)));
+    }
+    for (idx, conn) in plan.connectors.iter().enumerate() {
+        obstacles.push((format!("conn:{idx}"), conn.rect.expanded(-2.0)));
     }
     for pipe in &plan.pipes {
         if let Some(lbl) = &pipe.label {
@@ -880,7 +936,7 @@ fn reroute_colliding_signals(plan: &mut LayoutPlan) -> usize {
         if sig.points.len() < 2 {
             continue;
         }
-        let sig_id = format!("signal-seg:{}:{}:{s_idx}:0", sig.from_tag, sig.to_tag);
+        let sig_id = format!("signal-seg|{}|{}|{s_idx}|0", sig.from_tag, sig.to_tag);
         let orig_area = signal_route_collision_area(&sig_id, &sig.points, &obstacles);
         if orig_area <= 1.0 {
             continue;
@@ -1134,8 +1190,8 @@ pub fn audit_overlaps(plan: &LayoutPlan) -> Vec<OverlapWarning> {
 
 fn same_owned_entity(a: &str, b: &str) -> bool {
     fn owners_of(s: &str) -> Vec<&str> {
-        if let Some(rest) = s.strip_prefix("signal-seg:") {
-            let mut parts = rest.split(':');
+        if let Some(rest) = s.strip_prefix("signal-seg|") {
+            let mut parts = rest.split('|');
             let mut out = Vec::new();
             if let Some(from) = parts.next().filter(|t| !t.is_empty()) {
                 out.push(base_signal_tag(from));

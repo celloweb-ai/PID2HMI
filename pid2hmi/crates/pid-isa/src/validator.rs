@@ -2,7 +2,6 @@
 //!
 //! `validate_tag` so recusa tags estruturalmente quebradas. `check_tag` confere as letras
 //! contra as tabelas e devolve avisos, sem recusar tags de projeto fora da norma.
-//! Nao foi compilado nem testado.
 
 use crate::tables::{
     is_first_letter_user_choice, is_succeeding_letter, is_succeeding_user_choice,
@@ -38,7 +37,7 @@ pub struct TagReport {
 
 /// As letras de funcao formam uma designacao de alarme (terminam em AH, AL, AHH ou ALL)?
 pub fn is_alarm_designation(letters: &str) -> bool {
-    ['A', 'H', 'L'].iter().all(|c| c.is_ascii_uppercase())
+    letters.chars().all(|c| c.is_ascii_uppercase())
         && ["AHH", "ALL", "AH", "AL"]
             .iter()
             .any(|s| letters.ends_with(s) && letters.len() > s.len())

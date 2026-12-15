@@ -12,10 +12,10 @@
   "topology_verification": {
     "source": "synthetic_reference",
     "extraction_coverage": { "kind": "unknown" },
-    "conflicts_count": 0,
+    "conflict_count": 0,
     "structural_validation_passed": true,
     "human_reviewed": true,
-    "review_note": "Synthetic reference template reviewed for static PI Vision background"
+    "reviewed_by": "Synthetic reference template reviewed for static PI Vision background"
   },
   "equipment": [
     {
@@ -265,7 +265,7 @@
     {
       "tag": "VI-101A",
       "transmitter_tag": "VIT",
-      "unit": "mm/s",
+      "unit": "mm/s pk",
       "alarms": [
         "VAH",
         "VAHH"

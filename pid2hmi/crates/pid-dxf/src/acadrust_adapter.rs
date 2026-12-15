@@ -4,7 +4,6 @@
 use crate::drawing::Drawing;
 use crate::entity::DxfEntity;
 use crate::error::DxfError;
-use crate::parser;
 use crate::Result;
 use acadrust::{CadDocument, DwgReader, DxfReader, DxfReaderConfiguration, EntityType};
 use kurbo::{Arc as KurboArc, BezPath, PathEl, Point, Shape, Vec2};
@@ -82,27 +81,169 @@ pub fn parse_cad_bytes(bytes: &[u8]) -> Result<Drawing> {
         return Ok(convert_document(&doc));
     }
 
-    // DXF ASCII: se houver seções estruturadas (`SECTION`), prioriza `acadrust` (com suporte
-    // completo a `BLOCKS`, `INSERT`, `ATTRIB`, `LWPOLYLINE`, code pages e failsafe).
+    // DXF ASCII: prioriza `acadrust` (suporte completo a `BLOCKS`, `INSERT`, `ATTRIB`,
+    // `LWPOLYLINE`, `POLYLINE2D/3D`, `LEADER`, `MLEADER`, `DIMENSION`, code pages e failsafe).
     let text = String::from_utf8_lossy(bytes);
-    if has_dxf_section_structure(&text) {
-        let cursor = Cursor::new(bytes.to_vec());
-        let config = DxfReaderConfiguration {
-            failsafe: true,
-            ..DxfReaderConfiguration::default()
-        };
-        if let Ok(reader) = DxfReader::from_reader(cursor) {
-            if let Ok(doc) = reader.with_configuration(config).read() {
-                let converted = convert_document(&doc);
-                if !converted.entities.is_empty() || !converted.blocks.is_empty() {
-                    return Ok(converted);
-                }
+    let has_sections = has_dxf_section_structure(&text);
+    let candidate_bytes: Vec<u8> = if has_sections {
+        bytes.to_vec()
+    } else {
+        format!(
+            "  0\nSECTION\n  2\nENTITIES\n{}\n  0\nENDSEC\n  0\nEOF\n",
+            text.trim()
+        )
+        .into_bytes()
+    };
+
+    let config = DxfReaderConfiguration {
+        failsafe: true,
+        ..DxfReaderConfiguration::default()
+    };
+    if let Ok(reader) = DxfReader::from_reader(Cursor::new(candidate_bytes)) {
+        if let Ok(doc) = reader.with_configuration(config).read() {
+            let converted = convert_document(&doc);
+            if !converted.entities.is_empty() || !converted.blocks.is_empty() {
+                return Ok(converted);
             }
         }
     }
 
-    // Fallback seguro para fragmentos mínimos de DXF ASCII (ex.: snippets sintéticos sem SECTION).
-    parser::parse_dxf(&text)
+    if !has_sections {
+        return Ok(parse_minimal_dxf_fragment(&text));
+    }
+
+    Err(DxfError::ReadError(
+        "falha ao interpretar DXF ASCII com acadrust".to_string(),
+    ))
+}
+
+/// Remove códigos de formatação AutoCAD MTEXT (`\P`, `\f...;`, `\H...;`, `\C...;`, `{...}`,
+/// frações `\Sa^b;`, `\L`/`\O`/`\K`, `\~`) preservando texto limpo para detecção de tags ISA-5.1.
+pub fn strip_mtext_formatting(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some('P') => out.push('\n'),
+                Some('~') => out.push(' '),
+                Some('\\') => out.push('\\'),
+                Some('{') => out.push('{'),
+                Some('}') => out.push('}'),
+                Some('L' | 'l' | 'O' | 'o' | 'K' | 'k') => {}
+                Some('S' | 's') => {
+                    for sc in chars.by_ref() {
+                        if sc == ';' {
+                            break;
+                        }
+                        if sc == '^' || sc == '#' {
+                            out.push('/');
+                        } else {
+                            out.push(sc);
+                        }
+                    }
+                }
+                Some(
+                    'f' | 'F' | 'H' | 'h' | 'W' | 'w' | 'Q' | 'q' | 'C' | 'c' | 'T' | 't' | 'A'
+                    | 'a' | 'p',
+                ) => {
+                    for sc in chars.by_ref() {
+                        if sc == ';' {
+                            break;
+                        }
+                    }
+                }
+                Some(other) => out.push(other),
+                None => {}
+            },
+            '{' | '}' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Parser enxuto exclusivo para fragmentos sintéticos de entidades DXF sem cabeçalho `SECTION`
+/// (por exemplo, um único `ATTRIB` isolado em testes unitários que `acadrust` descarta sem `INSERT`).
+fn parse_minimal_dxf_fragment(text: &str) -> Drawing {
+    let mut drawing = Drawing::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut current: Option<DxfEntity> = None;
+    let mut i = 0;
+    while i + 1 < lines.len() {
+        let Ok(code) = lines[i].trim().parse::<i32>() else {
+            i += 2;
+            continue;
+        };
+        let value = lines[i + 1].trim();
+        i += 2;
+        if code == 0 {
+            if let Some(ent) = current.take() {
+                drawing.add_entity(ent);
+            }
+            if !value.eq_ignore_ascii_case("EOF")
+                && !value.eq_ignore_ascii_case("ENDSEC")
+                && !value.eq_ignore_ascii_case("SEQEND")
+            {
+                current = Some(DxfEntity::new(&value.to_ascii_uppercase(), "0", ""));
+            }
+            continue;
+        }
+        let Some(ent) = current.as_mut() else {
+            continue;
+        };
+        match code {
+            1 => {
+                let cleaned = if ent.r#type == "MTEXT" {
+                    strip_mtext_formatting(value)
+                } else {
+                    value.to_string()
+                };
+                if ent.r#type == "ATTRIB" {
+                    ent.set_attribute("value", &cleaned);
+                } else {
+                    ent.set_attribute("text", &cleaned);
+                }
+            }
+            2 => {
+                if ent.r#type == "INSERT" {
+                    ent.block_name = Some(value.to_string());
+                } else if ent.r#type == "ATTRIB" {
+                    ent.set_attribute("tag", value);
+                }
+            }
+            5 => ent.handle = value.to_string(),
+            8 => ent.layer = value.to_string(),
+            10 => {
+                if let Ok(v) = value.parse::<f64>() {
+                    if ent.r#type == "CIRCLE" {
+                        ent.center_x = Some(v);
+                    } else {
+                        ent.start_x = Some(v);
+                    }
+                }
+            }
+            20 => {
+                if let Ok(v) = value.parse::<f64>() {
+                    if ent.r#type == "CIRCLE" {
+                        ent.center_y = Some(v);
+                    } else {
+                        ent.start_y = Some(v);
+                    }
+                }
+            }
+            11 => ent.end_x = value.parse::<f64>().ok(),
+            21 => ent.end_y = value.parse::<f64>().ok(),
+            40 if ent.r#type == "CIRCLE" => {
+                ent.radius = value.parse::<f64>().ok();
+            }
+            _ => {}
+        }
+    }
+    if let Some(ent) = current.take() {
+        drawing.add_entity(ent);
+    }
+    drawing
 }
 
 fn has_dxf_section_structure(text: &str) -> bool {
@@ -258,16 +399,15 @@ fn emit_flattened_bezpath(
     });
 }
 
-fn emit_lwpolyline_segment(
+fn emit_bulge_segment(
     drawing: &mut Drawing,
     layer: &str,
     handle: &str,
-    a: acadrust::entities::LwVertex,
-    b: acadrust::entities::LwVertex,
+    p0: Point,
+    p1: Point,
+    bulge: f64,
 ) {
-    let p0 = Point::new(a.location.x, a.location.y);
-    let p1 = Point::new(b.location.x, b.location.y);
-    if !a.bulge.is_finite() || a.bulge.abs() <= 1e-9 {
+    if !bulge.is_finite() || bulge.abs() <= 1e-9 {
         emit_line_segment(drawing, layer, handle, p0, p1);
         return;
     }
@@ -278,7 +418,7 @@ fn emit_lwpolyline_segment(
         return;
     }
     // DXF bulge = tan(sweep / 4); positivo = CCW, negativo = CW.
-    let sweep = 4.0 * a.bulge.atan();
+    let sweep = 4.0 * bulge.atan();
     let half_sweep = sweep * 0.5;
     let sin_half = half_sweep.sin();
     if sin_half.abs() < 1e-9 {
@@ -302,6 +442,23 @@ fn emit_lwpolyline_segment(
     );
     let path: BezPath = arc.to_path(tol);
     emit_flattened_bezpath(drawing, layer, handle, &path, tol);
+}
+
+fn emit_lwpolyline_segment(
+    drawing: &mut Drawing,
+    layer: &str,
+    handle: &str,
+    a: acadrust::entities::LwVertex,
+    b: acadrust::entities::LwVertex,
+) {
+    emit_bulge_segment(
+        drawing,
+        layer,
+        handle,
+        Point::new(a.location.x, a.location.y),
+        Point::new(b.location.x, b.location.y),
+        a.bulge,
+    );
 }
 
 fn emit_entity(
@@ -446,6 +603,170 @@ fn emit_entity(
                 }
             }
         }
+        EntityType::Polyline2D(poly) => {
+            let layer = effective_layer(&poly.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let handle = format_handle(poly.common.handle);
+            if poly.vertices.len() >= 2 {
+                for pair in poly.vertices.windows(2) {
+                    let [a, b] = pair else {
+                        continue;
+                    };
+                    emit_bulge_segment(
+                        drawing,
+                        &layer,
+                        &handle,
+                        Point::new(a.location.x, a.location.y),
+                        Point::new(b.location.x, b.location.y),
+                        a.bulge,
+                    );
+                }
+                if poly.flags.is_closed() {
+                    if let (Some(first), Some(last)) = (poly.vertices.first(), poly.vertices.last())
+                    {
+                        emit_bulge_segment(
+                            drawing,
+                            &layer,
+                            &handle,
+                            Point::new(last.location.x, last.location.y),
+                            Point::new(first.location.x, first.location.y),
+                            last.bulge,
+                        );
+                    }
+                }
+            }
+        }
+        EntityType::Polyline3D(poly) => {
+            let layer = effective_layer(&poly.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let handle = format_handle(poly.common.handle);
+            if poly.vertices.len() >= 2 {
+                for pair in poly.vertices.windows(2) {
+                    let [a, b] = pair else {
+                        continue;
+                    };
+                    emit_line_segment(
+                        drawing,
+                        &layer,
+                        &handle,
+                        Point::new(a.position.x, a.position.y),
+                        Point::new(b.position.x, b.position.y),
+                    );
+                }
+                if poly.flags.closed {
+                    if let (Some(first), Some(last)) = (poly.vertices.first(), poly.vertices.last())
+                    {
+                        emit_line_segment(
+                            drawing,
+                            &layer,
+                            &handle,
+                            Point::new(last.position.x, last.position.y),
+                            Point::new(first.position.x, first.position.y),
+                        );
+                    }
+                }
+            }
+        }
+        EntityType::Polyline(poly) => {
+            let layer = effective_layer(&poly.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let handle = format_handle(poly.common.handle);
+            if poly.vertices.len() >= 2 {
+                for pair in poly.vertices.windows(2) {
+                    let [a, b] = pair else {
+                        continue;
+                    };
+                    emit_line_segment(
+                        drawing,
+                        &layer,
+                        &handle,
+                        Point::new(a.location.x, a.location.y),
+                        Point::new(b.location.x, b.location.y),
+                    );
+                }
+                if poly.is_closed() {
+                    if let (Some(first), Some(last)) = (poly.vertices.first(), poly.vertices.last())
+                    {
+                        emit_line_segment(
+                            drawing,
+                            &layer,
+                            &handle,
+                            Point::new(last.location.x, last.location.y),
+                            Point::new(first.location.x, first.location.y),
+                        );
+                    }
+                }
+            }
+        }
+        EntityType::Leader(leader) => {
+            let layer = effective_layer(&leader.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let handle = format_handle(leader.common.handle);
+            for pair in leader.vertices.windows(2) {
+                let [a, b] = pair else {
+                    continue;
+                };
+                emit_line_segment(
+                    drawing,
+                    &layer,
+                    &handle,
+                    Point::new(a.x, a.y),
+                    Point::new(b.x, b.y),
+                );
+            }
+        }
+        EntityType::MultiLeader(ml) => {
+            let layer = effective_layer(&ml.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let handle = format_handle(ml.common.handle);
+            for root in &ml.context.leader_roots {
+                for line in &root.lines {
+                    for pair in line.points.windows(2) {
+                        let [a, b] = pair else {
+                            continue;
+                        };
+                        emit_line_segment(
+                            drawing,
+                            &layer,
+                            &handle,
+                            Point::new(a.x, a.y),
+                            Point::new(b.x, b.y),
+                        );
+                    }
+                }
+            }
+            if ml.context.has_text_contents && !ml.context.text_string.trim().is_empty() {
+                let cleaned = strip_mtext_formatting(&ml.context.text_string);
+                if !cleaned.trim().is_empty() {
+                    let mut e = DxfEntity::new("MTEXT", &layer, &handle);
+                    e.start_x = Some(ml.context.text_location.x);
+                    e.start_y = Some(ml.context.text_location.y);
+                    e.set_attribute("text", &cleaned);
+                    drawing.add_entity(e);
+                }
+            }
+        }
+        EntityType::Dimension(dim) => {
+            let base = dim.base();
+            let layer = effective_layer(&base.common.layer, inherited_layer);
+            register_layer(&layer, drawing, layer_set);
+            let raw_text = base
+                .user_text
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(base.text.as_str())
+                .trim();
+            if !raw_text.is_empty() && raw_text != "<>" {
+                let cleaned = strip_mtext_formatting(raw_text);
+                if !cleaned.trim().is_empty() {
+                    let mut e = DxfEntity::new("TEXT", &layer, &format_handle(base.common.handle));
+                    e.start_x = Some(base.text_middle_point.x);
+                    e.start_y = Some(base.text_middle_point.y);
+                    e.set_attribute("text", &cleaned);
+                    drawing.add_entity(e);
+                }
+            }
+        }
         EntityType::Text(t) => {
             let layer = effective_layer(&t.common.layer, inherited_layer);
             register_layer(&layer, drawing, layer_set);
@@ -461,7 +782,7 @@ fn emit_entity(
             let mut e = DxfEntity::new("MTEXT", &layer, &format_handle(m.common.handle));
             e.start_x = Some(m.insertion_point.x);
             e.start_y = Some(m.insertion_point.y);
-            e.set_attribute("text", &m.value);
+            e.set_attribute("text", &strip_mtext_formatting(&m.value));
             drawing.add_entity(e);
         }
         EntityType::AttributeEntity(attr) => {
@@ -685,11 +1006,23 @@ EOF
     }
 
     #[test]
-    fn parses_synthetic_fpso_dxf_via_mmap() {
+    fn parses_synthetic_fpso_dxf_from_disk() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../exemplo_fpso/PID_FPSO_Topsides.dxf");
-        let drawing = parse_cad_file(&path).expect("deve ler PID_FPSO_Topsides.dxf via mmap");
+        let drawing = parse_cad_file(&path).expect("deve ler PID_FPSO_Topsides.dxf do disco");
         assert!(!drawing.entities.is_empty());
+    }
+
+    #[test]
+    fn strips_autocad_mtext_formatting_codes() {
+        assert_eq!(
+            strip_mtext_formatting(r"{\fArial|b1;PIT-101}\P{\H0.7x;12.5~barg}"),
+            "PIT-101\n12.5~barg"
+        );
+        assert_eq!(
+            strip_mtext_formatting(r"{\C1;\LFT-202\l}\P\S1^2; in\~line"),
+            "FT-202\n1/2 in line"
+        );
     }
 
     #[test]

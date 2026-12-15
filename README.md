@@ -7,7 +7,7 @@
 **Do P&ID (DXF, DWG, PDF ou imagem) à tela estática Honeywell Experion PKS / ISA-101 pronta como fundo de tela no AVEVA PI Vision (SVG, PNG e JPG), com revisão humana e rastreabilidade de ponta a ponta.**
 
 ![Rust](https://img.shields.io/badge/Rust-edition%202021-orange?logo=rust&logoColor=white)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.15.6-blue)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.15.7-blue)
 ![Referência](https://img.shields.io/badge/refer%C3%AAncia-ISA--5.1%20%7C%20ISA--101-blue)
 ![Desktop](https://img.shields.io/badge/desktop-Tauri%20v2%20%2B%20React%2019-blue)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
@@ -17,7 +17,7 @@
 
 </div>
 
-> ⚠️ **Projeto em desenvolvimento ativo (`v0.15.6`).** Os dois workspaces Rust (`pid2hmi/` e `pid2hmi/apps/pid-desktop/src-tauri/`) compilam e passam em testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas **nenhuma exportação foi comissionada em planta operacional real**. Não use em produção sem validação independente. As referências ISA-5.1, ISA-101 e ASM não constituem certificação de conformidade.
+> ⚠️ **Projeto em desenvolvimento ativo (`v0.15.7`).** Os dois workspaces Rust (`pid2hmi/` e `pid2hmi/apps/pid-desktop/src-tauri/`) compilam e passam em testes, `rustfmt` e `clippy -D warnings` no CI (Linux e Windows MSVC), mas **nenhuma exportação foi comissionada em planta operacional real**. Não use em produção sem validação independente. As referências ISA-5.1, ISA-101 e ASM não constituem certificação de conformidade.
 
 ## Visão geral
 
@@ -36,7 +36,7 @@ O PID2HMI lê P&IDs de processo, extrai tags e equipamentos ISA-5.1 preservando 
 - OCR offline: `Windows.Media.Ocr` (Windows 10/11), `oar-ocr` (PP-OCRv5, opcional) e `tesseract` (Linux/macOS).
 - Prévia sobreposta ao documento original + prévia **Experion 4K** ao vivo com guias PI Vision (`3072×1806`), painel copiável **Boxes PI Vision** (CSV/JSON) e auditoria de colisões residuais por exportação.
 - Interface bilíngue (**pt-BR** e **en-US**) e temas claro e escuro.
-- Processamento local por padrão (com Desfazer de importação de projeto); extração VLM externa é estritamente opcional e requer consentimento explícito mostrando o endpoint de destino e os dados transmitidos.
+- Processamento local por padrão (com Desfazer de importação e edições de projeto); extração VLM externa é estritamente opcional na **Etapa 1 (Importar P&ID)** (antes da revisão humana na Etapa 2) e requer consentimento explícito mostrando o endpoint de destino e os dados transmitidos. Suporta HTTPS remoto ou Ollama local (`localhost` sem API key).
 
 ## Modelos prontos para importação (`templates/`)
 
@@ -53,8 +53,8 @@ Consulte [`templates/README.md`](templates/README.md) para detalhes e regras de 
 
 | Componente | Tecnologia | Versão | Uso |
 |---|---|---|---|
-| `apps/pid-desktop` | Tauri v2 + React 19 + Rust | `v0.15.6` | App desktop principal, instaladores Windows (NSIS `.exe`, WiX `.msi`, ZIP portátil) |
-| `pid-cli` | Rust + `clap` | `v0.2.0` | Automação em linha de comando: `parse`, `experion`, `report`, `template-xlsx` |
+| `apps/pid-desktop` | Tauri v2 + React 19 + Rust | `v0.15.7` | App desktop principal, instaladores Windows (NSIS `.exe`, WiX `.msi`, ZIP portátil) |
+| `pid-cli` | Rust + `clap` | `v0.15.7` | Automação em linha de comando: `parse`, `experion`, `report`, `template-xlsx` |
 
 ## Formatos de saída (Exclusivo AVEVA PI Vision)
 
@@ -114,7 +114,7 @@ No Linux, instale antes as dependências WebKitGTK/GTK3 do Tauri v2. O backend P
 ├── README.md
 ├── LICENSE
 ├── templates/               modelos oficiais prontos (CSV, JSON, XLSX, DXF)
-├── pid2hmi/                 workspace principal (13 crates) e apps/pid-desktop/
+├── pid2hmi/                 workspace principal (8 crates) e apps/pid-desktop/
 ├── exemplo_fpso/            DXF sintético de topsides de FPSO e script executar.sh
 ├── docs/                    manual de utilização, símbolos ISA-5.1 e imagens
 └── .github/workflows/       ci.yml, tauri-desktop.yml, release-on-tag.yml
@@ -122,14 +122,13 @@ No Linux, instale antes as dependências WebKitGTK/GTK3 do Tauri v2. O backend P
 
 ## Qualidade e CI
 
-Os workspaces `pid2hmi/` (13 crates) e `pid2hmi/apps/pid-desktop/src-tauri/` passam em `cargo fmt --check`, `cargo test --workspace --all-targets` e `cargo clippy --workspace --all-targets -- -D warnings`, além de `npm run build` (`tsc -b && vite build`). Workflows ativos: [`ci.yml`](.github/workflows/ci.yml), [`tauri-desktop.yml`](.github/workflows/tauri-desktop.yml) e [`release-on-tag.yml`](.github/workflows/release-on-tag.yml).
+Os workspaces `pid2hmi/` (8 crates) e `pid2hmi/apps/pid-desktop/src-tauri/` passam em `cargo fmt --check`, `cargo test --workspace --all-targets` e `cargo clippy --workspace --all-targets -- -D warnings`, além de `npm run build` (`tsc -b && vite build`). Workflows ativos: [`ci.yml`](.github/workflows/ci.yml), [`tauri-desktop.yml`](.github/workflows/tauri-desktop.yml) e [`release-on-tag.yml`](.github/workflows/release-on-tag.yml).
 
 ## Limitações conhecidas
 
 - Nenhum destino foi comissionado em AVEVA PI Vision ou Honeywell Experion PKS real.
-- O campo `decision` ainda é texto; a migração para enum tipado está pendente.
-- Fechar a janela com alterações não salvas não pede confirmação, e o projeto aberto não persiste entre sessões.
-- O catálogo de símbolos é candidato de implementação, não referência normativa.
+- Em P&IDs sem modelo semântico prévio e sem extração VLM, a topologia offline é inferida a partir de tags e coordenadas e exige confirmação humana explícita antes de considerar a revisão concluída.
+- O catálogo de símbolos exibido na aba Qualidade é referência visual ilustrativa, não certificação normativa.
 
 ## Licença
 

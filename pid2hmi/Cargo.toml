@@ -1,5 +1,5 @@
 # Política de versionamento (P2H-R3 — Opção A):
-# - Versão unificada do monorepo definida em `[workspace.package].version` (ex.: `0.15.6`),
+# - Versão unificada do monorepo definida em `[workspace.package].version` (ex.: `0.15.7`),
 #   herdada por todos os crates internos (`crates/pid-*`, `crates/pid_pipeline`) via
 #   `version.workspace = true`, em sincronia com `apps/pid-desktop` e a tag de release `vX.Y.Z`.
 # - Todos os crates internos mantêm `publish = false` (não publicados no crates.io).
@@ -7,12 +7,7 @@
 resolver = "2"
 members = [
   "crates/pid-dxf",
-  "crates/pid-pdf",
-  "crates/pid-geom",
   "crates/pid-isa",
-  "crates/pid-symbols",
-  "crates/pid-assoc",
-  "crates/pid-graph",
   "crates/pid-model",
   "crates/pid-ocr",
   "crates/pid-report",
@@ -22,21 +17,17 @@ members = [
 ]
 
 [workspace.package]
-version = "0.15.6"
+version = "0.15.7"
 
 [workspace.dependencies]
 anyhow = "1"
 calamine = "0.39.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
-geo = { version = "0.33.1", default-features = false }
 kurbo = "0.13.1"
-petgraph = "0.8.3"
 quick-xml = "0.42.0"
 regex = { version = "1", features = ["std"] }
-rstar = "0.14.0"
 rust_xlsxwriter = "0.105.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml = "0.9"
 thiserror = "2"

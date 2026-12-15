@@ -1,8 +1,7 @@
 use pid_tags::{
-    build_screen_from_tags, export_xlsx_bytes, generate_template_xlsx_bytes, import_xlsx_bytes,
-    inspect_xlsx_bytes, load_database, render_normalized_screen_svg, save_database,
-    validate_alarm_consistency, AlarmLimit, AlarmLimits, ColumnMapping, ImportMode, ImportOptions,
-    TagDatabase, TagRecord, TagStatus, ValidationConfig,
+    export_xlsx_bytes, generate_template_xlsx_bytes, import_xlsx_bytes, inspect_xlsx_bytes,
+    load_database, save_database, validate_alarm_consistency, AlarmLimit, AlarmLimits,
+    ColumnMapping, ImportMode, ImportOptions, TagDatabase, TagRecord, TagStatus, ValidationConfig,
 };
 use rust_xlsxwriter::Workbook;
 
@@ -370,7 +369,7 @@ fn custom_column_names_support_explicit_mapping() {
 }
 
 #[test]
-fn template_workbook_imports_cleanly_and_screen_generation_works() {
+fn template_workbook_imports_cleanly_and_roundtrips_storage() {
     let tpl_bytes = generate_template_xlsx_bytes().expect("gerar modelo padrão");
     let preview = inspect_xlsx_bytes(&tpl_bytes, None).expect("inspecionar modelo");
     assert_eq!(preview.sheet_names, vec!["Lista de Tags", "Instruções"]);
@@ -396,16 +395,19 @@ fn template_workbook_imports_cleanly_and_screen_generation_works() {
     assert_eq!(reloaded.len(), db.len());
     assert_eq!(reloaded.get("PIT-1001-01"), db.get("PIT-1001-01"));
 
-    // Geração de tela HMI normalizada
-    let all_tags: Vec<&TagRecord> = reloaded.iter().collect();
-    let screen = build_screen_from_tags("Processo Principal", &all_tags);
-    assert_eq!(screen.faceplates.len(), 4);
-    let svg = render_normalized_screen_svg(&screen, true);
-    assert!(svg.starts_with("<svg "));
-    assert!(svg.contains("PIT-1001-01"));
-    assert!(svg.contains("bar g"));
-    assert!(svg.contains("LL:2.5"));
-    assert!(svg.contains("HH:15"));
+    // Mesclagem parcial que quebraria LL < L < H < HH deve ser rejeitada sem corromper a base
+    let mut conflicting = reloaded.get("PIT-1001-01").expect("PIT-1001-01").clone();
+    conflicting.alarms = AlarmLimits {
+        ll: None,
+        l: None,
+        h: Some(AlarmLimit::Value(1.0)), // menor que LL=2.5 e L=4.0 existentes
+        hh: None,
+    };
+    let mut check_db = reloaded;
+    assert!(
+        check_db.merge_validated(conflicting, false).is_err(),
+        "merge parcial que inverte limites de alarme deve ser rejeitado"
+    );
 }
 
 #[test]

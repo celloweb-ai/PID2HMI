@@ -1,19 +1,19 @@
 # Exemplo FPSO — Topsides
 
-DXF sintetico de topsides de FPSO para testar o pipeline PID2HMI.
+DXF sintético mínimo de topsides de FPSO para testar o pipeline `pid-cli` do PID2HMI.
 
-## Conteudo
+## Conteúdo
 
-- `PID_FPSO_Topsides.dxf` — DXF sintetico (nao operacional real)
-- `config/isa51_symbols.yaml` — dicionario de simbolos ISA-5.1
-- `executar.sh` — script de execucao do pipeline (gera saidas AVEVA PI Vision via `pid-cli`)
+- `PID_FPSO_Topsides.dxf` — DXF sintético mínimo (não operacional real)
+- `config/isa51_symbols.yaml` — referência documental de símbolos ISA-5.1 (não consumida diretamente pelo binário)
+- `executar.sh` — script de execução do pipeline (gera saídas AVEVA PI Vision via `pid-cli`)
 
-## Tags incluidas
+## Entidades incluídas no DXF
 
-- FT-101 (transmissor de vazao)
-- FIC-201 (controlador de vazao)
-- Valvula, bomba, linhas de processo e sinal
+- `FT-101` (transmissor de vazão — círculo + texto na camada `INSTRUMENTS`)
+- `FIC-201` (controlador indicador de vazão — círculo + texto na camada `INSTRUMENTS`)
+- Linha de processo principal conectando a malha (camada `PROCESS`)
 
 ## Nota
 
-Este DXF e sintetico, gerado para teste. Para usar com DXF real de FPSO, substitua o arquivo e ajuste os configs a legenda do projeto.
+Este DXF é sintético e mínimo, gerado apenas para testes de fumaça da CLI. Para um exemplo completo de P&ID com bomba, vaso, válvulas e múltiplos instrumentos, consulte [`../templates/pid_processo_modelo.dxf`](../templates/pid_processo_modelo.dxf) e [`../templates/modelo_sinotico_experion.json`](../templates/modelo_sinotico_experion.json).

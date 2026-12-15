@@ -1,10 +1,10 @@
 export type AlarmLimit = { kind: "Value"; value: number } | { kind: "Configured" };
 
 export interface AlarmLimits {
-  ll: AlarmLimit | null;
-  l: AlarmLimit | null;
-  h: AlarmLimit | null;
-  hh: AlarmLimit | null;
+  ll?: AlarmLimit | null;
+  l?: AlarmLimit | null;
+  h?: AlarmLimit | null;
+  hh?: AlarmLimit | null;
 }
 
 export interface PdfSource {
@@ -47,6 +47,14 @@ export interface SafetyClassification {
   note?: string | null;
 }
 
+export type ZoneHint =
+  | "top_left"
+  | "top_mid"
+  | "top_right"
+  | "main_process"
+  | "discharge_drains"
+  | "bottom_left";
+
 export type AttachmentRef =
   | { kind: "unassigned" }
   | { kind: "main_suction" }
@@ -56,17 +64,32 @@ export type AttachmentRef =
   | { kind: "drain_line"; branch: number }
   | { kind: "equipment"; tag: string }
   | { kind: "valve"; tag: string }
-  | { kind: "aux_zone"; zone: string };
+  | { kind: "aux_zone"; zone: ZoneHint };
 
 export type TopologyConfidence = "unverified" | "confirmed" | "partial" | "inferred";
 
+export type TopologySource =
+  | "unknown"
+  | "imported_json"
+  | "vlm_extraction"
+  | "offline_heuristic"
+  | "manual_construction"
+  | "synthetic_reference";
+
+export type ExtractionCoverage =
+  | { kind: "unknown" }
+  | { kind: "complete"; tiles_ok: number; tiles_expected: number }
+  | { kind: "partial"; tiles_ok: number; tiles_expected: number; failed_tiles?: string[] }
+  | { kind: "offline_flat" };
+
 export interface TopologyVerification {
-  source: string;
-  extraction_coverage: unknown;
-  conflicts_count: number;
-  structural_validation_passed: boolean;
+  source: TopologySource;
+  extraction_coverage: ExtractionCoverage;
+  conflict_count: number;
+  conflicts?: string[];
+  structural_validation_passed?: boolean | null;
   human_reviewed: boolean;
-  review_note?: string | null;
+  reviewed_by?: string | null;
   invalidated_reason?: string | null;
 }
 
@@ -220,6 +243,7 @@ export type SourcePreviewPayload =
       lines_path: string;
       circles: [number, number, number][];
       texts: CadTextItem[];
+      truncated?: boolean;
     }
   | {
       kind: "pdf_document";
@@ -377,9 +401,15 @@ export interface LayoutAudit {
   residual_overlaps: OverlapWarning[];
 }
 
+export type OverlayKind =
+  | "instrument_value"
+  | "valve_status_chip"
+  | "valve_position_chip"
+  | "package_status_chip";
+
 export interface OverlayBox {
   tag: string;
-  kind: string;
+  kind: OverlayKind;
   x: number;
   y: number;
   width: number;
@@ -390,6 +420,7 @@ export interface OverlayBox {
   pi_vision_height: number;
   unit: string;
   alarms: string[];
+  alarm_limits?: AlarmLimits | null;
   is_psd: boolean;
   safety?: SafetyClassification;
 }

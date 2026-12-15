@@ -30,10 +30,9 @@ pub fn csv_escape(value: &str) -> String {
     let is_pure_negative_number = trimmed.starts_with('-')
         && trimmed.len() > 1
         && trimmed.parse::<f64>().is_ok_and(f64::is_finite);
-    let starts_dangerous = value
-        .chars()
-        .next()
-        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '\t' | '\r'))
+    let is_dangerous_char = |c: char| matches!(c, '=' | '+' | '-' | '@' | '\t' | '\r');
+    let starts_dangerous = (value.chars().next().is_some_and(is_dangerous_char)
+        || trimmed.chars().next().is_some_and(is_dangerous_char))
         && !is_pure_negative_number;
 
     let safe = if starts_dangerous {
@@ -187,5 +186,10 @@ mod tests {
 
         let bom_csv = matrix.to_csv_with_bom();
         assert!(bom_csv.starts_with('\u{FEFF}'));
+
+        // Leading whitespace before '=' / '+' / '@' must also be neutralized (AUD-M08)
+        assert_eq!(csv_escape(" =1+1"), "' =1+1");
+        assert_eq!(csv_escape("  +SUM(A1:A2)"), "'  +SUM(A1:A2)");
+        assert_eq!(csv_escape(" -42.5"), " -42.5");
     }
 }

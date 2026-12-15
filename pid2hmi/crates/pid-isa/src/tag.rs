@@ -5,7 +5,6 @@
 //! normalizado: espacos, quebras de linha, hifens duplicados e travessoes Unicode
 //! (comuns em texto extraido de PDF) viram um unico `-`.
 //! Quando o texto e recusado, o erro traz o motivo (`TagErrorKind`).
-//! Nao foi compilado nem testado.
 
 use std::sync::OnceLock;
 

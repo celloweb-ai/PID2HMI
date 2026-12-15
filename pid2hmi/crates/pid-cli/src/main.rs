@@ -53,22 +53,25 @@ enum Commands {
         /// Opcional: exportar também o PNG (3072×1806 se contiver 3072/pivision, senão 4K)
         #[arg(long)]
         export_png: Option<String>,
-        /// Opcional: exportar também o JPG (3072×1806 se contiver 3072/pivision, senão 4K)
+        /// Opcional: exportar também o JPG (3072×1806 se nome do arquivo contiver 3072/pivision, senão 4K)
         #[arg(long)]
         export_jpg: Option<String>,
-        /// Opcional: exportar modelo semântico em DEXPI 2.0.1 XML (clean-room MIT via quick-xml)
-        #[arg(long)]
-        export_dexpi: Option<String>,
-        /// Opcional: exportar widget SVG dinâmico compatível com FUXA (>= 1.3.6, bloco //!export-start)
-        #[arg(long)]
-        export_fuxa: Option<String>,
-        /// Opcional: exportar SVG agrupado para AVEVA InTouch Industrial Graphics
-        #[arg(long)]
-        export_intouch: Option<String>,
-        /// Opcional: exportar esquema XML (.sch) para Rapid SCADA 6.x
-        #[arg(long)]
-        export_rapid_scada: Option<String>,
     },
+}
+
+fn wants_pivision_3072(path: &str) -> bool {
+    let fname = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    fname.contains("3072") || fname.contains("pivision")
+}
+
+fn is_raster_image_ext(path_lower: &str) -> bool {
+    [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"]
+        .iter()
+        .any(|ext| path_lower.ends_with(ext))
 }
 
 fn ensure_svg_tree<'a>(
@@ -84,13 +87,23 @@ fn ensure_svg_tree<'a>(
         .ok_or_else(|| anyhow::anyhow!("Falha interna ao acessar cache de árvore SVG"))
 }
 
+fn write_cli_output(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    pid_pipeline::write_file_atomic(path, bytes)?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Commands::Parse { input, output } => {
             let (modelo, ignoradas) = carregar_modelo(&input)?;
             let json = serde_json::to_string_pretty(&modelo)?;
-            pid_pipeline::write_file_atomic(Path::new(&output), json.as_bytes())?;
+            write_cli_output(Path::new(&output), json.as_bytes())?;
             println!(
                 "Parse: {} -> {} ({} instrumentos, {} duplicadas ignoradas)",
                 input,
@@ -109,38 +122,24 @@ fn main() -> Result<()> {
                 .filter(|i| !i.symbol.is_empty())
                 .count();
             let report = pid_report::ConferenceReport::new(total, mapped);
+            let matrix = pid_report::TraceabilityMatrix::from_model_for_target(&modelo, "experion");
+            let project_label = Path::new(&model)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("PID2HMI");
             if output.to_ascii_lowercase().ends_with(".csv") {
-                let mut csv = String::from("\u{FEFF}tag,symbol,layer,x,y,decision\n");
-                for inst in &modelo.instruments {
-                    let dec = inst
-                        .decision
-                        .as_ref()
-                        .map(|d| format!("{d:?}"))
-                        .unwrap_or_else(|| "Pending".to_string());
-                    csv.push_str(&format!(
-                        "{},{},{},{:.2},{:.2},{}\n",
-                        pid_report::csv_escape(&inst.full_code()),
-                        pid_report::csv_escape(&inst.symbol),
-                        pid_report::csv_escape(&inst.layer),
-                        inst.x,
-                        inst.y,
-                        pid_report::csv_escape(&dec)
-                    ));
-                }
-                pid_pipeline::write_file_atomic(Path::new(&output), csv.as_bytes())?;
+                let csv = matrix.to_csv_with_bom();
+                write_cli_output(Path::new(&output), csv.as_bytes())?;
             } else {
-                let txt = format!(
-                    "total_tags={} mapped_tags={} coverage={:.2}%\n",
-                    total,
-                    mapped,
-                    report.coverage_percent()
-                );
-                pid_pipeline::write_file_atomic(Path::new(&output), txt.as_bytes())?;
+                let txt = report.to_summary_text(project_label, &matrix);
+                write_cli_output(Path::new(&output), txt.as_bytes())?;
             }
             println!(
-                "Report: {} -> {} (coverage: {:.2}%)",
+                "Report: {} -> {} ({}/{} mapeados, coverage: {:.2}%)",
                 model,
                 output,
+                mapped,
+                total,
                 report.coverage_percent()
             );
         }
@@ -154,11 +153,18 @@ fn main() -> Result<()> {
             export_svg,
             export_png,
             export_jpg,
-            export_dexpi,
-            export_fuxa,
-            export_intouch,
-            export_rapid_scada,
         } => {
+            let out_lower = output.to_ascii_lowercase();
+            if ![".zip", ".svg", ".png", ".jpg", ".jpeg"]
+                .iter()
+                .any(|ext| out_lower.ends_with(ext))
+            {
+                anyhow::bail!(
+                    "Extensao de saida nao suportada em --output '{}': use .zip, .svg, .png ou .jpg/.jpeg",
+                    output
+                );
+            }
+
             let model = match input {
                 Some(ref p) => {
                     let lower = p.to_ascii_lowercase();
@@ -186,6 +192,11 @@ fn main() -> Result<()> {
                             })
                             .collect();
                         pid_pipeline::model_from_simple_instruments(title, None, &inputs)
+                    } else if is_raster_image_ext(&lower) {
+                        anyhow::bail!(
+                            "Entrada raster '{}' nao contem texto vetorial para extracao offline na CLI. Use o app desktop PID2HMI (OCR/VLM) ou forneca um PDF vetorial, DXF/DWG ou modelo JSON.",
+                            p
+                        );
                     } else {
                         let ingest = pid_pipeline::ingest_pid_file(
                             Path::new(p),
@@ -224,16 +235,14 @@ fn main() -> Result<()> {
             }
 
             let write = |path: &str, bytes: &[u8]| -> Result<()> {
-                pid_pipeline::write_file_atomic(Path::new(path), bytes)?;
-                Ok(())
+                write_cli_output(Path::new(path), bytes)
             };
-            let out_lower = output.to_ascii_lowercase();
             let mut cached_tree = None;
             if out_lower.ends_with(".svg") {
                 write(&output, rendered.svg.as_bytes())?;
             } else if out_lower.ends_with(".png") {
                 let tree = pid_pipeline::parse_svg_tree(&rendered.svg)?;
-                let bytes = if out_lower.contains("3072") || out_lower.contains("pivision") {
+                let bytes = if wants_pivision_3072(&output) {
                     pid_pipeline::rasterize_pivision_3072_png(&tree)?
                 } else {
                     pid_pipeline::rasterize_4k_png(&tree)?
@@ -242,7 +251,7 @@ fn main() -> Result<()> {
                 cached_tree = Some(tree);
             } else if out_lower.ends_with(".jpg") || out_lower.ends_with(".jpeg") {
                 let tree = pid_pipeline::parse_svg_tree(&rendered.svg)?;
-                let bytes = if out_lower.contains("3072") || out_lower.contains("pivision") {
+                let bytes = if wants_pivision_3072(&output) {
                     pid_pipeline::rasterize_pivision_3072_jpg(&tree)?
                 } else {
                     pid_pipeline::rasterize_4k_jpg(&tree)?
@@ -263,8 +272,7 @@ fn main() -> Result<()> {
             }
             if let Some(ref png_path) = export_png {
                 let tree = ensure_svg_tree(&mut cached_tree, &rendered.svg)?;
-                let lower = png_path.to_ascii_lowercase();
-                let bytes = if lower.contains("3072") || lower.contains("pivision") {
+                let bytes = if wants_pivision_3072(png_path) {
                     pid_pipeline::rasterize_pivision_3072_png(tree)?
                 } else {
                     pid_pipeline::rasterize_4k_png(tree)?
@@ -273,44 +281,12 @@ fn main() -> Result<()> {
             }
             if let Some(ref jpg_path) = export_jpg {
                 let tree = ensure_svg_tree(&mut cached_tree, &rendered.svg)?;
-                let lower = jpg_path.to_ascii_lowercase();
-                let bytes = if lower.contains("3072") || lower.contains("pivision") {
+                let bytes = if wants_pivision_3072(jpg_path) {
                     pid_pipeline::rasterize_pivision_3072_jpg(tree)?
                 } else {
                     pid_pipeline::rasterize_4k_jpg(tree)?
                 };
                 write(jpg_path, &bytes)?;
-            }
-            if let Some(ref dexpi_path) = export_dexpi {
-                let xml = pid_pipeline::export_dexpi_2_0_1_xml(&model)?;
-                write(dexpi_path, xml.as_bytes())?;
-            }
-            if let Some(ref fuxa_path) = export_fuxa {
-                let svg = pid_pipeline::export_fuxa_svg_widget(&model, &rendered.overlay_manifest)?;
-                write(fuxa_path, svg.as_bytes())?;
-            }
-            if let Some(ref intouch_path) = export_intouch {
-                let svg = pid_pipeline::export_intouch_grouped_svg(
-                    &model,
-                    &rendered.overlay_manifest,
-                    &rendered.svg,
-                )?;
-                write(intouch_path, svg.as_bytes())?;
-            }
-            if let Some(ref rapid_path) = export_rapid_scada {
-                let bg_name = export_svg
-                    .as_deref()
-                    .and_then(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
-                    .map(String::from)
-                    .unwrap_or_else(|| {
-                        format!("{}_Experion_4K.svg", pid_pipeline::sanitize_stem(stem))
-                    });
-                let sch = pid_pipeline::export_rapid_scada_scheme_xml(
-                    &model,
-                    &rendered.overlay_manifest,
-                    &bg_name,
-                )?;
-                write(rapid_path, sch.as_bytes())?;
             }
 
             println!(
@@ -343,7 +319,7 @@ fn cad_bounds(instruments: &[Instrument]) -> (f64, f64, f64, f64) {
     }
 }
 
-/// Le o arquivo CAD (DXF ASCII/Binario ou DWG via mmap + acadrust) e monta o modelo.
+/// Le o arquivo CAD (DXF ASCII/Binario ou DWG via `acadrust`) e monta o modelo.
 /// Devolve tambem quantas tags repetidas foram ignoradas.
 fn carregar_modelo(input: &str) -> Result<(PidModel, usize)> {
     let dxf = pid_dxf::parse_cad_file(Path::new(input))?;
@@ -374,15 +350,18 @@ fn instrumentos_da_entidade(ent: &DxfEntity) -> Vec<Instrument> {
     };
     find_tags(&texto)
         .into_iter()
-        .map(|m| Instrument {
-            tag: m.tag,
-            x: ent.start_x.unwrap_or(0.0),
-            y: ent.start_y.unwrap_or(0.0),
-            layer: ent.layer.clone(),
-            symbol: String::new(),
-            confidence: 0.0,
-            origin: "dxf".into(),
-            decision: Some(Decision::Pendente),
+        .map(|m| {
+            let symbol = m.tag.function_letters();
+            Instrument {
+                tag: m.tag,
+                x: ent.start_x.unwrap_or(0.0),
+                y: ent.start_y.unwrap_or(0.0),
+                layer: ent.layer.clone(),
+                symbol,
+                confidence: 0.85,
+                origin: "dxf".into(),
+                decision: Some(Decision::Pendente),
+            }
         })
         .collect()
 }

@@ -10,14 +10,11 @@
    * ASM Silver (#C0C0C0) & empty PV slots (#F2F4F6) independently of shell theme.
    * ========================================================================= */
   :root {
-    --hmi-header-top: #e3eaf2;
     --hmi-bg: #e6edf5;
     --hmi-panel: #e6edf5;
     --hmi-canvas: #dce5ef;
     --hmi-subtle: #e0e8f1;
-    --hmi-inactive: #e6edf5;
     --hmi-hover: #edf2f8;
-    --hmi-active: #dae3ee;
     --hmi-border: rgba(255, 255, 255, 0.65);
     --hmi-divider: rgba(153, 173, 195, 0.34);
     --hmi-input-bg: #e0e8f1;
@@ -25,7 +22,6 @@
     --hmi-muted: #556c7e;
 
     /* Sculptural surface gradients */
-    --neu-surface-flat: #e6edf5;
     --neu-surface-convex: linear-gradient(145deg, #eef3fa, #dce4ee);
     --neu-surface-concave: linear-gradient(145deg, #d9e2ec, #eef3fa);
 
@@ -33,7 +29,6 @@
     --neu-shadow-xs: 3px 3px 6px #c6d1de, -3px -3px 6px #ffffff;
     --neu-shadow-sm: 5px 5px 10px #c4cfdd, -5px -5px 10px #ffffff;
     --neu-shadow-md: 8px 8px 17px #c0ccdb, -8px -8px 17px #ffffff;
-    --neu-shadow-lg: 14px 14px 28px #b9c6d6, -14px -14px 28px #ffffff;
     --neu-inset-xs: inset 2px 2px 5px #c5d0de, inset -2px -2px 5px #ffffff;
     --neu-inset-sm: inset 4px 4px 8px #c2cddb, inset -4px -4px 8px #ffffff;
     --neu-inset-md: inset 6px 6px 13px #becad9, inset -6px -6px 13px #ffffff;
@@ -53,7 +48,6 @@
     --hmi-indigo-soft: rgba(59, 99, 224, 0.14);
 
     --hmi-violet: #5850d6;
-    --hmi-violet-btn: #5d55dd;
     --hmi-violet-grad: linear-gradient(135deg, #746cf0 0%, #4b43c4 100%);
     --hmi-violet-shadow: 5px 5px 12px rgba(75, 67, 196, 0.32), -4px -4px 10px #ffffff;
     --hmi-violet-soft: rgba(93, 85, 221, 0.14);
@@ -69,44 +63,29 @@
     --hmi-danger: #c92f2f;
     --hmi-danger-soft: rgba(205, 50, 50, 0.13);
     --hmi-success-bg: rgba(15, 157, 110, 0.14);
-
-    /* Compatibility aliases */
-    --surface-canvas: var(--hmi-bg);
-    --surface-sidebar: var(--hmi-panel);
-    --surface-card: var(--hmi-panel);
-    --surface-inset: var(--hmi-subtle);
-    --border-subtle: var(--hmi-border);
-    --text-primary: var(--hmi-text);
-    --text-secondary: var(--hmi-muted);
-    --text-muted: var(--hmi-muted);
   }
 
   /* =========================================================================
    * Dark Theme: Obsidian Soft-Slate Neumorphism (no purple-on-dark clichés)
    * ========================================================================= */
   .dark {
-    --hmi-header-top: #1a212b;
     --hmi-bg: #1c232d;
     --hmi-panel: #1c232d;
     --hmi-canvas: #151b23;
     --hmi-subtle: #181f28;
-    --hmi-inactive: #1e2631;
     --hmi-hover: #242e3b;
-    --hmi-active: #161c25;
     --hmi-border: rgba(255, 255, 255, 0.055);
     --hmi-divider: rgba(148, 175, 200, 0.14);
     --hmi-input-bg: #171d26;
     --hmi-text: #e6eff6;
     --hmi-muted: #93a9bc;
 
-    --neu-surface-flat: #1c232d;
     --neu-surface-convex: linear-gradient(145deg, #212a36, #171d26);
     --neu-surface-concave: linear-gradient(145deg, #161c24, #212a36);
 
     --neu-shadow-xs: 3px 3px 6px #11161d, -3px -3px 6px #27313f;
     --neu-shadow-sm: 5px 5px 11px #10151c, -5px -5px 11px #283342;
     --neu-shadow-md: 8px 8px 18px #0e1319, -8px -8px 18px #2a3545;
-    --neu-shadow-lg: 14px 14px 28px #0c1016, -14px -14px 28px #2c3849;
     --neu-inset-xs: inset 2px 2px 5px #11151c, inset -2px -2px 5px #27313f;
     --neu-inset-sm: inset 4px 4px 8px #0f141b, inset -4px -4px 8px #283342;
     --neu-inset-md: inset 6px 6px 13px #0e1218, inset -6px -6px 13px #293545;
@@ -126,7 +105,6 @@
 
     /* Luminous cyan-sky on dark instead of purple-on-dark */
     --hmi-violet: #38bdf8;
-    --hmi-violet-btn: #0284c7;
     --hmi-violet-grad: linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%);
     --hmi-violet-shadow: 5px 5px 12px #0d1218, -3px -3px 9px rgba(56, 189, 248, 0.16);
     --hmi-violet-soft: rgba(56, 189, 248, 0.18);
