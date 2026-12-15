@@ -150,9 +150,12 @@ fn validate_resolved_ipv4(v4: Ipv4Addr, allow_loopback: bool) -> Result<(), Extr
         ));
     }
     let is_cgnat = oct[0] == 100 && (oct[1] & 0xc0) == 64;
-    if v4.is_private() || is_cgnat {
+    let is_benchmark = oct[0] == 198 && (oct[1] & 0xfe) == 18;
+    let is_reserved_high = oct[0] >= 240;
+    if v4.is_private() || is_cgnat || is_benchmark || is_reserved_high {
         return Err(ExtractError::EndpointPolicy(
-            "acesso a faixa IP privada (RFC 1918 / CGNAT) bloqueado para endpoint VLM".to_string(),
+            "acesso a faixa IP privada/reservada (RFC 1918 / CGNAT / benchmark / reservada) bloqueado para endpoint VLM"
+                .to_string(),
         ));
     }
     Ok(())
@@ -162,9 +165,10 @@ fn validate_resolved_ipv4(v4: Ipv4Addr, allow_loopback: bool) -> Result<(), Extr
 ///
 /// Rejects:
 /// - Cloud metadata / link-local (`169.254.0.0/16`, `fe80::/10`)
-/// - RFC 1918 private (`10/8`, `172.16/12`, `192.168/16`) and CGNAT (`100.64/10`)
+/// - RFC 1918 private (`10/8`, `172.16/12`, `192.168/16`), CGNAT (`100.64/10`), benchmark (`198.18/15`), reserved (`240/4`)
 /// - Unspecified (`0.0.0.0`, `0.0.0.0/8`, `::`), multicast, broadcast
-/// - IPv6 ULA (`fc00::/7`) and IPv4-mapped IPv6 (`::ffff:0:0/96`)
+/// - IPv6 ULA (`fc00::/7`), site-local (`fec0::/10`), NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`),
+///   IPv4-compatible (`::/96`), and IPv4-mapped IPv6 (`::ffff:0:0/96`)
 /// - Loopback (`127.0.0.0/8`, `::1`) unless `allow_loopback` is explicitly `true`
 ///   (authorized only when the original endpoint host is literal `localhost`, `127.0.0.1`, or `::1`).
 pub fn validate_resolved_ip(ip: IpAddr, allow_loopback: bool) -> Result<(), ExtractError> {
@@ -186,12 +190,27 @@ pub fn validate_resolved_ip(ip: IpAddr, allow_loopback: bool) -> Result<(), Extr
                         .to_string(),
                 ));
             }
-            let seg0 = v6.segments()[0];
+            let seg = v6.segments();
+            let seg0 = seg[0];
             let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            let is_site_local = (seg0 & 0xffc0) == 0xfec0;
             let is_ula = (seg0 & 0xfe00) == 0xfc00;
-            if v6.is_unspecified() || v6.is_multicast() || is_link_local || is_ula {
+            let is_nat64 = seg[0] == 0x0064 && seg[1] == 0xff9b;
+            let is_6to4 = seg0 == 0x2002;
+            let is_ipv4_compat = seg[0..6] == [0, 0, 0, 0, 0, 0];
+            let is_doc = seg[0] == 0x2001 && seg[1] == 0x0db8;
+            if v6.is_unspecified()
+                || v6.is_multicast()
+                || is_link_local
+                || is_site_local
+                || is_ula
+                || is_nat64
+                || is_6to4
+                || is_ipv4_compat
+                || is_doc
+            {
                 return Err(ExtractError::EndpointPolicy(
-                    "endereço IPv6 reservado/link-local/privado bloqueado para endpoint VLM"
+                    "endereço IPv6 reservado/link-local/privado/tunelado bloqueado para endpoint VLM"
                         .to_string(),
                 ));
             }
@@ -381,8 +400,12 @@ pub fn sanitize_error_text(raw: &str, api_key: &str) -> String {
         if *prev_was_bearer {
             dst.push_str("[REDACTED]");
             *prev_was_bearer = false;
-        } else if low == "bearer" {
-            dst.push_str("Bearer");
+        } else if low == "bearer" || low == "bearer:" {
+            dst.push_str(if low.ends_with(':') {
+                "Bearer:"
+            } else {
+                "Bearer"
+            });
             *prev_was_bearer = true;
         } else if low.starts_with("sk-")
             || low.starts_with("aiza")
@@ -432,11 +455,11 @@ Return ONLY valid JSON conforming strictly to the `HmiModel` schema:
   "metadata": { "doc_number": "", "revision": "", "title": "", "primary_tag": "", "module_code": "", "project_name": "", "equipment_rating": "" },
   "equipment": [{ "tag": "P-101", "label": "FEED PUMP", "subtitle": "", "ref_doc": null, "kind": "centrifugal_pump|duplex_filter|vertical_vessel|horizontal_vessel|heat_exchanger|compressor|tank|generic", "is_primary": true, "motor_tag": null, "motor_power": null, "nozzles": ["N1","N2"], "zone_hint": "main_process|top_mid" }],
   "nav_packages": [{ "tag": "", "title": "", "subtitle": "", "extra_lines": [], "target_sheet": null, "show_nav_button": true, "zone_hint": "top_left|top_mid|main_process", "is_motor_panel": false, "is_psd": false, "status_chips": [] }],
-  "valves": [{ "tag": "XV-101", "kind": { "type": "manual_isolation|check_non_return|shutdown_actuated|motor_operated|control_modulating|pressure_safety_angle|solenoid_two_way|solenoid_three_way|rupture_disc", "fail_mode": "", "size": "", "setpoint": "", "burst_pressure": "" }, "line_ref": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "order": 1, "normal_state": null, "spec_break": null }],
-  "instruments": [{ "tag": "PI-101", "transmitter_tag": "PIT", "unit": "barg", "alarms": ["PAH","PAL"], "is_psd": false, "is_local_gauge": false, "detail_note": null, "linked_to": null, "attached_to": { "kind": "unassigned|main_suction|main_discharge|recycle_line|flare_line|aux_zone" }, "controls_valve": null }],
+  "valves": [{ "tag": "XV-101", "kind": { "type": "manual_isolation|check_non_return|shutdown_actuated|motor_operated|control_modulating|pressure_safety_angle|solenoid_two_way|solenoid_three_way|rupture_disc", "fail_mode": "", "size": "", "setpoint": "", "burst_pressure": "" }, "line_ref": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "order": 1, "normal_state": null, "spec_break": null, "safety": null }],
+  "instruments": [{ "tag": "PI-101", "transmitter_tag": "PIT", "unit": "barg", "alarms": ["PAH","PAL"], "alarm_limits": null, "is_psd": false, "safety": null, "is_local_gauge": false, "detail_note": null, "linked_to": null, "attached_to": { "kind": "unassigned|main_suction|main_discharge|recycle_line|flare_line|drain_line|equipment|valve|aux_zone", "zone": "top_left|top_mid|top_right|main_process|discharge_drains|bottom_left" }, "controls_valve": null }],
   "flow_elements": [{ "tag": "FE-101", "element_type": "FE|ORIFICE|VENTURI", "line_ref": "", "lane_hint": "main|recycle", "order": 1 }],
-  "connectors": [{ "direction": "inbound|outbound", "title": "", "line_number": "", "sheet_ref": "", "pipe_class": "main_process|aux_relief_lube|drain", "lane_hint": "main|recycle|flare|drain1|drain2|drain3" }],
-  "pipes": [{ "id": "p-1", "line_number": "", "service_code": "", "class": "main_process|aux_relief_lube|drain", "from": "", "to": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "spec_break": null }],
+  "connectors": [{ "direction": "inbound|outbound", "title": "", "line_number": "", "sheet_ref": "", "pipe_class": "main_process|aux_relief_lube|drain|utility|sample", "lane_hint": "main|recycle|flare|drain1|drain2|drain3" }],
+  "pipes": [{ "id": "p-1", "line_number": "", "service_code": "", "class": "main_process|aux_relief_lube|drain|utility|sample", "from": "", "to": "", "lane_hint": "main|recycle|flare|drain1|drain2|drain3", "spec_break": null }],
   "control_signals": [{ "from_tag": "FIC-101", "to_tag": "FV-101", "label": "CTRL", "is_psd": false }],
   "design_specs": [["KEY", "VALUE"]]
 }
@@ -518,13 +541,11 @@ async fn extract_single_tile(
     let mut attempt: u32 = 0;
 
     let resp = loop {
-        match client
-            .post(&cfg.endpoint_url)
-            .bearer_auth(&cfg.api_key)
-            .json(&payload)
-            .send()
-            .await
-        {
+        let mut req = client.post(&cfg.endpoint_url).json(&payload);
+        if !cfg.api_key.trim().is_empty() {
+            req = req.bearer_auth(&cfg.api_key);
+        }
+        match req.send().await {
             Ok(resp) if resp.status().is_success() => break resp,
             Ok(resp) => {
                 let status = resp.status();
@@ -533,8 +554,8 @@ async fn extract_single_tile(
                     .get(reqwest::header::RETRY_AFTER)
                     .and_then(|v| v.to_str().ok())
                     .and_then(|s| s.trim().parse::<u64>().ok());
-                // Do NOT embed raw response body (may echo credentials, headers, or confidential fragments)
-                let _body_len = resp.text().await.map(|b| b.len()).unwrap_or(0);
+                // Do NOT read unbounded error bodies or echo raw response content
+                drop(resp);
                 if is_retryable_status(status) && attempt < max_retries {
                     let delay = compute_retry_delay(attempt, cfg.initial_backoff_ms, retry_after);
                     tokio::time::sleep(delay).await;
@@ -565,15 +586,15 @@ async fn extract_single_tile(
         }
     };
 
-    let raw: serde_json::Value = resp.json().await.map_err(|e| {
+    const MAX_VLM_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+    let body_bytes = read_response_capped(resp, MAX_VLM_RESPONSE_BYTES, &cfg.api_key).await?;
+    let raw: serde_json::Value = serde_json::from_slice(&body_bytes).map_err(|e| {
         ExtractError::InvalidJson(sanitize_error_text(&e.to_string(), &cfg.api_key))
     })?;
-    let content = raw
-        .pointer("/choices/0/message/content")
-        .and_then(|v| v.as_str())
+    let content = extract_message_content(&raw)
         .ok_or_else(|| ExtractError::InvalidJson("Missing choices[0].message.content".into()))?;
 
-    let cleaned_json = strip_markdown_fences(content);
+    let cleaned_json = strip_markdown_fences(&content);
     if cleaned_json.is_empty() {
         return Err(ExtractError::InvalidJson(
             "Empty JSON content returned by VLM".into(),
@@ -590,15 +611,85 @@ async fn extract_single_tile(
     Ok((tile.kind, partial))
 }
 
+async fn read_response_capped(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+    api_key: &str,
+) -> Result<Vec<u8>, ExtractError> {
+    if let Some(len) = resp.content_length() {
+        if len as usize > max_bytes {
+            return Err(ExtractError::InvalidJson(format!(
+                "VLM response exceeds maximum allowed size ({max_bytes} bytes)"
+            )));
+        }
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| ExtractError::Http(sanitize_error_text(&e.to_string(), api_key)))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(ExtractError::InvalidJson(format!(
+                "VLM response exceeds maximum allowed size ({max_bytes} bytes)"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+fn extract_message_content(raw: &serde_json::Value) -> Option<String> {
+    let val = raw.pointer("/choices/0/message/content")?;
+    if let Some(s) = val.as_str() {
+        return Some(s.to_string());
+    }
+    if let Some(arr) = val.as_array() {
+        let mut combined = String::new();
+        for item in arr {
+            if let Some(txt) = item.get("text").and_then(|v| v.as_str()) {
+                if !combined.is_empty() {
+                    combined.push('\n');
+                }
+                combined.push_str(txt);
+            }
+        }
+        if !combined.is_empty() {
+            return Some(combined);
+        }
+    }
+    None
+}
+
 fn strip_markdown_fences(s: &str) -> &str {
     let t = s.trim();
-    if let Some(rest) = t.strip_prefix("```json") {
-        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
-    } else if let Some(rest) = t.strip_prefix("```") {
-        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
-    } else {
-        t
+    // Handle optional prose before/after a fenced markdown block (` ```json ` / ` ```JSON ` / ` ``` `)
+    if let Some(fence_start) = t.find("```") {
+        let after_ticks = &t[fence_start + 3..];
+        let after_lang = if let Some(nl) = after_ticks.find('\n') {
+            let lang = after_ticks[..nl].trim();
+            if lang.is_empty() || lang.eq_ignore_ascii_case("json") {
+                &after_ticks[nl + 1..]
+            } else {
+                after_ticks
+            }
+        } else {
+            after_ticks
+        };
+        if let Some(fence_end) = after_lang.rfind("```") {
+            return after_lang[..fence_end].trim();
+        }
+        return after_lang.trim();
     }
+    // Fallback: extract outermost JSON object when surrounded by brief explanatory prose
+    if !t.starts_with('{') {
+        if let (Some(start), Some(end)) = (t.find('{'), t.rfind('}')) {
+            if start < end {
+                return t[start..=end].trim();
+            }
+        }
+    }
+    t
 }
 
 fn extract_endpoint_policy_from_error(err: &dyn std::error::Error) -> Option<String> {
@@ -647,11 +738,16 @@ pub async fn extract_from_ingest_with_vlm(
     cfg: &VlmConfig,
     fallback_title: &str,
 ) -> Result<(HmiModel, ExtractionAudit), ExtractError> {
-    if cfg.api_key.trim().is_empty() || cfg.endpoint_url.trim().is_empty() {
+    if cfg.endpoint_url.trim().is_empty() {
         return Ok(extract_offline_from_ingest(ingest, fallback_title));
     }
 
     let allow_loopback = validate_vlm_endpoint_details(&cfg.endpoint_url)?;
+    // Remote endpoints require an API key; local loopback endpoints (e.g., Ollama on localhost)
+    // may operate legitimately without an Authorization bearer token.
+    if cfg.api_key.trim().is_empty() && !allow_loopback {
+        return Ok(extract_offline_from_ingest(ingest, fallback_title));
+    }
 
     if ingest.tiles.is_empty() {
         let (mut model, mut audit) = extract_offline_from_ingest(ingest, fallback_title);
@@ -881,8 +977,23 @@ pub fn reconcile_and_validate_models(
             if let Some(&idx) = eq_map.get(&eq.tag) {
                 audit.deduplicated_entities += 1;
                 let existing = &mut merged.equipment[idx];
+                if existing.label.is_empty() && !eq.label.is_empty() {
+                    existing.label = eq.label.clone();
+                }
                 if existing.subtitle.is_empty() && !eq.subtitle.is_empty() {
                     existing.subtitle = eq.subtitle.clone();
+                }
+                if existing.ref_doc.is_none() && eq.ref_doc.is_some() {
+                    existing.ref_doc = eq.ref_doc.clone();
+                }
+                if existing.motor_tag.is_none() && eq.motor_tag.is_some() {
+                    existing.motor_tag = eq.motor_tag.clone();
+                }
+                if existing.motor_power.is_none() && eq.motor_power.is_some() {
+                    existing.motor_power = eq.motor_power.clone();
+                }
+                if eq.is_primary {
+                    existing.is_primary = true;
                 }
                 if existing.kind != eq.kind {
                     let msg = format!(
@@ -928,6 +1039,25 @@ pub fn reconcile_and_validate_models(
             if let Some(&idx) = nav_map.get(&nav.tag) {
                 audit.deduplicated_entities += 1;
                 let existing = &mut merged.nav_packages[idx];
+                if existing.title.is_empty() && !nav.title.is_empty() {
+                    existing.title = nav.title.clone();
+                }
+                if existing.subtitle.is_empty() && !nav.subtitle.is_empty() {
+                    existing.subtitle = nav.subtitle.clone();
+                }
+                if existing.target_sheet.is_none() && nav.target_sheet.is_some() {
+                    existing.target_sheet = nav.target_sheet.clone();
+                }
+                for line in nav.extra_lines {
+                    if !existing.extra_lines.iter().any(|l| l == &line) {
+                        existing.extra_lines.push(line);
+                    }
+                }
+                for chip in nav.status_chips {
+                    if !existing.status_chips.iter().any(|c| c == &chip) {
+                        existing.status_chips.push(chip);
+                    }
+                }
                 if existing.is_psd != nav.is_psd {
                     let msg = format!(
                         "CONFLICT[{}]: nav_package.is_psd {} vs {} ({})",
@@ -959,8 +1089,99 @@ pub fn reconcile_and_validate_models(
             if let Some(&idx) = valve_map.get(&v.tag) {
                 audit.deduplicated_entities += 1;
                 let existing = &mut merged.valves[idx];
+                if existing.line_ref.is_empty() && !v.line_ref.is_empty() {
+                    existing.line_ref = v.line_ref.clone();
+                }
+                if existing.normal_state.is_none() && v.normal_state.is_some() {
+                    existing.normal_state = v.normal_state.clone();
+                }
                 if existing.spec_break.is_none() && v.spec_break.is_some() {
                     existing.spec_break = v.spec_break.clone();
+                }
+                if existing.safety.is_none() && v.safety.is_some() {
+                    existing.safety = v.safety.clone();
+                }
+                // Backfill missing sub-fields when both tiles agree on the valve variant
+                match (&mut existing.kind, &v.kind) {
+                    (
+                        crate::ir::ValveKind::ShutdownActuated {
+                            fail_mode: ef,
+                            size: es,
+                            solenoid_tag: esol,
+                        },
+                        crate::ir::ValveKind::ShutdownActuated {
+                            fail_mode: nf,
+                            size: ns,
+                            solenoid_tag: nsol,
+                        },
+                    ) => {
+                        if ef.is_empty() && !nf.is_empty() {
+                            *ef = nf.clone();
+                        }
+                        if es.is_empty() && !ns.is_empty() {
+                            *es = ns.clone();
+                        }
+                        if esol.is_none() && nsol.is_some() {
+                            *esol = nsol.clone();
+                        }
+                    }
+                    (
+                        crate::ir::ValveKind::ControlModulating {
+                            fail_mode: ef,
+                            size: es,
+                        },
+                        crate::ir::ValveKind::ControlModulating {
+                            fail_mode: nf,
+                            size: ns,
+                        },
+                    ) => {
+                        if ef.is_empty() && !nf.is_empty() {
+                            *ef = nf.clone();
+                        }
+                        if es.is_empty() && !ns.is_empty() {
+                            *es = ns.clone();
+                        }
+                    }
+                    (
+                        crate::ir::ValveKind::PressureSafetyAngle {
+                            setpoint: esp,
+                            setting: eset,
+                            note: enote,
+                        },
+                        crate::ir::ValveKind::PressureSafetyAngle {
+                            setpoint: nsp,
+                            setting: nset,
+                            note: nnote,
+                        },
+                    ) => {
+                        if esp.is_empty() && !nsp.is_empty() {
+                            *esp = nsp.clone();
+                        }
+                        if eset.is_none() && nset.is_some() {
+                            *eset = nset.clone();
+                        }
+                        if enote.is_none() && nnote.is_some() {
+                            *enote = nnote.clone();
+                        }
+                    }
+                    (
+                        crate::ir::ValveKind::RuptureDisc {
+                            burst_pressure: ebp,
+                            burst_setting: ebs,
+                        },
+                        crate::ir::ValveKind::RuptureDisc {
+                            burst_pressure: nbp,
+                            burst_setting: nbs,
+                        },
+                    ) => {
+                        if ebp.is_empty() && !nbp.is_empty() {
+                            *ebp = nbp.clone();
+                        }
+                        if ebs.is_none() && nbs.is_some() {
+                            *ebs = nbs.clone();
+                        }
+                    }
+                    _ => {}
                 }
                 if existing.kind != v.kind {
                     let msg = format!(
@@ -1001,6 +1222,28 @@ pub fn reconcile_and_validate_models(
             if let Some(&idx) = inst_map.get(&inst.tag) {
                 audit.deduplicated_entities += 1;
                 let existing = &mut merged.instruments[idx];
+
+                // Backfill missing metadata fields from overlapping tiles
+                if existing.transmitter_tag.is_none() && inst.transmitter_tag.is_some() {
+                    existing.transmitter_tag = inst.transmitter_tag.clone();
+                }
+                if existing.linked_to.is_none() && inst.linked_to.is_some() {
+                    existing.linked_to = inst.linked_to.clone();
+                }
+                if existing.detail_note.is_none() && inst.detail_note.is_some() {
+                    existing.detail_note = inst.detail_note.clone();
+                }
+                if existing.alarm_limits.is_none() && inst.alarm_limits.is_some() {
+                    existing.alarm_limits = inst.alarm_limits.clone();
+                }
+                if existing.safety.is_none() && inst.safety.is_some() {
+                    existing.safety = inst.safety.clone();
+                }
+                if matches!(existing.attached_to, crate::ir::AttachmentRef::Unassigned)
+                    && !matches!(inst.attached_to, crate::ir::AttachmentRef::Unassigned)
+                {
+                    existing.attached_to = inst.attached_to.clone();
+                }
 
                 // Unit: backfill if empty, record conflict if differing non-empty values
                 if existing.unit.is_empty() && !inst.unit.is_empty() {
@@ -1088,7 +1331,10 @@ pub fn reconcile_and_validate_models(
             }
             if let Some(&idx) = fe_map.get(&fe.tag) {
                 audit.deduplicated_entities += 1;
-                let existing = &merged.flow_elements[idx];
+                let existing = &mut merged.flow_elements[idx];
+                if existing.line_ref.is_empty() && !fe.line_ref.is_empty() {
+                    existing.line_ref = fe.line_ref.clone();
+                }
                 if existing.line_ref != fe.line_ref
                     && !existing.line_ref.is_empty()
                     && !fe.line_ref.is_empty()
@@ -1181,8 +1427,13 @@ pub fn reconcile_and_validate_models(
         for mut sig in part.control_signals {
             sig.from_tag = normalize_tag_canonical(&sig.from_tag);
             sig.to_tag = normalize_tag_canonical(&sig.to_tag);
+            if sig.from_tag.is_empty() || sig.to_tag.is_empty() {
+                continue;
+            }
             if sig_seen.insert((sig.from_tag.clone(), sig.to_tag.clone())) {
                 merged.control_signals.push(sig);
+            } else {
+                audit.deduplicated_entities += 1;
             }
         }
 
@@ -1204,7 +1455,13 @@ pub fn reconcile_and_validate_models(
         merged.metadata.module_code = hints.module_code.clone().unwrap_or_default();
     }
     if merged.metadata.title.is_empty() {
-        merged.metadata.title = fallback_title.trim().to_ascii_uppercase();
+        merged.metadata.title = hints
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_uppercase())
+            .unwrap_or_else(|| fallback_title.trim().to_uppercase());
     }
     if merged.metadata.equipment_rating.is_empty() {
         merged.metadata.equipment_rating = "ISA-101 / EXPERION PKS".to_string();

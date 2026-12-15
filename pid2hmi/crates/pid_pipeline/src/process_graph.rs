@@ -838,6 +838,7 @@ impl ProcessGraph {
             }
         }
 
+        let mut conn_alias_map: HashMap<String, String> = HashMap::new();
         for (idx, conn) in model.connectors.iter().enumerate() {
             let id = format!("CONN-{idx}-{}", conn.title);
             let subtype = match (conn.direction, conn.lane_hint) {
@@ -850,11 +851,48 @@ impl ProcessGraph {
             if existing_ids.insert(n.id.clone()) {
                 g.nodes.push(n);
             }
+            if !conn.title.trim().is_empty() {
+                conn_alias_map
+                    .entry(conn.title.trim().to_ascii_uppercase())
+                    .or_insert_with(|| id.clone());
+            }
+            match (conn.direction, conn.lane_hint) {
+                (ConnectorDirection::Inbound, LaneHint::Main) => {
+                    conn_alias_map
+                        .entry("IN-MAIN".to_string())
+                        .or_insert_with(|| id.clone());
+                }
+                (ConnectorDirection::Outbound, LaneHint::Main) => {
+                    conn_alias_map
+                        .entry("OUT-MAIN".to_string())
+                        .or_insert_with(|| id.clone());
+                }
+                (ConnectorDirection::Outbound, LaneHint::Flare) => {
+                    conn_alias_map
+                        .entry("OUT-FLARE".to_string())
+                        .or_insert_with(|| id.clone());
+                }
+                _ => {}
+            }
         }
+
+        let resolve_pipe_node = |raw: &str| -> Option<String> {
+            let clean = raw.split(':').next().unwrap_or(raw).trim();
+            if existing_ids.contains(clean) {
+                return Some(clean.to_string());
+            }
+            let up = clean.to_ascii_uppercase();
+            if let Some(mapped) = conn_alias_map.get(&up) {
+                return Some(mapped.clone());
+            }
+            None
+        };
 
         for p in &model.pipes {
             let domain = match (p.class, p.lane_hint) {
                 (_, LaneHint::Flare) => EdgeDomain::ReliefLine,
+                (PipeClass::Utility, _) => EdgeDomain::UtilityLine,
+                (PipeClass::Sample, _) => EdgeDomain::SampleLine,
                 (PipeClass::AuxReliefLube, _)
                     if p.service_code.eq_ignore_ascii_case("IA")
                         || p.line_number.to_ascii_uppercase().contains("AIR") =>
@@ -863,17 +901,24 @@ impl ProcessGraph {
                 }
                 _ => EdgeDomain::ProcessPipe,
             };
-            let from_clean = p.from.split(':').next().unwrap_or(&p.from).to_string();
-            let to_clean = p.to.split(':').next().unwrap_or(&p.to).to_string();
-            if existing_ids.contains(&from_clean) && existing_ids.contains(&to_clean) {
+            let (from_port, to_port) = match domain {
+                EdgeDomain::ReliefLine => ("relief_out", "relief_in"),
+                EdgeDomain::UtilityLine => ("utility_out", "utility_in"),
+                EdgeDomain::SampleLine => ("sample_out", "sample_in"),
+                EdgeDomain::ProcessPipe => ("process_out", "process_in"),
+                EdgeDomain::ControlSignal => ("signal_out", "signal_in"),
+            };
+            if let (Some(from_clean), Some(to_clean)) =
+                (resolve_pipe_node(&p.from), resolve_pipe_node(&p.to))
+            {
                 g.edges.push(GraphEdge {
                     id: p.id.clone(),
                     domain,
                     line_number: p.line_number.clone(),
                     from_node: from_clean,
-                    from_port: "process_out".to_string(),
+                    from_port: from_port.to_string(),
                     to_node: to_clean,
-                    to_port: "process_in".to_string(),
+                    to_port: to_port.to_string(),
                     label: None,
                     is_psd: false,
                     is_crossover: false,
@@ -1009,25 +1054,32 @@ impl ProcessGraph {
             {
                 continue;
             }
+            // Traverse relief network starting at e.to_node; handle both serial chains and
+            // parallel relief forks (e.g., dual PSVs/RDs fanning out from a common relief tee).
             let mut devices = Vec::new();
             let mut header_node = None;
-            let mut cur = e.to_node.as_str();
+            let mut visited_relief: HashSet<&str> = HashSet::new();
+            let mut queue: VecDeque<&str> = VecDeque::new();
+            queue.push_back(e.to_node.as_str());
             let mut guard = 0usize;
-            while guard < 12 {
+            while let Some(cur) = queue.pop_front() {
+                if guard >= 24 || !visited_relief.insert(cur) {
+                    continue;
+                }
                 guard += 1;
                 if let Some(cn) = nodes_by_id.get(cur) {
                     if cn.subtype == NodeSubtype::ReliefHeader {
-                        header_node = Some(cn.id.clone());
-                        break;
+                        if header_node.is_none() {
+                            header_node = Some(cn.id.clone());
+                        }
+                        continue;
                     }
                     devices.push(cn.id.clone());
-                    if let Some(next_e) = relief_out.get(cur).and_then(|v| v.first()) {
-                        cur = next_e.to_node.as_str();
-                    } else {
-                        break;
+                    if let Some(next_edges) = relief_out.get(cur) {
+                        for next_e in next_edges {
+                            queue.push_back(next_e.to_node.as_str());
+                        }
                     }
-                } else {
-                    break;
                 }
             }
             let inferred_anchor = e.anchor_edge.clone().or_else(|| {
@@ -1126,11 +1178,23 @@ impl ProcessGraph {
             }
         }
 
-        // 4. Identify sample-only nodes (e.g. ConductivityCell reached only via SampleLine)
+        // 4. Identify sample-only nodes (ConductivityCell or nodes connected exclusively by SampleLine)
+        let sample_incident: HashSet<&str> = self
+            .edges
+            .iter()
+            .filter(|e| e.domain == EdgeDomain::SampleLine)
+            .flat_map(|e| [e.from_node.as_str(), e.to_node.as_str()])
+            .collect();
         let sample_nodes: HashSet<&str> = self
             .nodes
             .iter()
-            .filter(|n| n.subtype == NodeSubtype::ConductivityCell)
+            .filter(|n| {
+                n.subtype == NodeSubtype::ConductivityCell
+                    || (!n.subtype.is_instrument()
+                        && sample_incident.contains(n.id.as_str())
+                        && !proc_in.contains_key(n.id.as_str())
+                        && !proc_out.contains_key(n.id.as_str()))
+            })
             .map(|n| n.id.as_str())
             .collect();
 
@@ -1250,7 +1314,8 @@ impl ProcessGraph {
                     node_train.insert(n.id.as_str(), t);
                 }
             }
-            // Propagate train assignment forward along non-crossover, non-bypass process edges
+            // Propagate train assignment forward (and backward for single-train upstream inlets/valves)
+            // along non-crossover, non-bypass process edges.
             let mut changed = true;
             while changed {
                 changed = false;
@@ -1265,9 +1330,36 @@ impl ProcessGraph {
                         if !node_train.contains_key(e.to_node.as_str())
                             && !crossover_nodes.contains(e.to_node.as_str())
                             && !bypass_nodes.contains(e.to_node.as_str())
+                            && !sample_nodes.contains(e.to_node.as_str())
                         {
                             node_train.insert(e.to_node.as_str(), t);
                             changed = true;
+                        }
+                    } else if let Some(&t) = node_train.get(e.to_node.as_str()) {
+                        let from_id = e.from_node.as_str();
+                        if !node_train.contains_key(from_id)
+                            && !crossover_nodes.contains(from_id)
+                            && !bypass_nodes.contains(from_id)
+                            && !sample_nodes.contains(from_id)
+                            && !common_sources.iter().any(|s| s == from_id)
+                            && !common_source_inlets.iter().any(|(i, _)| i == from_id)
+                        {
+                            // Only propagate upstream when all downstream targets of from_id share train `t`
+                            let downstream_trains: HashSet<usize> = proc_out
+                                .get(from_id)
+                                .map(|v| {
+                                    v.iter()
+                                        .filter(|pe| !pe.is_crossover && !pe.is_bypass)
+                                        .filter_map(|pe| {
+                                            node_train.get(pe.to_node.as_str()).copied()
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if downstream_trains.len() == 1 && downstream_trains.contains(&t) {
+                                node_train.insert(from_id, t);
+                                changed = true;
+                            }
                         }
                     }
                 }
@@ -1337,12 +1429,29 @@ impl ProcessGraph {
             }
         }
 
-        let train_count = node_train
-            .values()
-            .copied()
-            .max()
-            .map(|m| m + 1)
-            .unwrap_or(1);
+        // Normalize sparse or 1-based train indices (e.g., train_hint = 1, 2) to dense 0..N
+        // so we never create a phantom empty Train 0.
+        let mut distinct_trains: Vec<usize> = node_train.values().copied().collect();
+        distinct_trains.sort_unstable();
+        distinct_trains.dedup();
+        let train_remap: HashMap<usize, usize> = distinct_trains
+            .iter()
+            .enumerate()
+            .map(|(dense_idx, &orig_idx)| (orig_idx, dense_idx))
+            .collect();
+        if !train_remap.is_empty() && train_remap.iter().any(|(&orig, &dense)| orig != dense) {
+            for t in node_train.values_mut() {
+                if let Some(&dense) = train_remap.get(t) {
+                    *t = dense;
+                }
+            }
+        }
+
+        let train_count = if distinct_trains.is_empty() {
+            1
+        } else {
+            distinct_trains.len()
+        };
 
         // 6. For each train, extract topological backbone, outlet manifolds (1→N), bypass loops, sample loops, recycle branches, and instruments
         let mut trains = Vec::new();
@@ -1424,12 +1533,14 @@ impl ProcessGraph {
                 if outs.len() >= 2 {
                     // Distinguish recycle branch (explicit branch_out / recycle label going to an outlet or back upstream)
                     // vs symmetric 1→N outlet manifold
-                    let mut branch_chains: Vec<(&GraphEdge, Vec<String>, bool)> = Vec::new();
+                    let mut branch_chains: Vec<(&GraphEdge, Vec<String>, bool, Option<String>)> =
+                        Vec::new();
                     for oe in &outs {
                         let mut chain = Vec::new();
                         let mut cur = oe.to_node.as_str();
                         let mut is_recycle = oe.line_number.to_ascii_uppercase().contains("RECYC")
-                            || oe.line_number.to_ascii_uppercase().contains("MIN FLOW");
+                            || oe.line_number.to_ascii_uppercase().contains("MIN FLOW")
+                            || oe.is_return_path;
                         let mut guard = 0usize;
                         let mut returns_to = None;
                         while guard < 16 {
@@ -1487,16 +1598,16 @@ impl ProcessGraph {
                                 }))
                         {
                             // Wait: only treat as recycle if NOT all branches are symmetric outlets
-                            branch_chains.push((oe, chain, true));
+                            branch_chains.push((oe, chain, true, returns_to));
                         } else {
-                            branch_chains.push((oe, chain, false));
+                            branch_chains.push((oe, chain, false, None));
                         }
                     }
 
                     // If exactly 1 branch is flagged as recycle and the other continues main flow, extract RecycleBranch
-                    let recycle_count = branch_chains.iter().filter(|(_, _, r)| *r).count();
+                    let recycle_count = branch_chains.iter().filter(|(_, _, r, _)| *r).count();
                     if recycle_count == 1 && branch_chains.len() == 2 {
-                        for (_, chain, is_rec) in branch_chains {
+                        for (_, chain, is_rec, ret_target) in branch_chains {
                             if is_rec {
                                 for id in &chain {
                                     if let Some(n) = nodes_by_id.get(id.as_str()) {
@@ -1506,14 +1617,14 @@ impl ProcessGraph {
                                 recycle_branches.push(RecycleBranch {
                                     split_from: u.to_string(),
                                     nodes: chain,
-                                    return_to: None,
+                                    return_to: ret_target,
                                 });
                             }
                         }
                     } else {
                         // True 1→N outlet manifold!
                         has_any_manifold = true;
-                        for (_, chain, _) in branch_chains {
+                        for (_, chain, _, _) in branch_chains {
                             for id in &chain {
                                 if let Some(n) = nodes_by_id.get(id.as_str()) {
                                     manifold_node_set.insert(n.id.as_str());
@@ -1667,7 +1778,10 @@ impl ProcessGraph {
 
             let mut instruments = Vec::new();
             for n in self.nodes.iter().filter(|n| n.subtype.is_instrument()) {
-                let matches_hint = n.train_hint == Some(t_idx);
+                let mapped_hint = n
+                    .train_hint
+                    .map(|h| train_remap.get(&h).copied().unwrap_or(h));
+                let matches_hint = mapped_hint == Some(t_idx);
                 let matches_signal = n.train_hint.is_none()
                     && self.edges.iter().any(|e| {
                         e.domain == EdgeDomain::ControlSignal
@@ -1775,6 +1889,48 @@ impl ProcessGraph {
                 sample_branches,
                 instruments,
             });
+        }
+
+        // Ensure NO instrument in ProcessGraph is silently dropped (e.g., instruments attached to
+        // common_sources, crossover valves, relief devices, or unattached instruments).
+        if !trains.is_empty() {
+            let mut assigned_insts: HashSet<String> = trains
+                .iter()
+                .flat_map(|tr| tr.instruments.iter().cloned())
+                .collect();
+            for n in self.nodes.iter().filter(|n| n.subtype.is_instrument()) {
+                if assigned_insts.contains(&n.id) {
+                    continue;
+                }
+                // Try to infer a train from relief_branches or crossover connections; default to train 0.
+                let mut target_train = 0usize;
+                if let Some(sig) = self.edges.iter().find(|e| {
+                    e.domain == EdgeDomain::ControlSignal
+                        && (e.from_node == n.id || e.to_node == n.id)
+                }) {
+                    let peer = if sig.from_node == n.id {
+                        sig.to_node.as_str()
+                    } else {
+                        sig.from_node.as_str()
+                    };
+                    if let Some(rb) = relief_branches
+                        .iter()
+                        .find(|rb| rb.source_node == peer || rb.devices.iter().any(|d| d == peer))
+                    {
+                        if let Some(&t) = node_train.get(rb.source_node.as_str()) {
+                            if t < trains.len() {
+                                target_train = t;
+                            }
+                        }
+                    } else if let Some(&t) = node_train.get(peer) {
+                        if t < trains.len() {
+                            target_train = t;
+                        }
+                    }
+                }
+                trains[target_train].instruments.push(n.id.clone());
+                assigned_insts.insert(n.id.clone());
+            }
         }
 
         // 7. Build CrossoverLinks for every crossover valve or direct crossover edge

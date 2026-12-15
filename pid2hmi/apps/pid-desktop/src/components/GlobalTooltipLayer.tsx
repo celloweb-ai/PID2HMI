@@ -14,14 +14,24 @@ const MAX_TOOLTIP_WIDTH_PX = 320;
 
 function readTooltipText(el: HTMLElement): string | null {
   const nativeTitle = el.getAttribute("title");
-  if (nativeTitle && nativeTitle.trim().length > 0) {
+  if (nativeTitle !== null) {
     const trimmed = nativeTitle.trim();
-    el.setAttribute("data-tooltip", nativeTitle);
-    if (!el.hasAttribute("aria-label")) {
-      el.setAttribute("aria-label", trimmed);
+    if (trimmed.length > 0) {
+      el.setAttribute("data-tooltip", nativeTitle);
+      if (!el.hasAttribute("aria-label") || el.getAttribute("data-tooltip-aria") === "1") {
+        el.setAttribute("aria-label", trimmed);
+        el.setAttribute("data-tooltip-aria", "1");
+      }
+      el.removeAttribute("title");
+      return trimmed;
+    }
+    el.removeAttribute("data-tooltip");
+    if (el.getAttribute("data-tooltip-aria") === "1") {
+      el.removeAttribute("aria-label");
+      el.removeAttribute("data-tooltip-aria");
     }
     el.removeAttribute("title");
-    return trimmed;
+    return null;
   }
   const stored = el.getAttribute("data-tooltip");
   if (stored && stored.trim().length > 0) {
@@ -181,15 +191,31 @@ export function GlobalTooltipLayer() {
       for (const m of mutations) {
         if (m.type === "attributes" && m.attributeName === "title" && m.target instanceof HTMLElement) {
           const val = m.target.getAttribute("title");
-          if (val && val.trim().length > 0) {
+          if (val !== null) {
             const trimmed = val.trim();
-            m.target.setAttribute("data-tooltip", val);
-            if (!m.target.hasAttribute("aria-label")) {
-              m.target.setAttribute("aria-label", trimmed);
-            }
-            m.target.removeAttribute("title");
-            if (activeElRef.current === m.target) {
-              setTip(computePosition(m.target, trimmed));
+            if (trimmed.length > 0) {
+              m.target.setAttribute("data-tooltip", val);
+              if (
+                !m.target.hasAttribute("aria-label") ||
+                m.target.getAttribute("data-tooltip-aria") === "1"
+              ) {
+                m.target.setAttribute("aria-label", trimmed);
+                m.target.setAttribute("data-tooltip-aria", "1");
+              }
+              m.target.removeAttribute("title");
+              if (activeElRef.current === m.target) {
+                setTip(computePosition(m.target, trimmed));
+              }
+            } else {
+              m.target.removeAttribute("data-tooltip");
+              if (m.target.getAttribute("data-tooltip-aria") === "1") {
+                m.target.removeAttribute("aria-label");
+                m.target.removeAttribute("data-tooltip-aria");
+              }
+              m.target.removeAttribute("title");
+              if (activeElRef.current === m.target) {
+                hide();
+              }
             }
           }
         }

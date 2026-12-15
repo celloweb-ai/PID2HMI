@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type MutableRefObject } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
@@ -43,6 +43,7 @@ interface PreviewStepProps {
   sourcePreview: SourcePreviewPayload;
   selectedIndex: number | null;
   onSelectIndex: (idx: number | null) => void;
+  augmentedRevisionsRef: MutableRefObject<Set<number>>;
   acceptedOnly: boolean;
   onSetAcceptedOnly: (v: boolean) => void;
   onUpdateInstrument: (input: UpdateInstrumentInput) => Promise<void>;
@@ -76,6 +77,7 @@ export function PreviewStep({
   sourcePreview,
   selectedIndex,
   onSelectIndex,
+  augmentedRevisionsRef,
   acceptedOnly,
   onSetAcceptedOnly,
   onUpdateInstrument,
@@ -118,9 +120,12 @@ export function PreviewStep({
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const augmentedRevisionRef = useRef<number>(-1);
   const previewItemsRef = useRef(preview.items);
   previewItemsRef.current = preview.items;
+  const selectedIndexRef = useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
+  const sourceRevisionRef = useRef(snapshot.source_revision);
+  sourceRevisionRef.current = snapshot.source_revision;
 
   // Normalize viewMode when source document disappears
   useEffect(() => {
@@ -149,7 +154,7 @@ export function PreviewStep({
     }
   }, [snapshot.source_revision, sourcePreview.kind]);
 
-  // Non-passive wheel listener so preventDefault works cleanly without browser warnings
+  // Non-passive wheel listener so preventDefault works cleanly without browser warnings (AUD-H21)
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -160,7 +165,7 @@ export function PreviewStep({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [hasAnything]);
 
   // Fetch live 4K Honeywell Experion PKS SVG when Experion 4K or Side-by-Side mode is active
   useEffect(() => {
@@ -176,7 +181,7 @@ export function PreviewStep({
     setExperionError(null);
     const timer = setTimeout(() => {
       void api
-        .renderExperion4kPreview(false, acceptedOnly)
+        .renderExperion4kPreview(acceptedOnly)
         .then((dto) => {
           if (!cancelled) setExperionPreview(dto);
         })
@@ -223,7 +228,7 @@ export function PreviewStep({
   useEffect(() => {
     if (sourcePreview.kind !== "pdf_document") {
       setPdfDoc((prev) => {
-        if (prev) void prev.cleanup();
+        if (prev) void prev.loadingTask.destroy().catch(() => {});
         return null;
       });
       setPdfPageDims(null);
@@ -241,14 +246,21 @@ export function PreviewStep({
     loadingTask.promise
       .then((doc) => {
         if (cancelled) {
-          void doc.cleanup();
+          void doc.loadingTask.destroy().catch(() => {});
           return;
         }
         setPdfDoc((prev) => {
-          if (prev) void prev.cleanup();
+          if (prev) void prev.loadingTask.destroy().catch(() => {});
           return doc;
         });
-        setPdfPage(1);
+        const selIdx = selectedIndexRef.current;
+        const selItem =
+          selIdx !== null ? previewItemsRef.current.find((i) => i.index === selIdx) : null;
+        if (selItem?.page && selItem.page >= 1 && selItem.page <= doc.numPages) {
+          setPdfPage(selItem.page);
+        } else {
+          setPdfPage(1);
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -340,6 +352,8 @@ export function PreviewStep({
         if (item.page !== null) {
           return item.page === pdfPage;
         }
+        // Manual/unlocated tags without PDF source coordinates are reviewed in Step 2 & Experion 4K (AUD-H21)
+        return false;
       }
       return true;
     });
@@ -356,10 +370,14 @@ export function PreviewStep({
     async (
       docOverride?: pdfjsLib.PDFDocumentProxy | null,
       targetPages?: number[],
-      silentIfZero = false
+      silentIfZero = false,
+      shouldCancel?: () => boolean,
+      expectedRev?: number
     ) => {
       const activeDoc = docOverride ?? pdfDoc;
       if (!activeDoc || !isTauriRuntime()) return;
+      const rev = expectedRev ?? sourceRevisionRef.current;
+      const isCancelled = () => Boolean(shouldCancel?.()) || sourceRevisionRef.current !== rev;
       setOcrBusy(true);
       setOcrProgress(tr(lang, "Preparando tiles HD para OCR…", "Preparing HD tiles for OCR…"));
       try {
@@ -367,53 +385,81 @@ export function PreviewStep({
           targetPages && targetPages.length > 0
             ? targetPages
             : [Math.min(Math.max(1, pdfPage), activeDoc.numPages)];
-        const tiles = await renderPdfPagesToOcrTiles(activeDoc, pages, (done, total) => {
-          setOcrProgress(
-            tr(
-              lang,
-              `Renderizando recorte OCR ${done}/${total}…`,
-              `Rendering OCR tile ${done}/${total}…`
-            )
-          );
-        });
-        if (tiles.length === 0) return;
-        setOcrProgress(
-          tr(
-            lang,
-            `Reconhecendo texto em ${tiles.length} recortes…`,
-            `Recognizing text across ${tiles.length} tiles…`
-          )
+        let totalAdded = 0;
+        let totalWords = 0;
+        let lastSnapshot: AppSnapshot | null = null;
+        let lastEngine = "OCR";
+        let totalTags = snapshot.project.instruments.length;
+
+        // Envia tiles página a página para não estourar o limite IPC de 128 MiB e validar revisão (`AUD-C10`/`AUD-H24`)
+        await renderPdfPagesToOcrTiles(
+          activeDoc,
+          pages,
+          (done, total) => {
+            if (!isCancelled()) {
+              setOcrProgress(
+                tr(
+                  lang,
+                  `Renderizando recorte OCR ${done}/${total}…`,
+                  `Rendering OCR tile ${done}/${total}…`
+                )
+              );
+            }
+          },
+          isCancelled,
+          async (pageNo, pageTiles) => {
+            if (isCancelled()) return;
+            setOcrProgress(
+              tr(
+                lang,
+                `Reconhecendo texto na página ${pageNo} (${pageTiles.length} recortes)…`,
+                `Recognizing text on page ${pageNo} (${pageTiles.length} tiles)…`
+              )
+            );
+            const res = await api.ocrPdfTiles(pageTiles, rev);
+            if (isCancelled()) return;
+            totalAdded += res.added_tags;
+            totalWords += res.source_words;
+            totalTags = res.total_tags;
+            lastEngine = res.engine;
+            lastSnapshot = res.snapshot;
+            if (res.added_tags > 0) {
+              onSnapshotUpdated(res.snapshot);
+            }
+          }
         );
-        const res = await api.ocrPdfTiles(tiles);
-        if (res.added_tags > 0) {
-          onSnapshotUpdated(res.snapshot, {
+
+        if (isCancelled() || !lastSnapshot) return;
+        if (totalAdded > 0) {
+          onSnapshotUpdated(lastSnapshot, {
             kind: "success",
             text: tr(
               lang,
-              `OCR (${res.engine}): +${res.added_tags} tag(s) identificado(s) (${res.total_tags} no total).`,
-              `OCR (${res.engine}): +${res.added_tags} tag(s) detected (${res.total_tags} total).`
+              `OCR (${lastEngine}): +${totalAdded} tag(s) identificado(s) (${totalTags} no total).`,
+              `OCR (${lastEngine}): +${totalAdded} tag(s) detected (${totalTags} total).`
             ),
           });
         } else if (!silentIfZero) {
-          onSnapshotUpdated(res.snapshot, {
+          onSnapshotUpdated(lastSnapshot, {
             kind: "info",
             text: tr(
               lang,
-              `OCR (${res.engine}) concluído (${res.source_words} palavras lidas, nenhum novo tag adicional).`,
-              `OCR (${res.engine}) completed (${res.source_words} words read, no additional new tags).`
+              `OCR (${lastEngine}) concluído (${totalWords} palavras lidas, nenhum novo tag adicional).`,
+              `OCR (${lastEngine}) completed (${totalWords} words read, no additional new tags).`
             ),
           });
         }
       } catch (err) {
-        if (!silentIfZero) {
-          onNotify("error", String(err));
+        const msg = String(err);
+        if (!silentIfZero && !msg.includes("stale_source_revision")) {
+          onNotify("error", msg);
         }
       } finally {
         setOcrBusy(false);
         setOcrProgress(null);
       }
     },
-    [pdfDoc, pdfPage, lang, onSnapshotUpdated, onNotify]
+    [pdfDoc, pdfPage, lang, snapshot.project.instruments.length, onSnapshotUpdated, onNotify]
   );
 
   // Keep latest callbacks/metadata in a ref so calling onSnapshotUpdated after Stage 1 (PDF.js)
@@ -424,6 +470,7 @@ export function PreviewStep({
     pdfDiag,
     lang,
     onSnapshotUpdated,
+    onNotify,
     runTiledOcr,
   });
   autoAugmentCtxRef.current = {
@@ -432,6 +479,7 @@ export function PreviewStep({
     pdfDiag,
     lang,
     onSnapshotUpdated,
+    onNotify,
     runTiledOcr,
   };
 
@@ -439,26 +487,39 @@ export function PreviewStep({
   // 1) PDF.js text + annotation layer (catches Form XObjects, CID/ToUnicode, indirect /Annots)
   // 2) Automatic offline tiled OCR on Windows 10/11 when outlined SHX / scanned / sparse tags detected
   useEffect(() => {
+    const rev = snapshot.source_revision;
     if (
       sourcePreview.kind !== "pdf_document" ||
       !pdfDoc ||
       !isTauriRuntime() ||
-      augmentedRevisionRef.current === snapshot.source_revision
+      augmentedRevisionsRef.current.has(rev)
     ) {
       return;
     }
-    augmentedRevisionRef.current = snapshot.source_revision;
+    augmentedRevisionsRef.current.add(rev);
     let cancelled = false;
+    const isStale = () => cancelled || sourceRevisionRef.current !== rev;
 
     void (async () => {
       let totalTagsAfterVector = autoAugmentCtxRef.current.snapshot.project.instruments.length;
       try {
-        const pages = await extractPdfJsPages(pdfDoc);
-        if (cancelled) return;
-        const wordCount = pages.reduce((acc, p) => acc + p.words.length, 0);
+        const extracted = await extractPdfJsPages(pdfDoc, 30, isStale);
+        if (isStale()) return;
+        if (extracted.truncatedPages > 0) {
+          const { lang: curLang, onNotify: emitNotice } = autoAugmentCtxRef.current;
+          emitNotice(
+            "info",
+            tr(
+              curLang,
+              `PDF com ${extracted.totalPages} páginas: extração automática limitada às primeiras ${extracted.pages.length} páginas.`,
+              `PDF has ${extracted.totalPages} pages: automatic extraction limited to the first ${extracted.pages.length} pages.`
+            )
+          );
+        }
+        const wordCount = extracted.pages.reduce((acc, p) => acc + p.words.length, 0);
         if (wordCount > 0) {
-          const res = await api.augmentPdfFromWords(pages, "PDF.js");
-          if (cancelled) return;
+          const res = await api.augmentPdfFromWords(extracted.pages, "PDF.js", rev);
+          if (isStale()) return;
           totalTagsAfterVector = res.total_tags;
           if (res.added_tags > 0) {
             const { lang: curLang, onSnapshotUpdated: emitSnapshot } = autoAugmentCtxRef.current;
@@ -476,7 +537,7 @@ export function PreviewStep({
         // Proceed to OCR evaluation even if PDF.js extraction fails
       }
 
-      if (cancelled) return;
+      if (isStale()) return;
       const {
         snapshot: curSnapshot,
         hasPdfDiagWarning: curHasWarn,
@@ -495,14 +556,14 @@ export function PreviewStep({
           uniquePages.length > 0
             ? uniquePages
             : Array.from({ length: Math.min(2, pdfDoc.numPages) }, (_, i) => i + 1);
-        await runOcr(pdfDoc, targetPages, true);
+        await runOcr(pdfDoc, targetPages, true, isStale, rev);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [sourcePreview.kind, pdfDoc, snapshot.source_revision]);
+  }, [sourcePreview.kind, pdfDoc, snapshot.source_revision, augmentedRevisionsRef]);
 
   const selected =
     selectedIndex !== null ? snapshot.project.instruments[selectedIndex] ?? null : null;
@@ -615,7 +676,9 @@ export function PreviewStep({
       : sourcePreview.kind === "cad_vector"
         ? {
             icon: FileCode2,
-            label: `CAD · ${sourcePreview.file_name} (${sourcePreview.entity_count} ${tr(lang, "entidades", "entities")})`,
+            label: `CAD · ${sourcePreview.file_name} (${sourcePreview.entity_count} ${tr(lang, "entidades", "entities")}${
+              sourcePreview.truncated ? tr(lang, " · prévia simplificada", " · simplified preview") : ""
+            })`,
           }
         : sourcePreview.kind === "raster_image"
           ? {
@@ -1717,7 +1780,7 @@ export function PreviewStep({
                   transformOrigin: "center center",
                   aspectRatio: "16 / 9",
                 }}
-                className="relative h-full max-h-[92%] w-full max-w-[94%] shadow-2xl"
+                className="relative max-h-[92%] w-full max-w-[94%] shadow-2xl"
               >
                 <div className="relative flex h-full w-full items-center justify-center rounded bg-[#C0C0C0]">
                   {experionLoading ? (
@@ -1759,7 +1822,7 @@ export function PreviewStep({
                                 fontFamily="ui-monospace, monospace"
                                 fill="#0369a1"
                               >
-                                PI ({ov.pi_vision_x},{ov.pi_vision_y})
+                                PI ({Math.round(ov.pi_vision_x)},{Math.round(ov.pi_vision_y)})
                               </text>
                             </g>
                           ))}

@@ -66,14 +66,20 @@ pub struct QaGateReport {
     pub violations: Vec<QaGateViolation>,
 }
 
-/// Extracts the leading alphabetic tag prefix (e.g. `"MOV-C1"` -> `"MOV"`, `"PUMP #01"` -> `"PUMP"`, `"TANK (A)"` -> `"TANK"`).
+/// Extracts the leading alphabetic tag prefix (e.g. `"MOV-C1"` -> `"MOV"`, `"01A-P-101"` -> `"P"`, `"PUMP #01"` -> `"PUMP"`, `"TANK (A)"` -> `"TANK"`).
 fn extract_tag_prefix(tag: &str) -> String {
     let trimmed = tag.trim().to_ascii_uppercase();
-    // Handle optional numeric unit prefix like `10-MOV-C1` or `23-PI-001`
+    // Handle optional numeric or alphanumeric unit prefix like `10-MOV-C1`, `23-PI-001`, `01A-P-101`
     let after_unit = if let Some(pos) = trimmed.find('-') {
         let head = &trimmed[..pos];
-        if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) {
-            &trimmed[pos + 1..]
+        let tail = &trimmed[pos + 1..];
+        let head_is_unit = !head.is_empty()
+            && head.len() <= 5
+            && head.chars().any(|c| c.is_ascii_digit())
+            && head.chars().all(|c| c.is_ascii_alphanumeric())
+            && tail.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+        if head_is_unit {
+            tail
         } else {
             trimmed.as_str()
         }
@@ -87,13 +93,19 @@ fn extract_tag_prefix(tag: &str) -> String {
 }
 
 /// Extracts the suffix token immediately following the prefix and first separator (`-`, space, or `(`).
-/// E.g. `"MOV-C1"` -> `"C1"`, `"V-K1B"` -> `"K1B"`, `"TANK (A)"` -> `"A"`.
+/// E.g. `"MOV-C1"` -> `"C1"`, `"01A-V-K1B"` -> `"K1B"`, `"TANK (A)"` -> `"A"`.
 fn extract_tag_class_suffix(tag: &str) -> String {
     let trimmed = tag.trim().to_ascii_uppercase();
     let after_unit = if let Some(pos) = trimmed.find('-') {
         let head = &trimmed[..pos];
-        if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) {
-            &trimmed[pos + 1..]
+        let tail = &trimmed[pos + 1..];
+        let head_is_unit = !head.is_empty()
+            && head.len() <= 5
+            && head.chars().any(|c| c.is_ascii_digit())
+            && head.chars().all(|c| c.is_ascii_alphanumeric())
+            && tail.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+        if head_is_unit {
+            tail
         } else {
             trimmed.as_str()
         }
@@ -975,10 +987,52 @@ impl ExportValidationReport {
     }
 }
 
-const PI_VISION_SCALE: f64 = 0.8;
+use crate::design_constants::{
+    CANVAS_H, CANVAS_W, PI_VISION_SCALE, PNG_4K_HEIGHT, PNG_4K_WIDTH, PNG_PIVISION_HEIGHT,
+    PNG_PIVISION_WIDTH, SAFETY_BADGE_ESD_HEX, SAFETY_BADGE_FGS_HEX, SAFETY_BADGE_PSD_HEX,
+};
+
 const SCALE_TOLERANCE_PX: f64 = 0.1 + 1e-6;
 const SVG_MANIFEST_TOLERANCE_PX: f64 = 0.11;
-const BAKED_ALARM_COLORS: [&str; 3] = ["#EE3124", "#FF0000", "#00FF00"];
+const BAKED_ALARM_COLORS: [&str; 10] = [
+    "#EE3124",
+    "#FF0000",
+    "#F00",
+    "#00FF00",
+    "#0F0",
+    "#FFFF00",
+    "#FF0",
+    "RGB(255,0,0)",
+    "RGB(0,255,0)",
+    "RGB(238,49,36)",
+];
+
+/// Checks whether a forbidden live alarm colour appears inside any SVG style attribute
+/// (`fill`, `stroke`, `stop-color`, `style`) — ignoring text node content.
+fn svg_contains_baked_alarm_color(svg: &str, color_upper: &str) -> bool {
+    let mut rest = svg;
+    while let Some(open) = rest.find('<') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('>') else { break };
+        let tag_body = &after[..close];
+        if !tag_body.starts_with('/') && !tag_body.starts_with('!') && !tag_body.starts_with('?') {
+            for attr in ["fill", "stroke", "stop-color", "style"] {
+                if let Some(val) = xml_attr(tag_body, attr) {
+                    let norm: String = val
+                        .chars()
+                        .filter(|c| !c.is_whitespace())
+                        .collect::<String>()
+                        .to_ascii_uppercase();
+                    if norm == color_upper || (attr == "style" && norm.contains(color_upper)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    false
+}
 
 fn xml_unescape(s: &str) -> String {
     s.replace("&lt;", "<")
@@ -1083,12 +1137,12 @@ pub fn validate_export_pre_write(
         })
     };
 
-    // 0. Topology QA Gate (only meaningful when a typed process graph exists).
+    // 0. Topology QA Gate (when typed process graph exists) OR Flat-Model Parity & Collision Gate.
     let mut topo_violations = Vec::new();
     if let Some(pg) = &model.process_graph {
         topo_violations = validate_pre_render(pg, plan, audit).violations;
     } else {
-        // Legacy models: residual overlaps are still blocking.
+        // Flat/legacy models: residual overlaps, inventory parity, and duplicate tags are blocking.
         for ov in &audit.residual_overlaps {
             push(
                 QaGateViolationKind::GeometricCollision,
@@ -1099,38 +1153,165 @@ pub fn validate_export_pre_write(
                 ),
             );
         }
+
+        // Inventory parity for flat models (no silent omissions of instruments/valves/equipment/FE).
+        let placed_insts: HashSet<String> = plan
+            .instruments
+            .iter()
+            .map(|i| crate::ir::normalize_tag_canonical(&i.node.tag))
+            .collect();
+        for inst in &model.instruments {
+            let norm = crate::ir::normalize_tag_canonical(&inst.tag);
+            if !norm.is_empty() && !placed_insts.contains(&norm) {
+                push(
+                    QaGateViolationKind::InventoryParityMismatch,
+                    inst.tag.clone(),
+                    format!(
+                        "Instrument '{}' in model was omitted from LayoutPlan",
+                        inst.tag
+                    ),
+                );
+            }
+        }
+        let placed_valves: HashSet<String> = plan
+            .valves
+            .iter()
+            .map(|v| crate::ir::normalize_tag_canonical(&v.node.tag))
+            .collect();
+        for v in &model.valves {
+            let norm = crate::ir::normalize_tag_canonical(&v.tag);
+            if !norm.is_empty() && !placed_valves.contains(&norm) {
+                push(
+                    QaGateViolationKind::InventoryParityMismatch,
+                    v.tag.clone(),
+                    format!("Valve '{}' in model was omitted from LayoutPlan", v.tag),
+                );
+            }
+        }
+        let placed_eq: HashSet<String> = plan
+            .equipment
+            .iter()
+            .map(|e| crate::ir::normalize_tag_canonical(&e.node.tag))
+            .collect();
+        for eq in &model.equipment {
+            let norm = crate::ir::normalize_tag_canonical(&eq.tag);
+            if !norm.is_empty() && !placed_eq.contains(&norm) {
+                push(
+                    QaGateViolationKind::InventoryParityMismatch,
+                    eq.tag.clone(),
+                    format!(
+                        "Equipment '{}' in model was omitted from LayoutPlan",
+                        eq.tag
+                    ),
+                );
+            }
+        }
+        let placed_fe: HashSet<String> = plan
+            .flow_elements
+            .iter()
+            .map(|f| crate::ir::normalize_tag_canonical(&f.node.tag))
+            .collect();
+        for fe in &model.flow_elements {
+            let norm = crate::ir::normalize_tag_canonical(&fe.tag);
+            if !norm.is_empty() && !placed_fe.contains(&norm) {
+                push(
+                    QaGateViolationKind::InventoryParityMismatch,
+                    fe.tag.clone(),
+                    format!(
+                        "FlowElement '{}' in model was omitted from LayoutPlan",
+                        fe.tag
+                    ),
+                );
+            }
+        }
+
+        // Duplicate canonical tag check on flat models
+        let mut seen_tags: HashSet<String> = HashSet::new();
+        for tag in plan
+            .instruments
+            .iter()
+            .map(|i| i.node.tag.as_str())
+            .chain(plan.valves.iter().map(|v| v.node.tag.as_str()))
+            .chain(plan.equipment.iter().map(|e| e.node.tag.as_str()))
+            .chain(plan.flow_elements.iter().map(|f| f.node.tag.as_str()))
+        {
+            let norm = crate::ir::normalize_tag_canonical(tag);
+            if !norm.is_empty() && !seen_tags.insert(norm) {
+                push(
+                    QaGateViolationKind::DuplicateTagOrSheetRef,
+                    tag.to_string(),
+                    format!("Duplicate component tag '{tag}' placed in LayoutPlan"),
+                );
+            }
+        }
     }
 
     let manifest = &rendered.overlay_manifest;
     let svg = &rendered.svg;
 
     // 1. Canvas & PI Vision geometry contract.
-    if manifest.canvas_width != 3840
-        || manifest.canvas_height != 2160
-        || manifest.pi_vision_width != 3072
-        || manifest.pi_vision_height != 1806
+    if manifest.canvas_width != PNG_4K_WIDTH
+        || manifest.canvas_height != PNG_4K_HEIGHT
+        || manifest.pi_vision_width != PNG_PIVISION_WIDTH
+        || manifest.pi_vision_height != PNG_PIVISION_HEIGHT
         || (manifest.pi_vision_scale - PI_VISION_SCALE).abs() > 1e-9
     {
         push(
             QaGateViolationKind::ExportIntegrity,
             "manifest".into(),
             format!(
-                "Manifest geometry {}x{} -> {}x{} @ {} differs from 3840x2160 -> 3072x1806 @ 0.8",
+                "Manifest geometry {}x{} -> {}x{} @ {} differs from {}x{} -> {}x{} @ {}",
                 manifest.canvas_width,
                 manifest.canvas_height,
                 manifest.pi_vision_width,
                 manifest.pi_vision_height,
-                manifest.pi_vision_scale
+                manifest.pi_vision_scale,
+                PNG_4K_WIDTH,
+                PNG_4K_HEIGHT,
+                PNG_PIVISION_WIDTH,
+                PNG_PIVISION_HEIGHT,
+                PI_VISION_SCALE
             ),
         );
+    }
+    // Check canvas bounds for placed connectors, equipment, valves, and instruments
+    for (kind_lbl, tag, r) in plan
+        .instruments
+        .iter()
+        .map(|i| ("instrument", i.node.tag.as_str(), i.rect))
+        .chain(
+            plan.equipment
+                .iter()
+                .map(|e| ("equipment", e.node.tag.as_str(), e.body_rect)),
+        )
+        .chain(
+            plan.connectors
+                .iter()
+                .map(|c| ("connector", c.node.title.as_str(), c.rect)),
+        )
+    {
+        if r.min_x() < -1.0
+            || r.min_y() < -1.0
+            || r.max_x() > CANVAS_W + 1.0
+            || r.max_y() > CANVAS_H + 1.0
+        {
+            push(
+                QaGateViolationKind::ExportIntegrity,
+                tag.to_string(),
+                format!(
+                    "Placed {kind_lbl} '{tag}' ({:.1},{:.1},{:.1}x{:.1}) extends outside the {PNG_4K_WIDTH}x{PNG_4K_HEIGHT} canvas",
+                    r.x, r.y, r.w, r.h
+                ),
+            );
+        }
     }
     for ob in &manifest.overlays {
         if ob.x < 0.0
             || ob.y < 0.0
             || ob.width <= 0.0
             || ob.height <= 0.0
-            || ob.x + ob.width > 3840.0
-            || ob.y + ob.height > 2160.0
+            || ob.x + ob.width > CANVAS_W
+            || ob.y + ob.height > CANVAS_H
         {
             push(
                 QaGateViolationKind::ExportIntegrity,
@@ -1247,10 +1428,9 @@ pub fn validate_export_pre_write(
         }
     }
 
-    // 4. Zero live alarm colours in the static background.
-    let svg_upper = svg.to_ascii_uppercase();
+    // 4. Zero live alarm colours in the static background (attribute-scoped scan avoids text false positives).
     for color in BAKED_ALARM_COLORS {
-        if svg_upper.contains(color) {
+        if svg_contains_baked_alarm_color(svg, color) {
             push(
                 QaGateViolationKind::BakedAlarmColor,
                 color.into(),
@@ -1277,16 +1457,13 @@ pub fn validate_export_pre_write(
             .count();
     let rendered_by_attr = svg.matches("data-safety-badge=").count();
     let rendered_by_fill = svg
-        .matches(&format!(
-            "fill=\"{}\"",
-            crate::design_constants::SAFETY_BADGE_PSD_HEX
-        ))
+        .matches(&format!("fill=\"{SAFETY_BADGE_PSD_HEX}\""))
         .count()
         + svg
-            .matches(&format!(
-                "fill=\"{}\"",
-                crate::design_constants::SAFETY_BADGE_ESD_HEX
-            ))
+            .matches(&format!("fill=\"{SAFETY_BADGE_ESD_HEX}\""))
+            .count()
+        + svg
+            .matches(&format!("fill=\"{SAFETY_BADGE_FGS_HEX}\""))
             .count();
     let rendered_badges = rendered_by_attr.max(rendered_by_fill);
     if rendered_badges > confirmed_badges {
@@ -1310,8 +1487,61 @@ pub fn validate_export_pre_write(
             );
         }
     }
+    for inst in &plan.instruments {
+        if inst.node.is_psd && !inst.node.effective_safety().is_confirmed_shutdown() {
+            push(
+                QaGateViolationKind::UnconfirmedSafetyBadge,
+                inst.node.tag.clone(),
+                format!(
+                    "Instrument '{}' flagged is_psd without confirmed safety classification",
+                    inst.node.tag
+                ),
+            );
+        }
+    }
 
     blocking.extend(topo_violations);
+
+    // Non-blocking, user-visible metrology & engineering warnings (never hidden).
+    for inst in &plan.instruments {
+        let u = inst.node.unit.trim();
+        let (_, pref, _) = crate::ir::extract_isa_parts(&inst.node.tag);
+        let is_diff = pref.starts_with("PD") || pref.starts_with("DP");
+        if u.eq_ignore_ascii_case("bar") && !is_diff {
+            warnings.push(format!(
+                "Metrology warning on '{}': unit 'bar' is ambiguous for non-differential pressure (specify 'barg' or 'bara')",
+                inst.node.tag
+            ));
+        }
+        if let Some(lim) = &inst.node.alarm_limits {
+            let lu = lim.unit.trim();
+            if !lu.is_empty() && !u.is_empty() && !u.eq_ignore_ascii_case(lu) {
+                warnings.push(format!(
+                    "Metrology warning on '{}': instrument unit '{}' differs from alarm_limits unit '{}'",
+                    inst.node.tag, u, lu
+                ));
+            }
+        }
+    }
+    for v in &plan.valves {
+        match &v.node.kind {
+            crate::ir::ValveKind::PressureSafetyAngle {
+                setting: Some(s), ..
+            }
+            | crate::ir::ValveKind::RuptureDisc {
+                burst_setting: Some(s),
+                ..
+            } => {
+                if let Some(raw) = s.legacy_raw.as_deref().filter(|r| !r.trim().is_empty()) {
+                    warnings.push(format!(
+                        "Metrology warning on '{}': pressure setting '{}' could not be parsed into numeric value + unit",
+                        v.node.tag, raw
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
 
     // Non-blocking, user-visible warnings (unknown/pending facts are surfaced, never hidden).
     if model.topology_confidence != TopologyConfidence::Confirmed {

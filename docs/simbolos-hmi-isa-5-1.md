@@ -6,13 +6,13 @@ O dicionário em formato legível por máquina está em [`simbolos_hmi_isa51.yam
 
 ## Como usar no PID2HMI
 
-| Uso | Crate |
+| Uso | Crate / Módulo |
 |---|---|
-| Dicionário de famílias e letras ISA | `pid-symbols`, `pid-isa` |
-| Ação em falha (FC, FO, FL) como atributo do modelo | `pid-model` |
-| Hierarquia de linhas (processo, utilidade, sinal) | `pid-graph` e exportadores |
-| Tipos e prioridades de alarme | `hmi-core` (bindings) |
-| Símbolos de destino por família | `hmi-export-*` |
+| Tabelas de letras e validação ISA-5.1 | `pid-isa` |
+| Ação em falha (`FailMode`: FC, FO, FL) e classificação de segurança | `pid_pipeline` (`ir.rs`) |
+| Hierarquia de linhas (processo, utilidade, sinal) e grafo topológico | `pid_pipeline` (`process_graph.rs`, `stage3_layout.rs`, `stage3_topology_layout.rs`) |
+| Limites de alarme e regras HMI / ASM Silver | `pid-tags`, `pid_pipeline` |
+| Símbolos vetoriais 4K (Experion PKS / AVEVA PI Vision) | `pid_pipeline` (`stage5_svg.rs`) |
 
 **Limitação importante:** estes símbolos são de **telas de HMI**, não de blocos de P&ID em DXF. O documento ajuda a definir a biblioteca de destino, mas não informa os nomes dos blocos no DXF de engenharia. Esses nomes vêm do DXF real ou da legenda do projeto.
 

@@ -5,9 +5,10 @@
 //! the exact `OverlayManifest` (`*_overlay_map.json`) of all empty PI Vision value/status boxes.
 
 use crate::design_constants::{
-    CARD_HEADER_ESD_HEX, CARD_HEADER_FGS_HEX, CARD_HEADER_NORMAL_HEX, CARD_HEADER_PSD_HEX,
-    SAFETY_BADGE_ESD_HEX, SAFETY_BADGE_PSD_HEX, SIGNAL_STROKE_ESD_HEX, SIGNAL_STROKE_FGS_HEX,
-    SIGNAL_STROKE_NORMAL_HEX, SIGNAL_STROKE_PSD_HEX,
+    ASM_SILVER_HEX, CARD_HEADER_ESD_HEX, CARD_HEADER_FGS_HEX, CARD_HEADER_NORMAL_HEX,
+    CARD_HEADER_PSD_HEX, PI_VISION_SCALE, PNG_PIVISION_HEIGHT, PNG_PIVISION_WIDTH,
+    SAFETY_BADGE_ESD_HEX, SAFETY_BADGE_FGS_HEX, SAFETY_BADGE_PSD_HEX, SIGNAL_STROKE_ESD_HEX,
+    SIGNAL_STROKE_FGS_HEX, SIGNAL_STROKE_NORMAL_HEX, SIGNAL_STROKE_PSD_HEX,
 };
 use crate::ir::{
     AttachmentRef, ConnectorDirection, EquipmentKind, PipeClass, SafetyClassification,
@@ -242,10 +243,10 @@ fn write_safety_badge(
     safety: &SafetyClassification,
 ) {
     let is_esd = safety.is_confirmed_esd();
-    let fill = if is_esd {
-        SAFETY_BADGE_ESD_HEX
-    } else {
-        SAFETY_BADGE_PSD_HEX
+    let fill = match safety.signal_safety_kind() {
+        SignalSafetyKind::Esd => SAFETY_BADGE_ESD_HEX,
+        SignalSafetyKind::Fgs => SAFETY_BADGE_FGS_HEX,
+        _ => SAFETY_BADGE_PSD_HEX,
     };
     let stroke_attr = if is_esd {
         r##" stroke="#C6CCD1" stroke-width="1""##
@@ -295,6 +296,19 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     let mut svg = String::with_capacity(64 * 1024);
     let mut overlays: Vec<OverlayBox> = Vec::new();
     let mut used_ids: HashSet<String> = HashSet::new();
+    for reserved in [
+        "hdr-grad",
+        "metal-v",
+        "metal-h",
+        "motor-v",
+        "nav-btn",
+        "panel-btn",
+    ]
+    .into_iter()
+    .chain(REQUIRED_LAYERS.iter().copied())
+    {
+        used_ids.insert(reserved.to_string());
+    }
 
     let push_overlay = |list: &mut Vec<OverlayBox>,
                         tag: &str,
@@ -307,8 +321,16 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                         alarms: &[String],
                         alarm_limits: Option<StructuredAlarmLimits>,
                         safety: SafetyClassification| {
-        let s = 3072.0 / 3840.0; // 0.8 exact uniform scale
+        let s = PI_VISION_SCALE;
         let is_psd = safety.is_confirmed_shutdown();
+        let resolved_alarms = if alarms.is_empty() {
+            alarm_limits
+                .as_ref()
+                .map(|al| al.to_isa_codes(tag))
+                .unwrap_or_default()
+        } else {
+            alarms.to_vec()
+        };
         list.push(OverlayBox {
             tag: tag.to_string(),
             kind,
@@ -321,7 +343,7 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
             pi_vision_width: round1(w * s),
             pi_vision_height: round1(h * s),
             unit: unit.to_string(),
-            alarms: alarms.to_vec(),
+            alarms: resolved_alarms,
             alarm_limits,
             is_psd,
             safety,
@@ -331,9 +353,10 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     writeln!(
         svg,
         r##"<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" preserveAspectRatio="xMidYMid meet">"##,
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" preserveAspectRatio="xMidYMid meet" font-family="{font}">"##,
         w = CANVAS_W as u32,
-        h = CANVAS_H as u32
+        h = CANVAS_H as u32,
+        font = FONT_STACK,
     )
     .ok();
 
@@ -383,10 +406,11 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     writeln!(
         svg,
         r##"  <g id="layer-bg">
-    <rect x="0" y="0" width="{w}" height="{h}" fill="#C0C0C0"/>
+    <rect x="0" y="0" width="{w}" height="{h}" fill="{bg}"/>
   </g>"##,
         w = CANVAS_W as u32,
-        h = CANVAS_H as u32
+        h = CANVAS_H as u32,
+        bg = ASM_SILVER_HEX,
     )
     .ok();
 
@@ -506,12 +530,24 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
     }
     // Non-connecting orthogonal crossing hops (visual bridge over vertical line so lack of connection is unambiguous)
     for &(hx, hy) in &plan.line_hops {
+        let inside_zone = plan.zones.iter().any(|z| {
+            hx >= z.rect.min_x()
+                && hx <= z.rect.max_x()
+                && hy >= z.rect.min_y() + 34.0
+                && hy <= z.rect.max_y()
+        });
+        let mask_fill = if inside_zone {
+            "#B8BCC0"
+        } else {
+            ASM_SILVER_HEX
+        };
         writeln!(
             svg,
-            r##"    <rect x="{mx:.1}" y="{my:.1}" width="18" height="12" fill="#C0C0C0" stroke="none"/>
+            r##"    <rect x="{mx:.1}" y="{my:.1}" width="18" height="12" fill="{mf}" stroke="none"/>
     <path d="M {x1:.1},{hy:.1} A 9,9 0 0 1 {x2:.1},{hy:.1}" fill="none" stroke="#2A3036" stroke-width="6.5" stroke-linecap="round"/>"##,
             mx = hx - 9.0,
             my = hy - 6.0,
+            mf = mask_fill,
             x1 = hx - 9.0,
             x2 = hx + 9.0,
             hy = hy,
@@ -1285,6 +1321,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                 }
             }
             ValveKind::CheckNonReturn => {
+                if v.is_vertical {
+                    writeln!(svg, r##"      <g transform="rotate(90 {cx:.1} {cy:.1})">"##).ok();
+                }
                 writeln!(
                     svg,
                     r##"      <polygon points="{x1:.1},{y1:.1} {x2:.1},{cy:.1} {x1:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8" stroke-linejoin="miter"/>
@@ -1297,6 +1336,9 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     cy = cy,
                 )
                 .ok();
+                if v.is_vertical {
+                    writeln!(svg, "      </g>").ok();
+                }
             }
             ValveKind::MotorOperated { fail_mode, size } => {
                 let fm_trim = fail_mode.trim();
@@ -1308,17 +1350,29 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     (false, false) => String::new(),
                 };
                 // ISA Motor-Operated Valve (MOV): bowtie body + circular 'M' actuator + fail mode once above
+                if v.is_vertical {
+                    writeln!(svg, r##"      <g transform="rotate(90 {cx:.1} {cy:.1})">"##).ok();
+                }
                 writeln!(
                     svg,
                     r##"      <polygon points="{x1:.1},{y1:.1} {cx:.1},{cy:.1} {x1:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{ay2:.1}" stroke="#252B31" stroke-width="3"/>
-      <circle cx="{cx:.1}" cy="{acy:.1}" r="17" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="16" font-weight="700" fill="#252B31">M</text>"##,
+      <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
                     x1 = cx - 24.0,
                     x2 = cx + 24.0,
                     y1 = cy - 16.0,
                     y2 = cy + 16.0,
+                    cx = cx,
+                    cy = cy,
+                )
+                .ok();
+                if v.is_vertical {
+                    writeln!(svg, "      </g>").ok();
+                }
+                writeln!(
+                    svg,
+                    r##"      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{ay2:.1}" stroke="#252B31" stroke-width="3"/>
+      <circle cx="{cx:.1}" cy="{acy:.1}" r="17" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
+      <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="16" font-weight="700" fill="#252B31">M</text>"##,
                     cx = cx,
                     cy = cy,
                     ay2 = cy - 31.0,
@@ -1374,17 +1428,29 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     (false, false) => String::new(),
                 };
                 // ISA 2-Way Solenoid Valve: bowtie body + rectangular 'S' solenoid actuator
+                if v.is_vertical {
+                    writeln!(svg, r##"      <g transform="rotate(90 {cx:.1} {cy:.1})">"##).ok();
+                }
                 writeln!(
                     svg,
                     r##"      <polygon points="{x1:.1},{y1:.1} {cx:.1},{cy:.1} {x1:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{ay2:.1}" stroke="#252B31" stroke-width="3"/>
-      <rect x="{ax:.1}" y="{ay:.1}" width="44" height="32" rx="2" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="16" font-weight="700" fill="#252B31">S</text>"##,
+      <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
                     x1 = cx - 24.0,
                     x2 = cx + 24.0,
                     y1 = cy - 16.0,
                     y2 = cy + 16.0,
+                    cx = cx,
+                    cy = cy,
+                )
+                .ok();
+                if v.is_vertical {
+                    writeln!(svg, "      </g>").ok();
+                }
+                writeln!(
+                    svg,
+                    r##"      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{ay2:.1}" stroke="#252B31" stroke-width="3"/>
+      <rect x="{ax:.1}" y="{ay:.1}" width="44" height="32" rx="2" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
+      <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="16" font-weight="700" fill="#252B31">S</text>"##,
                     cx = cx,
                     cy = cy,
                     ax = cx - 22.0,
@@ -1456,16 +1522,28 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     };
                     (String::new(), meta)
                 };
+                if v.is_vertical {
+                    writeln!(svg, r##"      <g transform="rotate(90 {cx:.1} {cy:.1})">"##).ok();
+                }
                 writeln!(
                     svg,
                     r##"      <polygon points="{x1:.1},{y1:.1} {cx:.1},{cy:.1} {x1:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{ay2:.1}" stroke="#252B31" stroke-width="3"/>
-      <rect x="{ax:.1}" y="{ay:.1}" width="44" height="32" rx="2" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
+      <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
                     x1 = cx - 24.0,
                     x2 = cx + 24.0,
                     y1 = cy - 16.0,
                     y2 = cy + 16.0,
+                    cx = cx,
+                    cy = cy,
+                )
+                .ok();
+                if v.is_vertical {
+                    writeln!(svg, "      </g>").ok();
+                }
+                writeln!(
+                    svg,
+                    r##"      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{ay2:.1}" stroke="#252B31" stroke-width="3"/>
+      <rect x="{ax:.1}" y="{ay:.1}" width="44" height="32" rx="2" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
                     cx = cx,
                     cy = cy,
                     ax = cx - 22.0,
@@ -1547,16 +1625,28 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     };
                     (String::new(), meta)
                 };
+                if v.is_vertical {
+                    writeln!(svg, r##"      <g transform="rotate(90 {cx:.1} {cy:.1})">"##).ok();
+                }
                 writeln!(
                     svg,
                     r##"      <polygon points="{x1:.1},{y1:.1} {cx:.1},{cy:.1} {x1:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{dy:.1}" stroke="#252B31" stroke-width="3"/>
-      <path d="M {dx1:.1},{dy:.1} A 24,24 0 0 1 {dx2:.1},{dy:.1} Z" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
+      <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
                     x1 = cx - 24.0,
                     x2 = cx + 24.0,
                     y1 = cy - 16.0,
                     y2 = cy + 16.0,
+                    cx = cx,
+                    cy = cy,
+                )
+                .ok();
+                if v.is_vertical {
+                    writeln!(svg, "      </g>").ok();
+                }
+                writeln!(
+                    svg,
+                    r##"      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{dy:.1}" stroke="#252B31" stroke-width="3"/>
+      <path d="M {dx1:.1},{dy:.1} A 24,24 0 0 1 {dx2:.1},{dy:.1} Z" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>"##,
                     cx = cx,
                     cy = cy,
                     dx1 = cx - 24.0,
@@ -1667,14 +1757,14 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     (false, false) => String::new(),
                 };
                 // 3-way valve body (left/right horizontal cones + bottom 3rd port cone) + solenoid actuator 'S'
+                if v.is_vertical {
+                    writeln!(svg, r##"      <g transform="rotate(90 {cx:.1} {cy:.1})">"##).ok();
+                }
                 writeln!(
                     svg,
                     r##"      <polygon points="{x1:.1},{y1:.1} {cx:.1},{cy:.1} {x1:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
       <polygon points="{x2:.1},{y1:.1} {cx:.1},{cy:.1} {x2:.1},{y2:.1}" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <polygon points="{bx1:.1},{by2:.1} {cx:.1},{cy:.1} {bx2:.1},{by2:.1}" fill="#B8C0C8" stroke="#252B31" stroke-width="2.5"/>
-      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{ay2:.1}" stroke="#252B31" stroke-width="3"/>
-      <rect x="{ax:.1}" y="{ay:.1}" width="44" height="32" rx="2" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
-      <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="16" font-weight="700" fill="#252B31">S</text>"##,
+      <polygon points="{bx1:.1},{by2:.1} {cx:.1},{cy:.1} {bx2:.1},{by2:.1}" fill="#B8C0C8" stroke="#252B31" stroke-width="2.5"/>"##,
                     x1 = cx - 24.0,
                     x2 = cx + 24.0,
                     y1 = cy - 16.0,
@@ -1682,6 +1772,18 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
                     bx1 = cx - 13.0,
                     bx2 = cx + 13.0,
                     by2 = cy + 20.0,
+                    cx = cx,
+                    cy = cy,
+                )
+                .ok();
+                if v.is_vertical {
+                    writeln!(svg, "      </g>").ok();
+                }
+                writeln!(
+                    svg,
+                    r##"      <line x1="{cx:.1}" y1="{cy:.1}" x2="{cx:.1}" y2="{ay2:.1}" stroke="#252B31" stroke-width="3"/>
+      <rect x="{ax:.1}" y="{ay:.1}" width="44" height="32" rx="2" fill="#D6DADF" stroke="#252B31" stroke-width="2.8"/>
+      <text x="{cx:.1}" y="{ft:.1}" text-anchor="middle" font-family="{font}" font-size="16" font-weight="700" fill="#252B31">S</text>"##,
                     cx = cx,
                     cy = cy,
                     ax = cx - 22.0,
@@ -2359,16 +2461,21 @@ pub fn render_experion_4k_svg(plan: &LayoutPlan) -> Result<SvgRenderOutput, SvgE
 
     validate_svg_xml(&svg)?;
 
+    let clean_manifest_title = crate::ir::clean_pid_display_title(&m.title);
     let overlay_manifest = OverlayManifest {
         doc_number: m.doc_number.clone(),
         revision: m.revision.clone(),
-        title: m.title.clone(),
+        title: if clean_manifest_title.is_empty() {
+            m.title.clone()
+        } else {
+            clean_manifest_title
+        },
         primary_tag: m.primary_tag.clone(),
         canvas_width: CANVAS_W as u32,
         canvas_height: CANVAS_H as u32,
-        pi_vision_width: 3072,
-        pi_vision_height: 1806,
-        pi_vision_scale: 3072.0 / 3840.0,
+        pi_vision_width: PNG_PIVISION_WIDTH,
+        pi_vision_height: PNG_PIVISION_HEIGHT,
+        pi_vision_scale: PI_VISION_SCALE,
         topology_confidence: plan.model.topology_confidence,
         topology_verification: plan.model.topology_verification.clone(),
         overlays,

@@ -1,7 +1,9 @@
 //! Modelo de dados da base de tags, limites de alarme e trilha de auditoria.
 
 use crate::error::{Result, TagDbError};
-use crate::validation::{canonical_tag_key, validate_tag_record, ValidationConfig};
+use crate::validation::{
+    canonical_tag_key, validate_alarm_consistency, validate_tag_record, ValidationConfig,
+};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -510,10 +512,16 @@ impl TagDatabase {
 
     /// Mescla um registro importado preservando campos não vazios já existentes quando a nova
     /// entrada traz células vazias ou colunas não mapeadas (`ImportMode::Merge`, IMP-08).
-    pub fn merge_validated(&mut self, mut record: TagRecord, incoming_has_status: bool) -> bool {
+    ///
+    /// Revalida a consistência dos limites de alarme (`LL < L < H < HH`) sobre o registro
+    /// mesclado antes de gravá-lo, impedindo que um merge parcial corrompa a ordenação.
+    pub fn merge_validated(
+        &mut self,
+        mut record: TagRecord,
+        incoming_has_status: bool,
+    ) -> Result<bool> {
         let key = canonical_tag_key(&record.tag);
-        self.register_extra_columns(record.extra_columns.keys().cloned());
-        if let Some(existing) = self.records.get_mut(&key) {
+        if let Some(existing) = self.records.get(&key) {
             if record.description.trim().is_empty() && !existing.description.trim().is_empty() {
                 record.description = existing.description.clone();
             }
@@ -534,6 +542,7 @@ impl TagDatabase {
             if record.alarms.hh.is_none() {
                 record.alarms.hh = existing.alarms.hh.clone();
             }
+            validate_alarm_consistency(&record.alarms)?;
             if !incoming_has_status {
                 record.status = existing.status.clone();
             }
@@ -544,11 +553,14 @@ impl TagDatabase {
                 }
             }
             record.extra_columns = merged_extras;
-            *existing = record;
-            false
-        } else {
+            self.register_extra_columns(record.extra_columns.keys().cloned());
             self.records.insert(key, record);
-            true
+            Ok(false)
+        } else {
+            validate_alarm_consistency(&record.alarms)?;
+            self.register_extra_columns(record.extra_columns.keys().cloned());
+            self.records.insert(key, record);
+            Ok(true)
         }
     }
 

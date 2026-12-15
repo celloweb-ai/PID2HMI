@@ -73,7 +73,12 @@ impl QualityReport {
         for (index, inst) in project.instruments.iter().enumerate() {
             match inst.decision {
                 domain::ReviewDecision::Accepted => report.accepted += 1,
-                domain::ReviewDecision::Rejected => report.rejected += 1,
+                domain::ReviewDecision::Rejected => {
+                    report.rejected += 1;
+                    // Tags rejeitadas pelo engenheiro estão fora do escopo de exportação e
+                    // não devem gerar órfãs nem conflitos de unidade falsos (`AUD-M03`).
+                    continue;
+                }
                 domain::ReviewDecision::Pending => report.pending += 1,
             }
 
@@ -273,12 +278,9 @@ mod tests {
         assert_eq!(report.rejected, 1);
         assert_eq!(report.pending, 1);
         assert_eq!(report.mapped, 1);
-        assert_eq!(report.orphans.len(), 2);
-        assert_eq!(report.orphans_missing_in_registry, 1);
-        assert!(report
-            .orphans
-            .iter()
-            .any(|o| o.tag == "LIT-301" && o.missing_in_registry));
+        assert_eq!(report.orphans.len(), 1);
+        assert_eq!(report.orphans_missing_in_registry, 0);
+        assert!(!report.orphans.iter().any(|o| o.tag == "LIT-301"));
         assert!(report
             .orphans
             .iter()

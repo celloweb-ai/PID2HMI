@@ -54,13 +54,25 @@ jobs:
 
           $sha = (git rev-parse HEAD).Trim()
           $conf = Get-Content -Raw "pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
-          if ("v$($conf.version)" -ne $tag) {
-            throw "A tag '$tag' não corresponde à versão v$($conf.version) de tauri.conf.json. Faça o bump de versão antes de criar a tag."
+          $pkg = Get-Content -Raw "pid2hmi/apps/pid-desktop/package.json" | ConvertFrom-Json
+          $tauriCargo = (Select-String -Path "pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $wsCargo = (Select-String -Path "pid2hmi/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+
+          $versions = @{
+            "tauri.conf.json" = $conf.version
+            "package.json" = $pkg.version
+            "src-tauri/Cargo.toml" = $tauriCargo
+            "pid2hmi/Cargo.toml" = $wsCargo
+          }
+          foreach ($entry in $versions.GetEnumerator()) {
+            if ("v$($entry.Value)" -ne $tag) {
+              throw "A tag '$tag' não corresponde à versão v$($entry.Value) de $($entry.Key). Sincronize todos os 4 manifests antes de criar a tag."
+            }
           }
 
           Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
           Add-Content -Path $env:GITHUB_OUTPUT -Value "sha=$sha"
-          Write-Host "OK — tag $tag, commit $sha, versão $($conf.version)"
+          Write-Host "OK — tag $tag, commit $sha, versão $($conf.version) validada nos 4 manifests"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -74,7 +86,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: pid2hmi/apps/pid-desktop/src-tauri
+          workspaces: |
+            pid2hmi
+            pid2hmi/apps/pid-desktop/src-tauri
 
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
@@ -94,7 +108,14 @@ jobs:
           npm ci
           npm run build
 
-      - name: Formatação, testes e Clippy (Windows MSVC)
+      - name: Formatação, testes e Clippy — Workspace Principal (Windows MSVC)
+        working-directory: pid2hmi
+        run: |
+          cargo fmt --all -- --check
+          cargo test --locked --workspace --all-targets
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Formatação, testes e Clippy — Desktop Tauri (Windows MSVC)
         working-directory: pid2hmi/apps/pid-desktop/src-tauri
         run: |
           cargo fmt --all -- --check
@@ -211,17 +232,38 @@ jobs:
           Copy-Item -LiteralPath "../../../LICENSE" -Destination (Join-Path $stagingDir "LICENSE.txt")
 
           @(
+            "PID2HMI — Avisos de Licenças de Terceiros (Third-Party Notices)"
+            "==============================================================="
+            ""
+            "1. acadrust (leitura DXF/DWG): MPL-2.0 (Mozilla Public License 2.0)."
+            "   Código-fonte upstream: https://crates.io/crates/acadrust"
+            ""
+            "2. Biblioteca de símbolos ISA-101 / referência visual: CC BY 4.0."
+            "   Atribuição detalhada disponível na aba Qualidade -> Símbolos e na janela Sobre."
+            ""
+            "3. Fontes DejaVu (DejaVu Sans / DejaVu Sans Bold embarcadas para SVG/raster):"
+            "   Bitstream Vera License / Arev Fonts License (http://dejavu-fonts.github.io/License.html)."
+            ""
+            "4. Projeto PID2HMI: Licença MIT (consulte LICENSE.txt)."
+          ) | Set-Content -LiteralPath (Join-Path $stagingDir "THIRD-PARTY-NOTICES.txt") -Encoding UTF8
+
+          @(
             "PID2HMI v$version — Versão Portátil (Windows x64)"
             "================================================"
             ""
             "Como usar:"
-            "  1. Extraia toda esta pasta para qualquer diretório."
+            "  1. Extraia toda esta pasta para qualquer diretório (ex.: Desktop, Documentos ou pendrive)."
             "  2. Execute PID2HMI.exe (não requer instalação nem privilégios de administrador)."
+            ""
+            "Recursos incluídos no executável único:"
+            "  - Interface Tauri v2 + motor 100% Rust (ISA-5.1 / ISA-101)."
+            "  - Prévia visual real para DXF/DWG, PDF multi-página (offline) e imagens."
+            "  - Catálogo embutido de 50+ unidades de engenharia (bar != bara != barg; mm/s != mm/s pk) e exportação exclusiva para AVEVA PI Vision (SVG 4K, PNG/JPG 4K & 3072x1806 e pacote ZIP com QA Gate bloqueante)."
             ""
             "Requisitos:"
             "  - Windows 10 / 11 (64 bits) com Microsoft Edge WebView2 Runtime (nativo no Windows)."
             ""
-            "Licença: MIT (consulte LICENSE.txt)."
+            "Licença: MIT (consulte LICENSE.txt e THIRD-PARTY-NOTICES.txt)."
           ) | Set-Content -LiteralPath (Join-Path $stagingDir "README-PORTABLE.txt") -Encoding UTF8
 
           $portableZip = Join-Path $out "${portableFolderName}.zip"

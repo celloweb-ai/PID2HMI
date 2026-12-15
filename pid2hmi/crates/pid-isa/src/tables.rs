@@ -1,8 +1,7 @@
 //! Tabelas de letras da ISA-5.1 (Tabela 4.1).
 //!
 //! Conteudo conferido contra a tabela de identificacao reproduzida em material do ISA
-//! (capitulo de documentacao de instrumentacao) e em resumos da edicao 2009. Nao foi
-//! conferido contra o texto completo da norma, e nao foi compilado nem testado.
+//! (capitulo de documentacao de instrumentacao) e em resumos da edicao 2009.
 //!
 //! A norma tem cinco colunas: variavel medida (1a letra), modificador de variavel,
 //! funcao passiva, funcao ativa e modificador de funcao. Aqui:

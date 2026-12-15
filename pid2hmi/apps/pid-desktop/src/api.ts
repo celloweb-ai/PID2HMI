@@ -33,7 +33,7 @@ export function isTauriRuntime(): boolean {
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauriRuntime()) {
     throw new Error(
-      "Modo prévia no navegador: execute o aplicativo desktop via Tauri (`npm run tauri dev`) para acesso nativo a arquivos e motor Rust."
+      "Browser preview mode: run the desktop application via Tauri (`npm run tauri dev`) for native file access and the Rust engine. / Modo prévia no navegador: execute o app desktop via Tauri."
     );
   }
   return invoke<T>(cmd, args);
@@ -80,20 +80,22 @@ export const api = {
   pickAndLoadUnits: () => call<AppSnapshot | null>("pick_and_load_units"),
   exportProject: (target: ExportTarget, acceptedOnly: boolean) =>
     call<string | null>("export_project", { target, acceptedOnly }),
-  renderExperion4kPreview: (useGoldenDemo = false, acceptedOnly = true) =>
-    call<ExperionPreviewDto>("render_experion_4k_preview", { useGoldenDemo, acceptedOnly }),
+  renderExperion4kPreview: (acceptedOnly = true) =>
+    call<ExperionPreviewDto>("render_experion_4k_preview", { useGoldenDemo: false, acceptedOnly }),
   loadSampleProcessDemo: () => call<AppSnapshot>("load_sample_process_demo"),
-  exportExperionPipelineZip: (
-    acceptedOnly: boolean,
-    vlmConfig: VlmConfigInput | null,
+  runVlmExtractionOnSource: (
+    vlmConfig: VlmConfigInput,
     vlmConsentAcknowledged: boolean,
     pdfiumDir: string | null
   ) =>
-    call<string | null>("export_experion_pipeline_zip", {
-      acceptedOnly,
+    call<SmartImportResult>("run_vlm_extraction_on_source", {
       vlmConfig,
       vlmConsentAcknowledged,
       pdfiumDir,
+    }),
+  exportExperionPipelineZip: (acceptedOnly: boolean) =>
+    call<string | null>("export_experion_pipeline_zip", {
+      acceptedOnly,
     }),
   pickAndImportXlsxSmart: (forceManualMapping = false) =>
     call<SmartImportResult | null>("pick_and_import_xlsx_smart", { forceManualMapping }),
@@ -112,9 +114,20 @@ export const api = {
   enrichProjectFromDb: () => call<AppSnapshot>("enrich_project_from_db"),
   generateScreenFromTags: (tags: string[]) =>
     call<AppSnapshot>("generate_screen_from_tags", { tags }),
-  augmentPdfFromWords: (pages: ExternalPdfPageInput[], sourceLabel = "PDF.js") =>
-    call<PdfAugmentResult>("augment_pdf_from_words", { pages, sourceLabel }),
-  ocrPdfTiles: (tiles: PdfOcrTileInput[]) =>
-    call<PdfAugmentResult>("ocr_pdf_tiles", { tiles }),
+  augmentPdfFromWords: (
+    pages: ExternalPdfPageInput[],
+    sourceLabel = "PDF.js",
+    expectedSourceRevision?: number
+  ) =>
+    call<PdfAugmentResult>("augment_pdf_from_words", {
+      pages,
+      sourceLabel,
+      expectedSourceRevision: expectedSourceRevision ?? null,
+    }),
+  ocrPdfTiles: (tiles: PdfOcrTileInput[], expectedSourceRevision?: number) =>
+    call<PdfAugmentResult>("ocr_pdf_tiles", {
+      tiles,
+      expectedSourceRevision: expectedSourceRevision ?? null,
+    }),
   forceExitApp: () => call<void>("force_exit_app"),
 };

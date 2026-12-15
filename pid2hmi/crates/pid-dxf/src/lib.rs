@@ -1,13 +1,13 @@
-//! Leitura de arquivos DXF para P&ID.
+//! Leitura de arquivos DXF e DWG para P&ID via `acadrust`.
 
 pub mod acadrust_adapter;
-pub mod block_resolver;
 pub mod drawing;
 pub mod entity;
 pub mod error;
-pub mod parser;
 
-pub use acadrust_adapter::{is_binary_dxf_bytes, is_dwg_bytes, parse_cad_bytes, parse_cad_file};
+pub use acadrust_adapter::{
+    is_binary_dxf_bytes, is_dwg_bytes, parse_cad_bytes, parse_cad_file, strip_mtext_formatting,
+};
 pub use drawing::Drawing;
 pub use entity::DxfEntity;
 pub use error::DxfError;

@@ -177,7 +177,6 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
     let mut placed_node_ids: HashSet<String> = HashSet::new();
 
     // 2. Place Common Upstream Sources (e.g. Feed Tank feeding parallel trains) and any upstream inlets feeding them
-    let mut common_source_right_x = train_zone_x;
     for (idx, src_id) in analysis.common_sources.iter().enumerate() {
         let Some(node) = nodes_by_id.get(src_id.as_str()) else {
             continue;
@@ -227,6 +226,11 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
             .clamp(160.0, 260.0);
         let text_rect = Rect::new(cx - tw * 0.5, body_rect.max_y() + 10.0, tw, 46.0);
         let eq_kind = subtype_to_equipment_kind(node.subtype);
+        let motor_rect = node
+            .motor_tag
+            .as_ref()
+            .filter(|m| !m.trim().is_empty())
+            .map(|_| Rect::new(body_rect.max_x() + 18.0, cy - 32.0, 96.0, 64.0));
         equipment.push(PlacedEquipment {
             node: EquipmentNode {
                 tag: node.tag.clone(),
@@ -245,7 +249,7 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                 zone_hint: ZoneHint::TopLeft,
             },
             body_rect,
-            motor_rect: None,
+            motor_rect,
             text_rect,
             suction_x: body_rect.min_x(),
             discharge_x: body_rect.max_x(),
@@ -263,7 +267,6 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         node_relief_port.insert(node.id.clone(), (cx, body_rect.min_y()));
         node_rect_map.insert(node.id.clone(), body_rect);
         placed_node_ids.insert(node.id.clone());
-        common_source_right_x = common_source_right_x.max(body_rect.max_x() + 26.0);
     }
 
     // 2b. Place Common Source Upstream Inlets (e.g. MAIN WATER SUPPLY feeding TANK 01 from top of feed column)
@@ -398,7 +401,6 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
     // Pre-compute normalized column slots across all trains so corresponding stages
     // (e.g. Suction MOV, Pump, Check, Discharge MOV, Flow Meter, AOV, 3-Way SOV) align cleanly.
     let mut node_train_idx: HashMap<String, usize> = HashMap::new();
-    let mut node_backbone_slot: HashMap<String, usize> = HashMap::new();
 
     for (t_idx, train) in analysis.trains.iter().enumerate() {
         let spine_y = train_y_lines[t_idx];
@@ -524,7 +526,6 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
             } else {
                 train_backbone_start_x + (acc_w / total_w) * span_x
             };
-            node_backbone_slot.insert(id.clone(), slot_idx);
             let Some(n) = nodes_by_id.get(id.as_str()) else {
                 continue;
             };
@@ -582,7 +583,6 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
     }
 
     // 6. Place Parallel Bypass Loops (`K → HX → K` parallel to `AOV`, or manual valve bypass around a control valve station)
-    let mut bypass_vertical_risers: HashMap<String, (f64, f64, f64)> = HashMap::new(); // key -> (x_split, x_rejoin, y_bypass)
     let mut bypass_span_by_node: HashMap<String, (f64, f64, f64)> = HashMap::new(); // bypass_node_id -> (xs, xr, y_bypass)
     let mut vertical_bypass_valves: HashSet<String> = HashSet::new();
     for (t_idx, train) in analysis.trains.iter().enumerate() {
@@ -643,8 +643,6 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
             } else {
                 y_bypass_compact
             };
-            let key = format!("{}:{}:{}", t_idx, bl.split_from, bl.rejoin_to);
-            bypass_vertical_risers.insert(key, (xs, xr, y_bypass));
             for nid in &bl.nodes {
                 bypass_span_by_node.insert(nid.clone(), (xs, xr, y_bypass));
             }
@@ -1149,16 +1147,24 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         };
         relief_riser_x.insert(format!("rel-{r_idx}"), rx);
 
-        for (di, dev_id) in rb.devices.iter().enumerate() {
+        let mut psv_in_branch = 0usize;
+        let mut non_psv_in_branch = 0usize;
+        for dev_id in &rb.devices {
             let Some(dn) = nodes_by_id.get(dev_id.as_str()) else {
                 continue;
             };
             let is_psv = dn.subtype == NodeSubtype::Psv;
-            let dy = if is_psv {
-                y_relief
+            let (dev_x, dy) = if is_psv {
+                let dx = (rx + (psv_in_branch as f64) * 165.0).min(relief_out_x - 120.0);
+                psv_in_branch += 1;
+                (dx, y_relief)
             } else {
                 // e.g. RuptureDisc sits cleanly on the vertical relief riser between source and relief header
-                (y_relief + (src_y - y_relief) * 0.36).clamp(y_relief + 46.0, src_y - 54.0)
+                let base_dy =
+                    (y_relief + (src_y - y_relief) * 0.36).clamp(y_relief + 46.0, src_y - 54.0);
+                let dy = (base_dy + (non_psv_in_branch as f64) * 76.0).min(src_y - 44.0);
+                non_psv_in_branch += 1;
+                (rx, dy)
             };
             let psv_right = if is_psv {
                 let right = psv_placed_count % 2 == 1;
@@ -1167,7 +1173,6 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
             } else {
                 false
             };
-            let dev_x = rx + (di as f64) * 0.0;
             let pv =
                 build_placed_valve_ex(&graph_node_to_valve_node(dn), dev_x, dy, psv_right, !is_psv);
             node_pos.insert(dn.id.clone(), (dev_x, dy));
@@ -1231,12 +1236,6 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
             continue;
         }
         let zr = train_zone_rects[t_idx];
-        // Train 0 faceplates sit in the TOP strip of Train 0 zone; Train 1+ faceplates sit in the BOTTOM strip!
-        let strip_y = if train_count >= 2 && t_idx > 0 {
-            zr.max_y() - DATA_BOX_H - 18.0
-        } else {
-            zr.min_y() + 48.0
-        };
         // Sort instruments by the average X coordinate of their connected process/valve targets so signals stay short and uncrossed!
         let mut sorted_insts: Vec<(f64, &String)> = train
             .instruments
@@ -1266,21 +1265,46 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
             .collect();
         sorted_insts.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        // Left-to-right sweep avoiding both previous faceplates AND vertical relief risers crossing Train 0!
+        // Multi-row aware left-to-right sweep avoiding previous faceplates AND vertical relief risers!
+        // Automatically wraps overflow instruments to a second row (or compact size) instead of piling onto min_ix.
         let min_ix = zr.min_x() + 26.0;
-        let max_ix = out_conn_x - DATA_BOX_W - 24.0;
-        let mut xs: Vec<f64> = Vec::with_capacity(sorted_insts.len());
-        let mut prev_right = min_ix - 24.0;
+        let max_right = out_conn_x - 24.0;
+        let avail_row_w = (max_right - min_ix).max(DATA_BOX_W);
+        let max_per_row = (((avail_row_w + 24.0) / (DATA_BOX_W + 24.0)).floor() as usize).max(1);
+        let (box_w, box_h, gap_x) = if sorted_insts.len() <= max_per_row {
+            (DATA_BOX_W, DATA_BOX_H, 24.0)
+        } else if sorted_insts.len() <= max_per_row * 2 {
+            (188.0, 96.0, 14.0)
+        } else {
+            (156.0, 78.0, 10.0)
+        };
+        let max_ix = (max_right - box_w).max(min_ix);
+        let is_bottom_strip = train_count >= 2 && t_idx > 0;
+        let base_y = if is_bottom_strip {
+            zr.max_y() - box_h - 18.0
+        } else {
+            zr.min_y() + 48.0
+        };
+        let row_dir = if is_bottom_strip { -1.0 } else { 1.0 };
+
+        let mut placements: Vec<(f64, f64)> = Vec::with_capacity(sorted_insts.len());
+        let mut cur_row = 0usize;
+        let mut prev_right = min_ix - gap_x;
+        let single_row_fits = sorted_insts.len() <= max_per_row;
         for (ideal_x, _) in &sorted_insts {
-            let mut x = (ideal_x - DATA_BOX_W * 0.5).clamp(min_ix, max_ix);
-            x = x.max(prev_right + 24.0);
-            // On Train 0 (top strip), shift clear of any vertical relief riser crossing strip_y
+            let mut x = if single_row_fits {
+                (ideal_x - box_w * 0.5).clamp(min_ix, max_ix)
+            } else {
+                prev_right + gap_x
+            };
+            x = x.max(prev_right + gap_x);
+            // On Train 0 (top strip), shift clear of any vertical relief riser crossing the strip
             if t_idx == 0 {
                 for &rx in relief_riser_x.values() {
-                    if rx >= x - 18.0 && rx <= x + DATA_BOX_W + 18.0 {
-                        let try_left = rx - DATA_BOX_W - 22.0;
+                    if rx >= x - 18.0 && rx <= x + box_w + 18.0 {
+                        let try_left = rx - box_w - 22.0;
                         let try_right = rx + 22.0;
-                        if try_left >= prev_right + 24.0 && try_left >= min_ix {
+                        if try_left >= prev_right + gap_x && try_left >= min_ix {
                             x = try_left;
                         } else {
                             x = try_right;
@@ -1288,26 +1312,46 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                     }
                 }
             }
-            xs.push(x);
-            prev_right = x + DATA_BOX_W;
+            if x > max_ix {
+                if single_row_fits {
+                    // Right-to-left back-shift handled below when single row fits
+                } else {
+                    cur_row += 1;
+                    x = min_ix;
+                }
+            }
+            let y = (base_y + row_dir * (cur_row as f64) * (box_h + 12.0)).clamp(
+                zr.min_y() + 44.0,
+                (zr.max_y() - box_h - 12.0).max(zr.min_y() + 44.0),
+            );
+            placements.push((x, y));
+            prev_right = x + box_w;
         }
-        // Right-to-left back-shift if the rightmost faceplate exceeded max_ix (prevents overlap without vertical push!)
-        if let Some(&last_x) = xs.last() {
-            if last_x > max_ix {
-                let mut cur_max = max_ix;
-                for x in xs.iter_mut().rev() {
-                    if *x > cur_max {
-                        *x = cur_max.max(min_ix);
+        // Right-to-left back-shift only when everything sits on row 0 and rightmost slightly exceeded max_ix
+        if cur_row == 0 {
+            if let Some(&(last_x, _)) = placements.last() {
+                if last_x > max_ix {
+                    let mut cur_max = max_ix;
+                    for (x, _) in placements.iter_mut().rev() {
+                        if *x > cur_max {
+                            *x = cur_max.max(min_ix);
+                        }
+                        cur_max = (*x - box_w - gap_x).max(min_ix);
                     }
-                    cur_max = (*x - DATA_BOX_W - 24.0).max(min_ix);
                 }
             }
         }
-        for ((_, iid), x) in sorted_insts.into_iter().zip(xs) {
+        for ((_, iid), (x, y)) in sorted_insts.into_iter().zip(placements) {
             let Some(in_node) = nodes_by_id.get(iid.as_str()) else {
                 continue;
             };
-            let rect = Rect::new(x, strip_y, DATA_BOX_W, DATA_BOX_H);
+            let rect = if in_node.is_local_gauge {
+                let tag_w =
+                    (estimate_text_width(&in_node.tag, 14.0, true) + 12.0).clamp(56.0, box_w);
+                Rect::new(x, y, tag_w, 82.0_f64.min(box_h))
+            } else {
+                Rect::new(x, y, box_w, box_h)
+            };
             inst_rect_by_id.insert(in_node.id.clone(), rect);
             node_pos.insert(in_node.id.clone(), (rect.cx(), rect.cy()));
             node_rect_map.insert(in_node.id.clone(), rect);
@@ -1336,6 +1380,50 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                 rect,
                 tap_points: Vec::new(),
                 zone_bounds: (zr.min_x() + 22.0, out_conn_x - 20.0),
+            });
+            placed_node_ids.insert(in_node.id.clone());
+        }
+    }
+
+    // 13b. Safety-net placement for any instrument in graph.nodes that wasn't assigned to a train
+    let unplaced_insts: Vec<&GraphNode> = graph
+        .nodes
+        .iter()
+        .filter(|n| n.subtype.is_instrument() && !placed_node_ids.contains(&n.id))
+        .collect();
+    if !unplaced_insts.is_empty() {
+        let fallback_zr = train_zone_rects.first().copied().unwrap_or_else(|| {
+            Rect::new(train_zone_x, proc_top, train_zone_w, proc_bot - proc_top)
+        });
+        let mut fx = fallback_zr.min_x() + 26.0;
+        let fy = (fallback_zr.max_y() - 92.0).max(fallback_zr.min_y() + 48.0);
+        for in_node in unplaced_insts {
+            let rect = Rect::new(fx.min(out_conn_x - 190.0), fy, 180.0, 82.0);
+            fx += 192.0;
+            inst_rect_by_id.insert(in_node.id.clone(), rect);
+            node_pos.insert(in_node.id.clone(), (rect.cx(), rect.cy()));
+            node_rect_map.insert(in_node.id.clone(), rect);
+            let eff_safety = in_node.effective_safety();
+            instruments.push(PlacedInstrument {
+                node: InstrumentNode {
+                    tag: in_node.tag.clone(),
+                    transmitter_tag: in_node.transmitter_tag.clone(),
+                    unit: in_node.unit.clone(),
+                    alarms: in_node.alarms.clone(),
+                    alarm_limits: in_node.alarm_limits.clone(),
+                    is_psd: eff_safety.is_confirmed_shutdown(),
+                    safety: Some(eff_safety),
+                    is_local_gauge: in_node.is_local_gauge,
+                    detail_note: in_node.detail_note.clone(),
+                    linked_to: None,
+                    attached_to: AttachmentRef::AuxZone {
+                        zone: ZoneHint::MainProcess,
+                    },
+                    controls_valve: None,
+                },
+                rect,
+                tap_points: Vec::new(),
+                zone_bounds: (fallback_zr.min_x() + 22.0, out_conn_x - 20.0),
             });
             placed_node_ids.insert(in_node.id.clone());
         }
@@ -1494,11 +1582,13 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         } else if (y0 - y1).abs() > 16.0 {
             // Manifold fan-out or recycle split: vertical bar at split_x with real T-junction dot
             let t_idx = node_train_idx.get(&edge.from_node).copied().unwrap_or(0);
+            let lo_x = x0.min(x1) + 28.0;
+            let hi_x = (x0.max(x1) - 28.0).max(lo_x);
             let split_x = manifold_header_x_by_train
                 .get(&t_idx)
                 .copied()
                 .unwrap_or((x0 + x1) * 0.5)
-                .clamp(x0 + 28.0, (x1 - 28.0).max(x0 + 28.0));
+                .clamp(lo_x, hi_x);
             junction_dots.push((split_x, y0));
             route_manhattan(&[(x0, y0), (split_x, y0), (split_x, y1), (x1, y1)])
         } else {
@@ -1535,7 +1625,8 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         };
 
         let chevrons = if seg_len >= 90.0 && (y0 - y1).abs() < 8.0 {
-            vec![((x0 + x1) * 0.5, y0, 0.0)]
+            let angle = if x1 < x0 { 180.0 } else { 0.0 };
+            vec![((x0 + x1) * 0.5, y0, angle)]
         } else {
             Vec::new()
         };
@@ -1597,7 +1688,9 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
             .first()
             .and_then(|id| node_in_port.get(id).map(|p| p.0))
             .unwrap_or(relief_out_x);
-        let mut min_relief_x = header_target_x;
+        let min_relief_x = (0..analysis.relief_branches.len())
+            .filter_map(|r_idx| relief_riser_x.get(&format!("rel-{r_idx}")).copied())
+            .fold(header_target_x, f64::min);
 
         for (r_idx, rb) in analysis.relief_branches.iter().enumerate() {
             let rx = relief_riser_x
@@ -1609,9 +1702,8 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
                 .or_else(|| node_pos.get(&rb.source_node))
                 .map(|p| p.1)
                 .unwrap_or(train_y_lines[0]);
-            min_relief_x = min_relief_x.min(rx);
             junction_dots.push((rx, src_y));
-            if rx > min_relief_x {
+            if rx > min_relief_x + 4.0 {
                 junction_dots.push((rx, y_relief));
             }
 
@@ -2118,12 +2210,86 @@ pub fn compute_topology_layout(model: &HmiModel, graph: &ProcessGraph) -> Layout
         &zones,
     );
 
+    // 15b. Preserve model.valves spec_break & solenoid_tag metadata on placed topology valves
+    if !model.valves.is_empty() {
+        let model_valves_by_tag: HashMap<String, &ValveNode> = model
+            .valves
+            .iter()
+            .map(|mv| (crate::ir::normalize_tag_canonical(&mv.tag), mv))
+            .collect();
+        for pv in &mut valves {
+            let key = crate::ir::normalize_tag_canonical(&pv.node.tag);
+            if let Some(mv) = model_valves_by_tag.get(&key) {
+                if pv.node.spec_break.is_none() && mv.spec_break.is_some() {
+                    pv.node.spec_break = mv.spec_break.clone();
+                    if let Some(sb) = &mv.spec_break {
+                        let sx = pv.cx;
+                        let sy = pv.cy - 98.0;
+                        let r = text_rect(sx, sy, sb, 15.0, true, "middle");
+                        pv.spec_break_label = Some(FloatingLabel {
+                            id: format!("spec-break:{}", pv.node.tag),
+                            text: sb.clone(),
+                            x: sx,
+                            y: sy,
+                            font_size: 15.0,
+                            anchor: "middle".to_string(),
+                            rect: r,
+                            candidates: vec![
+                                (sx, pv.cy - 98.0),
+                                (sx + 85.0, pv.cy - 98.0),
+                                (sx - 85.0, pv.cy - 98.0),
+                                (sx, pv.cy + 68.0),
+                            ],
+                        });
+                    }
+                }
+                if let (
+                    ValveKind::ShutdownActuated {
+                        solenoid_tag: dst_sol,
+                        ..
+                    },
+                    ValveKind::ShutdownActuated {
+                        solenoid_tag: src_sol,
+                        ..
+                    },
+                ) = (&mut pv.node.kind, &mv.kind)
+                {
+                    if dst_sol.is_none() && src_sol.is_some() {
+                        *dst_sol = src_sol.clone();
+                    }
+                }
+            }
+        }
+    }
+
+    // 15c. Place model.nav_packages cleanly instead of dropping them
+    let mut nav_packages: Vec<crate::stage3_layout::PlacedNavPackage> = Vec::new();
+    if !model.nav_packages.is_empty() {
+        let nav_x = OUTER_MARGIN + 18.0;
+        let nav_w = if has_common_source || has_utility {
+            (feed_col_w - 36.0).clamp(220.0, 320.0)
+        } else {
+            340.0
+        };
+        let mut nav_y = proc_bot - 140.0;
+        for pkg in &model.nav_packages {
+            let chip_rows = pkg.status_chips.len().div_ceil(2).max(1);
+            let h = (118.0 + (chip_rows.saturating_sub(1) as f64) * 38.0).min(180.0);
+            let y = nav_y.clamp(proc_top + 48.0, (proc_bot - h - 14.0).max(proc_top + 48.0));
+            nav_packages.push(crate::stage3_layout::PlacedNavPackage {
+                node: pkg.clone(),
+                rect: Rect::new(nav_x, y, nav_w, h),
+            });
+            nav_y = (y - h - 18.0).max(proc_top + 48.0);
+        }
+    }
+
     // 16. Unified Stage 3 post-processing (`line_hops` & junction consistency)
     let mut plan = LayoutPlan {
         model: model.clone(),
         zones,
         equipment,
-        nav_packages: Vec::new(),
+        nav_packages,
         valves,
         flow_elements,
         instruments,
@@ -2347,6 +2513,11 @@ fn place_compact_equipment(
     let body_rect = Rect::new(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
     let tw = estimate_text_width(&n.tag, 18.0, true).clamp(90.0, 210.0);
     let text_rect = Rect::new(cx - tw * 0.5, body_rect.max_y() + 8.0, tw, 36.0);
+    let motor_rect = n
+        .motor_tag
+        .as_ref()
+        .filter(|m| !m.trim().is_empty())
+        .map(|_| Rect::new(body_rect.max_x() + 14.0, cy - 28.0, 80.0, 56.0));
     equipment.push(PlacedEquipment {
         node: EquipmentNode {
             tag: n.tag.clone(),
@@ -2361,7 +2532,7 @@ fn place_compact_equipment(
             zone_hint: ZoneHint::MainProcess,
         },
         body_rect,
-        motor_rect: None,
+        motor_rect,
         text_rect,
         suction_x: body_rect.min_x(),
         discharge_x: body_rect.max_x(),

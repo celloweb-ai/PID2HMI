@@ -107,7 +107,7 @@
     "VIT-101A": {
       "tag": "VIT-101A",
       "description": "Vibracao radial do mancal lado acoplado P-101A",
-      "engineering_unit": "mm/s",
+      "engineering_unit": "mm/s pk",
       "alarms": {
         "h": { "kind": "Value", "value": 4.5 },
         "hh": { "kind": "Value", "value": 7.1 }

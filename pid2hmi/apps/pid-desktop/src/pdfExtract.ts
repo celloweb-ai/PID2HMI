@@ -18,6 +18,12 @@ interface PdfJsAnnotationLike {
   contentsObj?: { str?: string };
 }
 
+export interface PdfJsExtractResult {
+  pages: ExternalPdfPageInput[];
+  totalPages: number;
+  truncatedPages: number;
+}
+
 /**
  * Extrai todas as palavras (texto vetorial + anotações AutoCAD SHX `/Annots`) de um PDF via
  * `pdfjs-dist` já com todas as transformações de página (`/Rotate`, `CropBox`, `CTM`,
@@ -25,19 +31,21 @@ interface PdfJsAnnotationLike {
  */
 export async function extractPdfJsPages(
   pdfDoc: pdfjsLib.PDFDocumentProxy,
-  maxPages = 30
-): Promise<ExternalPdfPageInput[]> {
+  maxPages = 30,
+  shouldCancel?: () => boolean
+): Promise<PdfJsExtractResult> {
   const limit = Math.min(pdfDoc.numPages, maxPages);
   const pages: ExternalPdfPageInput[] = [];
 
   for (let pageNo = 1; pageNo <= limit; pageNo++) {
+    if (shouldCancel?.()) break;
     const page = await pdfDoc.getPage(pageNo);
     const viewport = page.getViewport({ scale: 1 });
     const pageW = Math.max(1, viewport.width);
     const pageH = Math.max(1, viewport.height);
     const words: ExternalPdfWordInput[] = [];
 
-    // 1. Camada de texto (inclui Form XObjects, CID/Identity-H, Type3 e CTM rotacionado)
+    // 1. Camada de texto (inclui Form XObjects, CID/Identity-H, Type3 e CTM rotacionado 0°/90°/180°/270°)
     try {
       const content = await page.getTextContent();
       for (const rawItem of content.items) {
@@ -52,6 +60,7 @@ export async function extractPdfJsPages(
           Math.hypot(tx[2], tx[3]) || Math.abs(item.height ?? 0) || 8
         );
         const rotated = Math.abs(tx[1]) > Math.abs(tx[0]) * 1.15;
+        const goingLeft = !rotated && tx[0] < 0;
         const advanceW = Math.max(
           Math.abs(item.width ?? 0) * (viewport.scale || 1),
           rawStr.length * fontHeight * 0.45
@@ -64,18 +73,28 @@ export async function extractPdfJsPages(
 
         let goingUp = false;
         if (rotated) {
-          // Texto vertical (90° CCW ou CW): tx[4], tx[5] é a origem da linha base
+          // Texto vertical (90° CCW: tx[1] < 0, ascender para esquerda; 90° CW: tx[1] > 0, ascender para direita)
           goingUp = tx[1] < 0;
-          x0 = Math.max(0, tx[4] - fontHeight * 0.85);
-          x1 = Math.min(pageW, tx[4] + fontHeight * 0.35);
           if (goingUp) {
+            x0 = Math.max(0, tx[4] - fontHeight * 0.85);
+            x1 = Math.min(pageW, tx[4] + fontHeight * 0.35);
             y1 = Math.min(pageH, tx[5]);
             y0 = Math.max(0, tx[5] - advanceW);
           } else {
+            x0 = Math.max(0, tx[4] - fontHeight * 0.35);
+            x1 = Math.min(pageW, tx[4] + fontHeight * 0.85);
             y0 = Math.max(0, tx[5]);
             y1 = Math.min(pageH, tx[5] + advanceW);
           }
           if (x1 <= x0) x1 = Math.min(pageW, x0 + fontHeight);
+          if (y1 <= y0) y1 = Math.min(pageH, y0 + fontHeight);
+        } else if (goingLeft) {
+          // Texto horizontal invertido 180° (avança para a esquerda, ascender para baixo)
+          x1 = Math.min(pageW, Math.max(0, tx[4]));
+          x0 = Math.max(0, x1 - advanceW);
+          y0 = Math.max(0, tx[5] - fontHeight * 0.2);
+          y1 = Math.min(pageH, y0 + fontHeight * 1.05);
+          if (x1 <= x0) x1 = Math.min(pageW, x0 + fontHeight * 0.5);
           if (y1 <= y0) y1 = Math.min(pageH, y0 + fontHeight);
         } else {
           x0 = Math.max(0, tx[4]);
@@ -93,10 +112,12 @@ export async function extractPdfJsPages(
         }
 
         const totalChars = Math.max(1, rawStr.length);
-        let cursor = 0;
+        let searchFrom = 0;
         for (const tok of tokens) {
-          const startF = cursor / totalChars;
-          const endF = Math.min(1, (cursor + tok.length) / totalChars);
+          const foundAt = rawStr.indexOf(tok, searchFrom);
+          const startIdx = foundAt >= 0 ? foundAt : searchFrom;
+          const startF = startIdx / totalChars;
+          const endF = Math.min(1, (startIdx + tok.length) / totalChars);
           if (rotated) {
             const spanH = Math.max(1, y1 - y0);
             if (goingUp) {
@@ -110,13 +131,18 @@ export async function extractPdfJsPages(
               const ty1 = Math.max(ty0 + 1, y0 + spanH * endF);
               words.push({ text: tok, bbox: [x0, ty0, x1, ty1], rotated: true });
             }
+          } else if (goingLeft) {
+            const spanW = Math.max(1, x1 - x0);
+            const tx1 = x1 - spanW * startF;
+            const tx0 = Math.max(x0, Math.min(tx1 - 1, x1 - spanW * endF));
+            words.push({ text: tok, bbox: [tx0, y0, tx1, y1], rotated: false });
           } else {
             const spanW = Math.max(1, x1 - x0);
             const tx0 = x0 + spanW * startF;
             const tx1 = Math.max(tx0 + 1, x0 + spanW * endF);
             words.push({ text: tok, bbox: [tx0, y0, tx1, y1], rotated: false });
           }
-          cursor += tok.length + 1;
+          searchFrom = startIdx + tok.length;
         }
       }
     } catch {
@@ -129,7 +155,6 @@ export async function extractPdfJsPages(
       for (const annot of annots) {
         const text = (annot.contentsObj?.str ?? annot.contents ?? "").trim();
         const upper = text.toUpperCase();
-        const wordCount = text.split(/\s+/).filter(Boolean).length;
         const isNarrativeNote =
           upper.startsWith("NOTES:") ||
           upper.startsWith("NOTE:") ||
@@ -141,8 +166,7 @@ export async function extractPdfJsPages(
           upper.includes(".DWG") ||
           upper.includes("REFER VENDOR DOCUMENT") ||
           upper.includes("REFERENCE DRAWING") ||
-          wordCount >= 12 ||
-          (text.length >= 120 && (text.includes(". ") || text.includes("; ")));
+          (text.length >= 160 && (text.includes(". ") || text.includes("; ")));
         if (
           !text ||
           isNarrativeNote ||
@@ -171,8 +195,9 @@ export async function extractPdfJsPages(
 
         const boxH = Math.max(ay1 - ay0, lines.length * 6);
         const boxW = Math.max(ax1 - ax0, 4);
+        const isVerticalAnnot = lines.length === 1 && boxH > boxW * 1.8 && boxW <= 24;
 
-        if (lines.length === 1 && boxH > 28 && boxW > 24) {
+        if (!isVerticalAnnot && lines.length === 1 && boxH > 28 && boxW > 24) {
           const parts = lines[0].split(/\s+/).filter(Boolean);
           if (parts.length >= 2) {
             const totalChars = Math.max(1, lines[0].length);
@@ -210,18 +235,31 @@ export async function extractPdfJsPages(
             words.push({
               text: parts[0] ?? line,
               bbox: [ax0, ly0, Math.min(pageW, ax0 + boxW), ly1],
+              rotated: isVerticalAnnot,
             });
             return;
           }
           const total = Math.max(1, line.length);
-          let cur = 0;
+          let searchFrom = 0;
           for (const tok of parts) {
+            const foundAt = line.indexOf(tok, searchFrom);
+            const cur = foundAt >= 0 ? foundAt : searchFrom;
             const sf = cur / total;
             const ef = Math.min(1, (cur + tok.length) / total);
-            const tx0 = Math.min(pageW, ax0 + boxW * sf);
-            const tx1 = Math.min(pageW, Math.max(tx0 + 1, ax0 + boxW * ef));
-            words.push({ text: tok, bbox: [tx0, ly0, tx1, ly1] });
-            cur += tok.length + 1;
+            if (isVerticalAnnot) {
+              const ty0 = Math.min(pageH, ay0 + boxH * sf);
+              const ty1 = Math.min(pageH, Math.max(ty0 + 1, ay0 + boxH * ef));
+              words.push({
+                text: tok,
+                bbox: [ax0, ty0, Math.min(pageW, ax0 + boxW), ty1],
+                rotated: true,
+              });
+            } else {
+              const tx0 = Math.min(pageW, ax0 + boxW * sf);
+              const tx1 = Math.min(pageW, Math.max(tx0 + 1, ax0 + boxW * ef));
+              words.push({ text: tok, bbox: [tx0, ly0, tx1, ly1], rotated: false });
+            }
+            searchFrom = cur + tok.length;
           }
         });
       }
@@ -233,19 +271,25 @@ export async function extractPdfJsPages(
     pages.push({ page: pageNo, width: pageW, height: pageH, words });
   }
 
-  return pages;
+  return {
+    pages,
+    totalPages: pdfDoc.numPages,
+    truncatedPages: Math.max(0, pdfDoc.numPages - limit),
+  };
 }
 
 /**
  * Renderiza páginas selecionadas de um PDF em uma grade de tiles PNG de alta resolução com
- * sobreposição (12%) para OCR nativo offline (`Windows.Media.Ocr` / `tesseract`), garantindo
- * que textos minúsculos de bolhas ISA-5.1 (4-6 pt em folhas A1/A0) fiquem nítidos (~26-34 px).
+ * sobreposição (12%) para OCR nativo offline (`Windows.Media.Ocr` / `tesseract`), enviando
+ * os tiles página a página via `onPageReady` (evitando estourar o limite IPC de 128 MiB) ou
+ * retornando o vetor agregado caso nenhum callback de lote seja fornecido.
  */
 export async function renderPdfPagesToOcrTiles(
   pdfDoc: pdfjsLib.PDFDocumentProxy,
   pageNumbers: number[],
   onProgress?: (done: number, total: number) => void,
-  shouldCancel?: () => boolean
+  shouldCancel?: () => boolean,
+  onPageReady?: (pageNo: number, pageTiles: PdfOcrTileInput[]) => Promise<void>
 ): Promise<PdfOcrTileInput[]> {
   const validPages = pageNumbers
     .filter((p) => p >= 1 && p <= pdfDoc.numPages)
@@ -263,10 +307,12 @@ export async function renderPdfPagesToOcrTiles(
   }> = [];
 
   for (const pageNo of validPages) {
+    if (shouldCancel?.()) return [];
     const page = await pdfDoc.getPage(pageNo);
     const vp1 = page.getViewport({ scale: 1 });
     const pageW = Math.max(1, vp1.width);
     const pageH = Math.max(1, vp1.height);
+    page.cleanup();
     const longSide = Math.max(pageW, pageH);
 
     // Folhas A1/A0 (> 1600pt): 4×3 tiles a ~2.2× (~5200px efetivos);
@@ -283,71 +329,92 @@ export async function renderPdfPagesToOcrTiles(
   const out: PdfOcrTileInput[] = [];
   const canvas = document.createElement("canvas");
 
-  for (const plan of plans) {
-    if (shouldCancel?.()) break;
-    const page = await pdfDoc.getPage(plan.pageNo);
-    const { pageW, pageH, cols, rows, scale } = plan;
-    const stepX = pageW / cols;
-    const stepY = pageH / rows;
-    const ovX = stepX * 0.12;
-    const ovY = stepY * 0.12;
+  try {
+    for (const plan of plans) {
+      if (shouldCancel?.()) break;
+      const page = await pdfDoc.getPage(plan.pageNo);
+      const { pageW, pageH, cols, rows, scale } = plan;
+      const stepX = pageW / cols;
+      const stepY = pageH / rows;
+      const ovX = stepX * 0.12;
+      const ovY = stepY * 0.12;
+      const pageTiles: PdfOcrTileInput[] = [];
 
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        if (shouldCancel?.()) return out;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (shouldCancel?.()) {
+            page.cleanup();
+            return out;
+          }
 
-        const rx0 = Math.max(0, c * stepX - (c > 0 ? ovX : 0));
-        const ry0 = Math.max(0, r * stepY - (r > 0 ? ovY : 0));
-        const rx1 = Math.min(pageW, (c + 1) * stepX + (c + 1 < cols ? ovX : 0));
-        const ry1 = Math.min(pageH, (r + 1) * stepY + (r + 1 < rows ? ovY : 0));
+          const rx0 = Math.max(0, c * stepX - (c > 0 ? ovX : 0));
+          const ry0 = Math.max(0, r * stepY - (r > 0 ? ovY : 0));
+          const rx1 = Math.min(pageW, (c + 1) * stepX + (c + 1 < cols ? ovX : 0));
+          const ry1 = Math.min(pageH, (r + 1) * stepY + (r + 1 < rows ? ovY : 0));
 
-        const spanX = Math.max(1, rx1 - rx0);
-        const spanY = Math.max(1, ry1 - ry0);
-        const effScale = Math.min(scale, 2400 / spanX, 2400 / spanY);
-        const tileW = Math.max(64, Math.round(spanX * effScale));
-        const tileH = Math.max(64, Math.round(spanY * effScale));
+          const spanX = Math.max(1, rx1 - rx0);
+          const spanY = Math.max(1, ry1 - ry0);
+          const effScale = Math.min(scale, 2400 / spanX, 2400 / spanY);
+          const tileW = Math.max(64, Math.round(spanX * effScale));
+          const tileH = Math.max(64, Math.round(spanY * effScale));
 
-        canvas.width = tileW;
-        canvas.height = tileH;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) continue;
+          canvas.width = tileW;
+          canvas.height = tileH;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) continue;
 
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, tileW, tileH);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, tileW, tileH);
 
-        const baseVp = page.getViewport({
-          scale: effScale,
-          offsetX: -rx0 * effScale,
-          offsetY: -ry0 * effScale,
-        });
+          const baseVp = page.getViewport({
+            scale: effScale,
+            offsetX: -rx0 * effScale,
+            offsetY: -ry0 * effScale,
+          });
 
-        const task = page.render({
-          canvasContext: ctx,
-          viewport: baseVp,
-          canvas,
-        });
-        await task.promise;
+          const task = page.render({
+            canvasContext: ctx,
+            viewport: baseVp,
+            canvas,
+          });
+          await task.promise;
 
-        const dataUrl = canvas.toDataURL("image/png");
-        const commaIdx = dataUrl.indexOf(",");
-        const pngBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+          const dataUrl = canvas.toDataURL("image/png");
+          const commaIdx = dataUrl.indexOf(",");
+          const pngBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
 
-        out.push({
-          page: plan.pageNo,
-          page_width: pageW,
-          page_height: pageH,
-          rect_pt: [rx0, ry0, rx0 + tileW / effScale, ry0 + tileH / effScale],
-          png_base64: pngBase64,
-        });
+          const tile: PdfOcrTileInput = {
+            page: plan.pageNo,
+            page_width: pageW,
+            page_height: pageH,
+            rect_pt: [
+              rx0,
+              ry0,
+              Math.min(pageW, rx0 + tileW / effScale),
+              Math.min(pageH, ry0 + tileH / effScale),
+            ],
+            png_base64: pngBase64,
+          };
+          pageTiles.push(tile);
 
-        doneTiles += 1;
-        onProgress?.(doneTiles, totalTiles);
+          doneTiles += 1;
+          onProgress?.(doneTiles, totalTiles);
+        }
+      }
+      page.cleanup();
+
+      if (pageTiles.length > 0) {
+        if (onPageReady) {
+          await onPageReady(plan.pageNo, pageTiles);
+        } else {
+          out.push(...pageTiles);
+        }
       }
     }
-    page.cleanup();
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
 
-  canvas.width = 0;
-  canvas.height = 0;
   return out;
 }

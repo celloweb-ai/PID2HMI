@@ -1,8 +1,8 @@
 //! Centralized Design, Layout, Typography, and Scaling Constants (`design_constants.rs`).
 //!
 //! Single source of truth for Stage 3 (`stage3_layout`, `stage3_topology_layout`), Stage 4
-//! (`stage4_collision`), Stage 5 (`stage5_svg`), Stage 6 (`stage6_export`), SCADA exporters
-//! (`scada_export`), and the pre-export QA Gate (`qa_gate`).
+//! (`stage4_collision`), Stage 5 (`stage5_svg`), Stage 6 (`stage6_export`), and the pre-export
+//! QA Gate (`qa_gate`).
 //!
 //! Typography alignment (Audit P1 #3): both the generated SVG (`FONT_STACK`) and the pure-Rust
 //! `resvg`/`usvg` rasterizer (`PRIMARY_FONT_FAMILY`, backed by embedded `DejaVu Sans` regular +
@@ -44,6 +44,7 @@ pub const CARD_HEADER_NORMAL_HEX: &str = "#555F69";
 pub const CARD_HEADER_FGS_HEX: &str = "#535E66";
 pub const CARD_HEADER_PSD_HEX: &str = "#6A5A5A";
 pub const CARD_HEADER_ESD_HEX: &str = "#4E3E40";
+pub const SAFETY_BADGE_FGS_HEX: &str = "#3E4A52";
 pub const SAFETY_BADGE_PSD_HEX: &str = "#463C3C";
 pub const SAFETY_BADGE_ESD_HEX: &str = "#352B2D";
 pub const SIGNAL_STROKE_NORMAL_HEX: &str = "#4A525A";
@@ -66,7 +67,6 @@ pub const RELIEF_BAND_H: f64 = 118.0;
 pub const RELIEF_LINE_OFFSET: f64 = 72.0;
 pub const RELIEF_TO_PROCESS_GAP: f64 = 18.0;
 pub const PROCESS_TOP_NO_RELIEF_OFFSET: f64 = 24.0;
-pub const SPECS_TO_PROCESS_GAP: f64 = 18.0;
 pub const FEED_COL_COMMON_W: f64 = 360.0;
 pub const FEED_COL_UTILITY_W: f64 = 310.0;
 pub const FEED_COL_GAP: f64 = 34.0;

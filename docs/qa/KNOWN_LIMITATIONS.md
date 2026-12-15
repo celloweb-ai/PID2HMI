@@ -23,17 +23,9 @@ Este documento registra limitações técnicas atuais, lacunas de validação fo
 
 ---
 
-## 3. Crates do Workspace Preservados sem Consumo Direto pelo Desktop (Regra 5)
+## 3. Crates Órfãos Removidos na `v0.15.7` (Decisão Arquitetural)
 
-Os cinco crates abaixo possuem testes unitários/de integração ativos no workspace `pid2hmi/`, porém não são chamados diretamente pelo binário `pid-desktop`:
-
-- `pid-pdf` (classificação de páginas PDF e extração de caminhos vetoriais)
-- `pid-geom` (primitivas geométricas e índice espacial)
-- `pid-symbols` (dicionário de 43 famílias ISA-5.1 e catálogo de 80 shapes HMI)
-- `pid-assoc` (associação geométrica de tags e elementos)
-- `pid-graph` (estrutura de grafo topológico de tubulações)
-
-Conforme a **Regra 5**, estes crates **não** foram removidos nesta entrega porque preservam blocos testados relevantes para evolução futura (em particular, recuperação real de conectividade vetorial offline via `pid-graph`/`pid-geom`/`pid-assoc`). Uma eventual remoção ou consolidação exige decisão explícita de arquitetura.
+Os cinco crates anteriormente preservados sem consumo pelo binário desktop (`pid-pdf`, `pid-geom`, `pid-symbols`, `pid-assoc`, `pid-graph`), bem como os módulos legados mortos (`pid-tags/src/screen_gen.rs`, `pid-isa/src/registry.rs`, `pid-dxf/src/parser.rs`, `pid-dxf/src/block_resolver.rs`) e os 4 exportadores SCADA experimentais (`pid_pipeline/src/scada_export.rs`), foram **removidos na `v0.15.7`** por decisão arquitetural explícita, consolidando o monorepo em **8 crates ativos** focados exclusivamente no pipeline **Honeywell Experion PKS 4K / AVEVA PI Vision**.
 
 ---
 
@@ -98,4 +90,18 @@ Conforme a **Regra 5**, estes crates **não** foram removidos nesta entrega porq
    - **Segredos de certificado Authenticode:** enquanto `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD` não forem configurados nos Secrets do GitHub, os artefatos publicados continuarão não assinados (com aviso explícito no log do workflow).
    - **Confirmação humana obrigatória para `PSD`/`ESD`/`F&G` (`SEG-P01`):** por requisito estrito de segurança de processo, chamadas `PSD`/`ESD`/`F&G` detectadas automaticamente no desenho PDF/OCR entram como `SuggestedPending` e só renderizam badges estáticos e linhas de intertravamento após confirmação explícita do revisor (**Confirmar PSD/ESD** na Revisão, Prévia ou Exportação).
    - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `NÃO EXECUTADO` no pipeline automatizado.
+
+---
+
+## 9. Auditoria Ultraprofunda & Saneamento Integral `v0.15.7` (`fix/audit-v0.15.7`)
+
+1. **Achados resolvidos (`AUD-C01..C14`, `AUD-H01..H24`, `AUD-M01..M19`, `AUD-L01..L11`):**
+   - **Segurança & Integridade:** verificação SHA-256 `PID2HMI_PDFIUM_SHA256` portada para `stage1_ingest.rs::bind_pdfium` sem carregamento implícito de `./`; sanitização de `job_id`, ampliação da blacklist SSRF IPv4/IPv6 e limite de resposta HTTP VLM; sanitização Windows (`CON`/`NUL`/etc.) em `sanitize_stem` e proteção anti-CSV Formula Injection com `trim_start()`.
+   - **Arquitetura & Fluxo VLM:** remoção dos 5 crates órfãos (`pid-pdf`, `pid-graph`, `pid-assoc`, `pid-geom`, `pid-symbols`), módulos mortos (`screen_gen.rs`, `registry.rs`, `parser.rs`, `block_resolver.rs`) e 4 exportadores SCADA experimentais (`scada_export.rs`); extração opcional via VLM movida da Etapa 4 para a **Etapa 1** (com suporte a Ollama `localhost` sem API key) antes da Etapa 2 de revisão humana.
+   - **Motor de Pipeline, QA Gate & OCR:** correção de `NON_INSTRUMENT_ABBREVS`, `classify_equipment_kind`, escala `PressureSetting` (MPa/kPa/bar), QA Gate de metrologia/bounds/tags mesmo com `process_graph: None`, válvulas verticais rotacionadas em `stage5_svg.rs`, eliminação de colisões/empilhamentos em layout (`* 0.0`, overflow de instrumentos, `nav_packages`, `motor_rect`, `return_to`), OCR com passe 270°, cache de engine, lotes por página e guardião `expected_source_revision`.
+   - **Frontend, Templates & CI:** alinhamento de `TopologyVerification` e `OverlayBox` TS↔Rust, revalidação automática e bloqueio de botão no QA Gate (`ExportStep`), correção de `PreviewStep`/`ReviewStep`/`TagDatabaseView`/`FooterBar`/`GlobalTooltipLayer`/`ToolsView`, unificação dos templates oficiais (`VIT-101A` = `mm/s pk`, `LIT-102`), versão dinâmica em `StepperHeader`/`HelpAboutModals` e endurecimento do `release-on-tag.yml` (4 manifests + workspace principal + `THIRD-PARTY-NOTICES.txt`).
+2. **Limitações remanescentes:**
+   - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana (`VIS-07`):** permanecem `NÃO EXECUTADO` no pipeline automatizado.
+   - **Assinatura Authenticode:** continua condicional aos Secrets `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD`.
+
 

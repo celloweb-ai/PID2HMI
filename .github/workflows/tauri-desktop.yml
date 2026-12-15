@@ -158,6 +158,22 @@ jobs:
           Copy-Item -LiteralPath "../../../LICENSE" -Destination (Join-Path $stagingDir "LICENSE.txt")
 
           @(
+            "PID2HMI — Avisos de Licenças de Terceiros (Third-Party Notices)"
+            "==============================================================="
+            ""
+            "1. acadrust (leitura DXF/DWG): MPL-2.0 (Mozilla Public License 2.0)."
+            "   Código-fonte upstream: https://crates.io/crates/acadrust"
+            ""
+            "2. Biblioteca de símbolos ISA-101 / referência visual: CC BY 4.0."
+            "   Atribuição detalhada disponível na aba Qualidade -> Símbolos e na janela Sobre."
+            ""
+            "3. Fontes DejaVu (DejaVu Sans / DejaVu Sans Bold embarcadas para SVG/raster):"
+            "   Bitstream Vera License / Arev Fonts License (http://dejavu-fonts.github.io/License.html)."
+            ""
+            "4. Projeto PID2HMI: Licença MIT (consulte LICENSE.txt)."
+          ) | Set-Content -LiteralPath (Join-Path $stagingDir "THIRD-PARTY-NOTICES.txt") -Encoding UTF8
+
+          @(
             "PID2HMI v$version — Versão Portátil (Windows x64)"
             "================================================"
             ""
@@ -168,12 +184,12 @@ jobs:
             "Recursos incluídos no executável único:"
             "  - Interface Tauri v2 + motor 100% Rust (ISA-5.1 / ISA-101)."
             "  - Prévia visual real para DXF/DWG, PDF multi-página (offline) e imagens."
-            "  - Catálogo embutido de 50+ unidades de engenharia (bar ≠ bara ≠ barg; mm/s ≠ mm/s pk) e exportação exclusiva para AVEVA PI Vision (SVG 4K, PNG/JPG 4K & 3072×1806 e pacote ZIP com QA Gate bloqueante)."
+            "  - Catálogo embutido de 50+ unidades de engenharia (bar != bara != barg; mm/s != mm/s pk) e exportação exclusiva para AVEVA PI Vision (SVG 4K, PNG/JPG 4K & 3072x1806 e pacote ZIP com QA Gate bloqueante)."
             ""
             "Requisitos:"
             "  - Windows 10 / 11 (64 bits) com Microsoft Edge WebView2 Runtime (nativo no Windows)."
             ""
-            "Licença: MIT (consulte LICENSE.txt)."
+            "Licença: MIT (consulte LICENSE.txt e THIRD-PARTY-NOTICES.txt)."
           ) | Set-Content -LiteralPath (Join-Path $stagingDir "README-PORTABLE.txt") -Encoding UTF8
 
           $portableZip = Join-Path $out "${portableFolderName}.zip"

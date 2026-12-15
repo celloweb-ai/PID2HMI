@@ -93,7 +93,7 @@ mod imp {
         pub fn new(config: &OcrModelConfig) -> Result<Self> {
             let _ = config;
             bail!(
-                "OCR backend (oar-ocr + PP-OCRv5 + PP-LCNet_x1_0_textline_ori) is not enabled in this build. Rebuild with `--features oar-ocr` (or `--features ocr` in pid-iced)."
+                "OCR backend (oar-ocr + PP-OCRv5 + PP-LCNet_x1_0_textline_ori) is not enabled in this build. Rebuild with `--features oar-ocr` (or `--features ocr` in pid-desktop)."
             )
         }
 

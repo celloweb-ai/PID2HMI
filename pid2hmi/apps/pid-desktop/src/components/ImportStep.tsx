@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Cpu,
   Database,
   FilePlus2,
   SlidersHorizontal,
@@ -10,7 +13,8 @@ import {
   Undo2,
   UploadCloud,
 } from "lucide-react";
-import type { ActiveNav, AppSnapshot } from "../types";
+import { isTauriRuntime } from "../api";
+import type { ActiveNav, AppSnapshot, PipelineProgress, VlmConfigInput } from "../types";
 import { tr, type Lang } from "../i18n";
 
 interface ImportStepProps {
@@ -18,6 +22,21 @@ interface ImportStepProps {
   busy: boolean;
   dragOver: boolean;
   lang: Lang;
+  vlmEndpoint: string;
+  onSetVlmEndpoint: (v: string) => void;
+  vlmModel: string;
+  onSetVlmModel: (v: string) => void;
+  vlmApiKey: string;
+  onSetVlmApiKey: (v: string) => void;
+  vlmRequireCompleteTiles: boolean;
+  onSetVlmRequireCompleteTiles: (v: boolean) => void;
+  pdfiumDir: string;
+  onSetPdfiumDir: (v: string) => void;
+  onRunVlmExtraction: (
+    vlmConfig: VlmConfigInput,
+    vlmConsentAcknowledged: boolean,
+    pdfiumDir: string | null
+  ) => Promise<boolean>;
   onPickAny: () => void;
   onLoadSampleDemo: () => Promise<void>;
   onUndo: () => void;
@@ -30,11 +49,34 @@ interface ImportStepProps {
   onNavigate: (nav: ActiveNav) => void;
 }
 
+function isLoopbackEndpoint(url: string): boolean {
+  const low = url.trim().toLowerCase();
+  return (
+    low.startsWith("http://localhost") ||
+    low.startsWith("https://localhost") ||
+    low.startsWith("http://127.0.0.1") ||
+    low.startsWith("https://127.0.0.1") ||
+    low.startsWith("http://[::1]") ||
+    low.startsWith("https://[::1]")
+  );
+}
+
 export function ImportStep({
   snapshot,
   busy,
   dragOver,
   lang,
+  vlmEndpoint,
+  onSetVlmEndpoint,
+  vlmModel,
+  onSetVlmModel,
+  vlmApiKey,
+  onSetVlmApiKey,
+  vlmRequireCompleteTiles,
+  onSetVlmRequireCompleteTiles,
+  pdfiumDir,
+  onSetPdfiumDir,
+  onRunVlmExtraction,
   onPickAny,
   onLoadSampleDemo,
   onUndo,
@@ -42,8 +84,76 @@ export function ImportStep({
   onNavigate,
 }: ImportStepProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showVlmPanel, setShowVlmPanel] = useState(false);
+  const [showVlmConsent, setShowVlmConsent] = useState(false);
+  const [vlmProgress, setVlmProgress] = useState<PipelineProgress | null>(null);
   const { quality } = snapshot;
   const hasLoaded = quality.total > 0 || snapshot.has_experion_model || snapshot.preview.has_source_preview;
+  const supportsVlmSource =
+    snapshot.preview.source_kind === "pdf_document" ||
+    snapshot.preview.source_kind === "raster_image";
+  const vlmEndpointTrimmed = vlmEndpoint.trim();
+  const vlmReady =
+    Boolean(vlmEndpointTrimmed) &&
+    (Boolean(vlmApiKey.trim()) || isLoopbackEndpoint(vlmEndpointTrimmed));
+
+  useEffect(() => {
+    setVlmProgress(null);
+  }, [snapshot.source_revision]);
+
+  useEffect(() => {
+    if (!showVlmConsent) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowVlmConsent(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showVlmConsent]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<PipelineProgress>("pid2hmi://pipeline-progress", (event) => {
+      if (!disposed) setVlmProgress(event.payload);
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const executeVlmExtraction = async () => {
+    setVlmProgress({
+      stage: "ingest",
+      percent: 8,
+      message: tr(
+        lang,
+        "Preparando recortes HD do P&ID para extração VLM antes da Etapa 2...",
+        "Preparing HD P&ID tiles for VLM extraction before Step 2..."
+      ),
+    });
+    const ok = await onRunVlmExtraction(
+      {
+        endpoint_url: vlmEndpointTrimmed,
+        api_key: vlmApiKey.trim(),
+        model: vlmModel.trim() || "gpt-4o",
+        timeout_secs: 90,
+        require_complete_tiles: vlmRequireCompleteTiles,
+      },
+      true,
+      pdfiumDir.trim() || null
+    );
+    if (!ok) {
+      setVlmProgress(null);
+    }
+  };
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col space-y-6 px-6 py-7">
@@ -408,6 +518,212 @@ export function ImportStep({
           </div>
         )}
       </div>
+
+      {/* Optional Step-1 VLM Assisted Extraction (runs BEFORE Step 2 Review — AUD-C09) */}
+      {supportsVlmSource && (
+        <div className="hmi-panel space-y-4 p-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="neu-icon-orb h-9 w-9" style={{ color: "var(--hmi-violet)" }}>
+                <Cpu className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="text-xs font-extrabold">
+                  {tr(
+                    lang,
+                    "Extração Assistida por IA Visual — VLM (Opcional, antes da Revisão)",
+                    "Vision AI Assisted Extraction — VLM (Optional, before Review)"
+                  )}
+                </div>
+                <p style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[11px]">
+                  {tr(
+                    lang,
+                    "Roda na Etapa 1 sobre o PDF/imagem importado e carrega o resultado na Etapa 2 para revisão humana antes de exportar. Suporta HTTPS remoto ou Ollama local (localhost sem API key).",
+                    "Runs in Step 1 on the imported PDF/image and loads the result into Step 2 for human review before export. Supports remote HTTPS or local Ollama (localhost without API key)."
+                  )}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowVlmPanel((v) => !v)}
+              className={`hmi-btn h-8 px-3 text-[11.5px] ${showVlmPanel ? "hmi-btn-indigo" : ""}`}
+            >
+              <span>{tr(lang, "Configurar VLM", "Configure VLM")}</span>
+              {showVlmPanel ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+
+          {showVlmPanel && (
+            <div style={{ borderTop: "1px solid var(--hmi-divider)" }} className="space-y-3.5 pt-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <label className="block">
+                  <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
+                    {tr(lang, "Endpoint VLM (HTTPS ou localhost/Ollama)", "VLM Endpoint (HTTPS or localhost/Ollama)")}
+                  </span>
+                  <input
+                    type="text"
+                    value={vlmEndpoint}
+                    onChange={(e) => onSetVlmEndpoint(e.target.value)}
+                    placeholder="https://api.openai.com/v1/chat/completions"
+                    className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
+                  />
+                </label>
+                <label className="block">
+                  <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
+                    {tr(lang, "Modelo VLM", "VLM Model")}
+                  </span>
+                  <input
+                    type="text"
+                    value={vlmModel}
+                    onChange={(e) => onSetVlmModel(e.target.value)}
+                    placeholder="gpt-4o / qwen2.5vl"
+                    className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
+                  />
+                </label>
+                <label className="block">
+                  <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
+                    {tr(
+                      lang,
+                      "API Key (opcional para localhost / Ollama)",
+                      "API Key (optional for localhost / Ollama)"
+                    )}
+                  </span>
+                  <input
+                    type="password"
+                    value={vlmApiKey}
+                    onChange={(e) => onSetVlmApiKey(e.target.value)}
+                    placeholder="sk-... (vazio para localhost)"
+                    className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
+                  />
+                </label>
+                <label className="block">
+                  <span style={{ color: "var(--hmi-muted)" }} className="text-[10.5px] font-semibold">
+                    {tr(lang, "Pasta pdfium.dll (opcional)", "pdfium.dll folder (optional)")}
+                  </span>
+                  <input
+                    type="text"
+                    value={pdfiumDir}
+                    onChange={(e) => onSetPdfiumDir(e.target.value)}
+                    placeholder="C:\PID2HMI\"
+                    className="hmi-input mt-1 w-full px-3 py-1.5 text-[11.5px]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="flex cursor-pointer items-center gap-2.5 text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={vlmRequireCompleteTiles}
+                    onChange={(e) => onSetVlmRequireCompleteTiles(e.target.checked)}
+                    className="neu-switch"
+                  />
+                  <span>
+                    {tr(
+                      lang,
+                      "Exigir 100% dos tiles sem falhas na extração VLM",
+                      "Require 100% of VLM tiles to succeed without partial failure"
+                    )}
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={busy || !vlmReady}
+                  onClick={() => setShowVlmConsent(true)}
+                  className="hmi-btn hmi-btn-violet h-9 px-4 text-xs"
+                >
+                  <Cpu className="h-3.5 w-3.5" />
+                  <span>
+                    {tr(lang, "Extrair P&ID com VLM → Etapa 2", "Extract P&ID with VLM → Step 2")}
+                  </span>
+                </button>
+              </div>
+
+              {vlmProgress && (
+                <div className="hmi-subtle space-y-2 p-3.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span style={{ color: "var(--hmi-teal)" }} className="font-mono-tech font-bold">
+                      [{vlmProgress.stage.toUpperCase()}] {vlmProgress.message}
+                    </span>
+                    <span className="font-mono-tech font-extrabold">{vlmProgress.percent}%</span>
+                  </div>
+                  <div className="neu-progress-track h-2 w-full">
+                    <div
+                      style={{ width: `${Math.min(100, Math.max(4, vlmProgress.percent))}%` }}
+                      className="neu-progress-fill h-full transition-all duration-300"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Explicit VLM External Transmission Consent Modal (SEG-02 / SEG-03) */}
+      {showVlmConsent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={() => setShowVlmConsent(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="hmi-panel w-full max-w-lg space-y-4 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 text-sm font-bold text-[var(--hmi-warning)]">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                {tr(
+                  lang,
+                  "Confirmar envio de dados do P&ID ao endpoint VLM",
+                  "Confirm P&ID data transmission to VLM endpoint"
+                )}
+              </span>
+            </div>
+            <div className="space-y-2 text-xs leading-relaxed">
+              <p>
+                {tr(
+                  lang,
+                  "Ao continuar, o PID2HMI transmitirá recortes PNG em alta resolução do P&ID (incluindo legenda/carimbo) e dicas de texto vetorial para o endpoint abaixo, abrindo o resultado na Etapa 2 para revisão humana:",
+                  "By continuing, PID2HMI will transmit high-resolution PNG tiles of the P&ID (including titleblock) and vector text hints to the endpoint below, opening the result in Step 2 for human review:"
+                )}
+              </p>
+              <div className="hmi-subtle p-2.5 text-[11px]">
+                <div style={{ color: "var(--hmi-muted)" }} className="font-bold uppercase">
+                  {tr(lang, "Endpoint de destino", "Destination endpoint")}
+                </div>
+                <div className="font-mono-tech mt-0.5 break-all font-semibold">
+                  {vlmEndpointTrimmed}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowVlmConsent(false)}
+                className="hmi-btn h-8 px-3.5 text-xs"
+              >
+                {tr(lang, "Cancelar (não enviar)", "Cancel (do not send)")}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setShowVlmConsent(false);
+                  void executeVlmExtraction();
+                }}
+                className="hmi-btn hmi-btn-teal h-8 px-4 text-xs"
+              >
+                {tr(lang, "Confirmar envio ao VLM", "Confirm VLM transmission")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

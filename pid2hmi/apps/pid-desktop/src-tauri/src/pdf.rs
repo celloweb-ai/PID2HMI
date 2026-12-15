@@ -38,23 +38,30 @@ pub const HYBRID_OUTLINED_PATH_THRESHOLD: usize = 2_500;
 const HYBRID_SHORT_PATHS_PER_WORD: usize = 25;
 
 /// Abreviações comuns de tubulação, notas e carimbo de P&ID que NÃO são tags de instrumentos ISA-5.1.
-const NON_INSTRUMENT_ABBREVS: &[&str] = &[
-    "TO", "IN", "IS", "AT", "AS", "BY", "IF", "OR", "OF", "ON", "NO", "NC", "UP", "HI", "LO", "TP",
-    "LP", "HP", "MP", "RF", "BW", "SW", "WN", "SO", "BL", "FL", "SS", "CS", "VC", "DN", "NB", "PN",
-    "CL", "ID", "OD", "JB", "TB", "IO", "AC", "DC", "HZ", "KW", "MW", "KG", "MM", "CM", "API",
-    "PSI", "BAR", "TYP", "REF", "REV", "STD", "SCH", "NPS", "ESD", "PSD", "DCS", "PLC", "SIS",
-    "HMI", "UCP", "MCC", "FGS", "BMS", "UPS", "RPM", "BPD", "GPM", "LPH", "MIN", "MAX", "QTY",
-    "REQ", "AUX", "EXT", "INT", "SYS", "VNT", "DRN", "STM", "WTR", "AIR", "NIT", "PIG", "GAS",
-    "OIL", "MOD", "DWG", "FIG", "TAB", "SEC", "POS", "TAG", "END", "ALL", "ANY", "FOR", "NOT",
-    "AND", "THE", "PER", "VIA", "OUT", "SET", "RUN", "OFF", "USE", "SEE", "NEW", "OLD", "NOM",
-    "CAP", "MAT", "CSO", "CSC", "VFD", "VSD", "DOL", "LCP", "RTJ", "NPT", "FLG", "PSIG", "BARG",
-    "DEGC", "DEGF", "SCFM", "ACFM", "ANSI", "ASME", "ISO", "NOTE", "NOTES", "SPEC", "LINE", "PIPE",
-    "SKID", "PUMP", "TANK", "VENT", "FROM", "AREA", "UNIT", "SIZE", "FLOW", "TEMP", "HIGH", "OPEN",
-    "TRIP", "STOP", "LINK", "PART", "TYPE", "DATA", "MAIN", "SEAL", "LUBE", "FIRE", "FUEL", "HOLD",
-    "DONE", "AUTO", "HAND", "CLASS", "STAGE", "TRAIN", "ALLOY", "WATER", "VALVE", "SPARE", "QUILL",
-    "ICSS", "HPV", "LPD", "RS", "PL", "DRAIN", "FLARE", "STEAM", "COND", "NOZZ", "BLIND", "CONN",
-    "VMS", "ASU",
+pub(crate) const NON_INSTRUMENT_ABBREVS: &[&str] = &[
+    "TO", "IN", "BY", "IF", "OR", "OF", "ON", "NO", "NC", "UP", "LO", "TP", "LP", "HP", "MP", "RF",
+    "BW", "SW", "WN", "SO", "BL", "FL", "SS", "CS", "VC", "DN", "NB", "PN", "CL", "ID", "OD", "JB",
+    "TB", "IO", "DC", "HZ", "KW", "MW", "KG", "MM", "CM", "API", "PSI", "BAR", "TYP", "REF", "REV",
+    "STD", "SCH", "NPS", "ESD", "PSD", "DCS", "PLC", "SIS", "HMI", "UCP", "MCC", "FGS", "BMS",
+    "UPS", "RPM", "BPD", "GPM", "LPH", "MIN", "MAX", "QTY", "REQ", "AUX", "EXT", "INT", "SYS",
+    "VNT", "DRN", "STM", "WTR", "AIR", "NIT", "PIG", "GAS", "OIL", "MOD", "DWG", "FIG", "TAB",
+    "SEC", "POS", "TAG", "END", "ALL", "ANY", "FOR", "NOT", "AND", "THE", "PER", "VIA", "OUT",
+    "SET", "RUN", "OFF", "USE", "SEE", "NEW", "OLD", "NOM", "CAP", "MAT", "CSO", "CSC", "VFD",
+    "VSD", "DOL", "LCP", "RTJ", "NPT", "FLG", "PSIG", "BARG", "DEGC", "DEGF", "SCFM", "ACFM",
+    "ANSI", "ASME", "ISO", "NOTE", "NOTES", "SPEC", "LINE", "PIPE", "SKID", "PUMP", "TANK", "VENT",
+    "FROM", "AREA", "UNIT", "SIZE", "FLOW", "TEMP", "HIGH", "OPEN", "TRIP", "STOP", "LINK", "PART",
+    "TYPE", "DATA", "MAIN", "SEAL", "LUBE", "FIRE", "FUEL", "HOLD", "DONE", "AUTO", "HAND",
+    "CLASS", "STAGE", "TRAIN", "ALLOY", "WATER", "VALVE", "SPARE", "QUILL", "ICSS", "HPV", "LPD",
+    "RS", "PL", "DRAIN", "FLARE", "STEAM", "COND", "NOZZ", "BLIND", "CONN", "VMS", "ASU",
 ];
+
+/// Prefixos ISA-5.1 válidos quando hifenizados (`AT-101`, `HI-201`, `AS-301`, `AC-401`, `IS-501`)
+/// que coincidem com palavras/abreviações comuns em inglês quando isoladas — bloqueados apenas
+/// em emparelhamento de bolha dividida ou tokens sem hífen (AUD-C03).
+const AMBIGUOUS_SPLIT_ONLY_ABBREVS: &[&str] = &["IS", "AT", "AS", "HI", "AC"];
+
+/// Prefixos de equipamentos de 1 letra amplamente usados em P&IDs (`P-101A/B`, `V-201`, `E-301`).
+const SINGLE_LETTER_EQUIP_PREFIXES: &[&str] = &["P", "K", "C", "E", "V", "D", "T", "R", "F", "M"];
 
 /// Prefixos industriais amplamente usados em P&IDs (ISA-5.1 + segurança/válvulas/equipamentos).
 const KNOWN_INDUSTRIAL_PREFIXES: &[&str] = &[
@@ -317,7 +324,7 @@ fn strip_wrapper_punct(s: &str) -> &str {
 /// - Reduções / dimensões (`16X12-300`, `18X12`, `12X08`, `20X16-20`);
 /// - Classes de tubulação / isolamento com 3+ segmentos onde um segmento intermediário inicia por
 ///   letra + dígito (`03-A5DN-2RNX`, `01-A2N-2RBC`, `01-B5DN-2RBX`, `01-A2-2RBC`).
-fn is_piping_spec_or_reducer_suffix(suffix: &str) -> bool {
+pub(crate) fn is_piping_spec_or_reducer_suffix(suffix: &str) -> bool {
     let segments: Vec<&str> = suffix.split('-').collect();
     // Qualquer segmento com `<dígito>X<dígito>` (ex.: `16X12`, `12X08`, `20X16`)
     for seg in &segments {
@@ -692,7 +699,10 @@ fn canonical(s: &str) -> Option<String> {
     }
     let normalized = pid_isa::normalize_tag_text(&upper);
     let (prefix, suffix) = normalized.split_once('-')?;
-    if !is_valid_single_prefix(prefix) {
+    let valid_prefix = is_valid_single_prefix(prefix)
+        || AMBIGUOUS_SPLIT_ONLY_ABBREVS.contains(&prefix)
+        || SINGLE_LETTER_EQUIP_PREFIXES.contains(&prefix);
+    if !valid_prefix {
         return None;
     }
     if is_valid_extended_suffix(suffix) {
@@ -710,14 +720,14 @@ fn all_same_char(s: &str) -> bool {
 }
 
 /// Verifica se um token de letras simples (`2..=5` maiúsculas) é um prefixo válido de bolha ISA-5.1
-/// ou código industrial de instrumentação/válvula.
+/// ou código industrial de instrumentação/válvula (bloqueia palavras inglesas ambíguas sem hífen).
 pub fn is_valid_single_prefix(part: &str) -> bool {
     let upper = part.to_ascii_uppercase();
     let part = upper.as_str();
     if !(2..=5).contains(&part.len()) || !part.bytes().all(|b| b.is_ascii_uppercase()) {
         return false;
     }
-    if NON_INSTRUMENT_ABBREVS.contains(&part) {
+    if NON_INSTRUMENT_ABBREVS.contains(&part) || AMBIGUOUS_SPLIT_ONLY_ABBREVS.contains(&part) {
         return false;
     }
     if KNOWN_INDUSTRIAL_PREFIXES.contains(&part) {
@@ -730,6 +740,11 @@ pub fn is_valid_single_prefix(part: &str) -> bool {
         return false;
     };
     pid_isa::check_tag(&probe).warnings.is_empty()
+}
+
+fn is_single_letter_equip_prefix(token: &str) -> bool {
+    let cleaned = strip_wrapper_punct(token).to_ascii_uppercase();
+    SINGLE_LETTER_EQUIP_PREFIXES.contains(&cleaned.as_str())
 }
 
 /// Verifica se um token (simples como `PSV`/`XS`/`ZSO` ou composto como `LG/LIT`) é prefixo de bolha.
@@ -850,6 +865,7 @@ pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
         let letters = parsed.function_letters();
         if !KNOWN_INDUSTRIAL_PREFIXES.contains(&letters.as_str())
             || NON_INSTRUMENT_ABBREVS.contains(&letters.as_str())
+            || AMBIGUOUS_SPLIT_ONLY_ABBREVS.contains(&letters.as_str())
         {
             return None;
         }
@@ -876,7 +892,8 @@ pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
         // e possuem pelo menos 2 dígitos iniciais (`P-01`, `V-100`, `M-1131-01`, nunca referência `D-2`).
         if NON_INSTRUMENT_ABBREVS.contains(&letters.as_str())
             || (letters.len() == 1
-                && (!KNOWN_INDUSTRIAL_PREFIXES.contains(&letters.as_str()) || leading_digits < 2))
+                && (!SINGLE_LETTER_EQUIP_PREFIXES.contains(&letters.as_str())
+                    || leading_digits < 2))
             || is_piping_spec_or_reducer_suffix(&parsed.suffix)
         {
             return None;
@@ -884,9 +901,13 @@ pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
         return Some((parsed.full_code(), false));
     }
 
-    // Fallback para formatos industriais estendidos (`SPS-121103A/B`, `PI-1211-05-A`, `PI-1211AB`, `HPL-1196A`).
+    // Fallback para formatos industriais estendidos (`SPS-121103A/B`, `P-101A/B`, `AT-101A/B`, `PI-1211-05-A`).
     let (prefix, suffix) = normalized.split_once('-')?;
-    if NON_INSTRUMENT_ABBREVS.contains(&prefix) || !is_valid_single_prefix(prefix) {
+    let valid_hyphen_prefix = is_valid_single_prefix(prefix)
+        || AMBIGUOUS_SPLIT_ONLY_ABBREVS.contains(&prefix)
+        || (SINGLE_LETTER_EQUIP_PREFIXES.contains(&prefix)
+            && suffix.bytes().take_while(|b| b.is_ascii_digit()).count() >= 2);
+    if NON_INSTRUMENT_ABBREVS.contains(&prefix) || !valid_hyphen_prefix {
         return None;
     }
     if is_valid_extended_suffix(suffix) {
@@ -898,23 +919,32 @@ pub(crate) fn whole_word_tag(raw: &str) -> Option<(String, bool)> {
 fn merge_alarm_limits(
     target: &mut Option<pid_tags::AlarmLimits>,
     incoming: Option<pid_tags::AlarmLimits>,
-) {
+) -> bool {
     let Some(inc) = incoming else {
-        return;
+        return false;
     };
+    if !inc.has_any() {
+        return false;
+    }
     let dst = target.get_or_insert_with(pid_tags::AlarmLimits::default);
-    if dst.ll.is_none() && inc.ll.is_some() {
-        dst.ll = inc.ll;
+    let mut changed = false;
+    for (slot, src) in [
+        (&mut dst.ll, inc.ll),
+        (&mut dst.l, inc.l),
+        (&mut dst.h, inc.h),
+        (&mut dst.hh, inc.hh),
+    ] {
+        if let Some(val) = src {
+            let should_apply = slot.is_none()
+                || (matches!(slot, Some(pid_tags::AlarmLimit::Configured))
+                    && matches!(val, pid_tags::AlarmLimit::Value(_)));
+            if should_apply {
+                *slot = Some(val);
+                changed = true;
+            }
+        }
     }
-    if dst.l.is_none() && inc.l.is_some() {
-        dst.l = inc.l;
-    }
-    if dst.h.is_none() && inc.h.is_some() {
-        dst.h = inc.h;
-    }
-    if dst.hh.is_none() && inc.hh.is_some() {
-        dst.hh = inc.hh;
-    }
+    changed
 }
 
 fn intrinsic_alarm_limits_for_tag(tag: &str) -> Option<pid_tags::AlarmLimits> {
@@ -944,7 +974,7 @@ fn intrinsic_alarm_limits_for_tag(tag: &str) -> Option<pid_tags::AlarmLimits> {
 fn merge_pending_safety(
     target: &mut pid_pipeline::SafetyClassification,
     incoming: pid_pipeline::SafetyClassification,
-) {
+) -> bool {
     if target.confirmation == pid_pipeline::SafetyConfirmation::Unverified
         && target.functions.is_empty()
         && target.suggested_function.is_none()
@@ -952,6 +982,9 @@ fn merge_pending_safety(
             || incoming.confirmation != pid_pipeline::SafetyConfirmation::Unverified)
     {
         *target = incoming;
+        true
+    } else {
+        false
     }
 }
 
@@ -1254,32 +1287,42 @@ fn annotations_to_words(
 }
 
 /// Converte spans de texto extraídos pelo `pdf_oxide` (coordenadas PDF Y-up) em palavras
-/// com bounding boxes normalizadas para origem topo-esquerda (Y-down), preservando
-/// orientação real (`rotation_degrees`) e quebras de linha verticais em spans multi-linha.
-fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Word> {
+/// com bounding boxes normalizadas para origem topo-esquerda (Y-down), aplicando deslocamento
+/// do MediaBox, `/Rotate` da página, orientação real (`rotation_degrees`) e quebras de linha.
+fn spans_to_words(
+    spans: &[pdf_oxide::layout::TextSpan],
+    media_origin: (f64, f64),
+    raw_size: (f64, f64),
+    rotation: i32,
+) -> Vec<Word> {
     let mut words = Vec::new();
     for span in spans {
         let trimmed = span.text.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let x0 = f64::from(span.bbox.x);
-        let w = f64::from(span.bbox.width).max(0.0);
-        let h = f64::from(span.bbox.height).max(0.0);
-        let y_pdf = f64::from(span.bbox.y);
-        if !x0.is_finite() || !w.is_finite() || !h.is_finite() || !y_pdf.is_finite() {
+        let raw_x0 = f64::from(span.bbox.x);
+        let raw_w = f64::from(span.bbox.width).max(0.0);
+        let raw_h = f64::from(span.bbox.height).max(0.0);
+        let raw_y = f64::from(span.bbox.y);
+        if !raw_x0.is_finite() || !raw_w.is_finite() || !raw_h.is_finite() || !raw_y.is_finite() {
             continue;
         }
-        let rot_norm = span.rotation_degrees.rem_euclid(360.0);
+        let ([x0, y_top, x1_mapped, y_bot], (disp_w, disp_h)) = pdf_rect_to_top_left(
+            [raw_x0, raw_y, raw_x0 + raw_w, raw_y + raw_h],
+            media_origin,
+            raw_size,
+            rotation,
+        );
+        let w = (x1_mapped - x0).max(0.0);
+        let rot_norm = (span.rotation_degrees + rotation as f32).rem_euclid(360.0);
         let is_rot = (rot_norm.rem_euclid(180.0) - 90.0).abs() <= 20.0;
         let going_up = (rot_norm - 90.0).abs() <= 20.0;
-        let y_top = (page_h - (y_pdf + h)).clamp(0.0, page_h);
-        let y_bot = (page_h - y_pdf).clamp(y_top, page_h);
         let effective_h = (y_bot - y_top).max(f64::from(span.font_size).max(1.0));
         let y_bot_adj = if y_bot > y_top {
             y_bot
         } else {
-            (y_top + effective_h).min(page_h)
+            (y_top + effective_h).min(disp_h)
         };
 
         let lines: Vec<&str> = trimmed
@@ -1293,19 +1336,19 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
 
         let line_h = ((y_bot_adj - y_top) / lines.len() as f64).max(1.0);
         for (li, line) in lines.iter().enumerate() {
-            let ly0 = (y_top + li as f64 * line_h).min(page_h);
-            let ly1 = (ly0 + line_h).min(page_h);
+            let ly0 = (y_top + li as f64 * line_h).min(disp_h);
+            let ly1 = (ly0 + line_h).min(disp_h);
             let total_chars = line.chars().count().max(1) as f64;
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() <= 1 {
                 let x1 = if w > 0.0 {
-                    x0 + w
+                    (x0 + w).min(disp_w)
                 } else {
-                    x0 + total_chars * line_h * 0.5
+                    (x0 + total_chars * line_h * 0.5).min(disp_w)
                 };
                 words.push(Word {
                     text: line.to_string(),
-                    b: [x0, ly0, x1, ly1],
+                    b: [x0, ly0, x1.max(x0), ly1],
                     rotated: Some(is_rot),
                 });
                 continue;
@@ -1325,7 +1368,7 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
                 let start_frac = cursor_chars as f64 / total_chars;
                 let end_frac = ((cursor_chars + token_chars) as f64 / total_chars).min(1.0);
                 if is_rot {
-                    let x1 = (x0 + span_w).max(x0 + 1.0);
+                    let x1 = (x0 + span_w).max(x0 + 1.0).min(disp_w);
                     let (ty0, ty1) = if going_up {
                         let b1 = ly1 - span_h * start_frac;
                         let b0 = (ly1 - span_h * end_frac).clamp(ly0, (b1 - 1.0).max(ly0));
@@ -1341,8 +1384,8 @@ fn spans_to_words(spans: &[pdf_oxide::layout::TextSpan], page_h: f64) -> Vec<Wor
                         rotated: Some(true),
                     });
                 } else {
-                    let tx0 = x0 + span_w * start_frac;
-                    let tx1 = (x0 + span_w * end_frac).max(tx0 + 1.0);
+                    let tx0 = (x0 + span_w * start_frac).min(disp_w);
+                    let tx1 = (x0 + span_w * end_frac).max(tx0 + 1.0).min(disp_w);
                     words.push(Word {
                         text: token.to_string(),
                         b: [tx0, ly0, tx1, ly1],
@@ -1626,7 +1669,7 @@ fn is_titleblock_anchor_label(text: &str) -> bool {
     let clean: String = text
         .trim()
         .trim_end_matches(':')
-        .to_ascii_uppercase()
+        .to_uppercase()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -1645,7 +1688,7 @@ fn is_titleblock_anchor_label(text: &str) -> bool {
 }
 
 fn is_titleblock_noise(text: &str) -> bool {
-    let up = text.trim().to_ascii_uppercase();
+    let up = text.trim().to_uppercase();
     if up.len() < 3 {
         return true;
     }
@@ -1748,7 +1791,7 @@ fn is_titleblock_noise(text: &str) -> bool {
 fn is_generic_pid_subtitle(text: &str) -> bool {
     let clean: String = text
         .trim()
-        .to_ascii_uppercase()
+        .to_uppercase()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -2166,7 +2209,13 @@ pub fn extract_project_from_pages_with_diagnostics(
     name: &str,
     pages: Vec<ExtractedPage>,
 ) -> Result<(Project, PdfDiagnostics), String> {
-    extract_project_from_pages_labeled(name, pages, "pt; origin=top-left; y=down; pdf_oxide native")
+    let default_catalog = crate::domain::Catalog::default();
+    extract_project_from_pages_labeled_with_catalog(
+        name,
+        pages,
+        "pt; origin=top-left; y=down; pdf_oxide native",
+        &default_catalog,
+    )
 }
 
 /// Variante com etiqueta customizada de origem de coordenadas (ex.: `pdfjs`, `windows-ocr`).
@@ -2174,6 +2223,22 @@ pub fn extract_project_from_pages_labeled(
     name: &str,
     pages: Vec<ExtractedPage>,
     coordinates_label: &str,
+) -> Result<(Project, PdfDiagnostics), String> {
+    let default_catalog = crate::domain::Catalog::default();
+    extract_project_from_pages_labeled_with_catalog(
+        name,
+        pages,
+        coordinates_label,
+        &default_catalog,
+    )
+}
+
+/// Variante com etiqueta customizada e catálogo de unidades ativo (AUD-M04).
+pub fn extract_project_from_pages_labeled_with_catalog(
+    name: &str,
+    pages: Vec<ExtractedPage>,
+    coordinates_label: &str,
+    catalog: &crate::domain::Catalog,
 ) -> Result<(Project, PdfDiagnostics), String> {
     if pages.is_empty() || pages.len() > MAX_PAGES {
         return Err(format!(
@@ -2400,7 +2465,11 @@ pub fn extract_project_from_pages_labeled(
 
         let mut edges: Vec<(usize, usize, f64, bool)> = Vec::new();
         for (i, w) in words.iter().enumerate() {
-            if used_words.contains(&i) || !is_valid_bubble_prefix(&w.text) {
+            if used_words.contains(&i) {
+                continue;
+            }
+            let is_equip_single = is_single_letter_equip_prefix(&w.text);
+            if !is_valid_bubble_prefix(&w.text) && !is_equip_single {
                 continue;
             }
             let rotated = w.is_vertical();
@@ -2418,6 +2487,11 @@ pub fn extract_project_from_pages_labeled(
                     continue;
                 }
                 let is_long_num = numeric(&n.text);
+                // Prefixos de equipamento de 1 letra (`P`, `V`, `E`, `K`) exigem número de 3+ dígitos
+                // (`101`, `101A`, `201A/B`) para não casarem com dígitos curtos de tabela/notas.
+                if is_equip_single && !is_long_num {
+                    continue;
+                }
                 if rotated {
                     let dx = (n.cx() - w.cx()).abs();
                     let dy = (n.cy() - w.cy()).abs();
@@ -2602,10 +2676,10 @@ pub fn extract_project_from_pages_labeled(
         // Passo final da página: associa unidades de engenharia explícitas, indicadores de alarme
         // (L, LL, H, HH, PAH, PAHH, PAL, PALL, etc.) e chamadas de segurança (PSD, ESD, F&G)
         // escritos próximos às bolhas no P&ID.
-        attach_nearby_pdf_units(&mut p, page_idx_1, &words, &used_words);
+        attach_nearby_pdf_units(&mut p, page_idx_1, size, &words, &used_words, catalog);
         attach_nearby_pdf_alarms_and_safety(&mut p, page_idx_1, size, &words, &used_words);
     }
-    propagate_same_loop_alarms(&mut p);
+    propagate_same_loop_alarms(&mut p, None);
 
     if p.instruments.is_empty() {
         if let Some(&pg) = diag.outlined_pages.first() {
@@ -2675,13 +2749,46 @@ fn match_explicit_pdf_unit(
     Some(candidate)
 }
 
+/// Reaproveita os extratores espaciais de unidades, alarmes e dicas PSD/ESD para entidades CAD (DXF/DWG)
+/// projetadas em um espaço Y-down (`page_size`), sem persistir `pdf_sources` artificiais (`AUD-H09`).
+pub(crate) fn enrich_cad_project_from_spatial_words(
+    project: &mut Project,
+    page_size: [f64; 2],
+    words: &[Word],
+    used_words: &HashSet<usize>,
+    catalog: &crate::domain::Catalog,
+    inst_coords_norm: &[(usize, [f64; 4])],
+) {
+    for &(idx, bbox) in inst_coords_norm {
+        if let Some(inst) = project.instruments.get_mut(idx) {
+            if inst.pdf_sources.is_empty() {
+                inst.pdf_sources.push(PdfSource {
+                    page: 1,
+                    page_size,
+                    bbox,
+                    method: "cad-spatial-temp".to_string(),
+                    raw_text: inst.tag.clone(),
+                    coordinates: "cad-norm".to_string(),
+                });
+            }
+        }
+    }
+    attach_nearby_pdf_units(project, 1, page_size, words, used_words, catalog);
+    attach_nearby_pdf_alarms_and_safety(project, 1, page_size, words, used_words);
+    for inst in &mut project.instruments {
+        inst.pdf_sources.retain(|s| s.method != "cad-spatial-temp");
+    }
+}
+
 fn attach_nearby_pdf_units(
     project: &mut Project,
     page_idx_1: usize,
+    page_size: [f64; 2],
     words: &[Word],
     used_words: &HashSet<usize>,
+    catalog: &crate::domain::Catalog,
 ) {
-    let catalog = crate::domain::Catalog::default();
+    let scale = (page_size[0].max(page_size[1]) / 1000.0).clamp(1.0, 5.0);
     let mut unit_tokens: Vec<(String, f64, f64)> = Vec::new();
 
     let mut skip_next = false;
@@ -2701,8 +2808,8 @@ fn attach_nearby_pdf_units(
         let cy = (w.b[1] + w.b[3]) * 0.5;
         let prev_is_num = idx > 0 && {
             let pw = &words[idx - 1];
-            let same_line = (((pw.b[1] + pw.b[3]) * 0.5) - cy).abs() <= 8.0;
-            let close_x = w.b[0] >= pw.b[2] - 2.0 && w.b[0] - pw.b[2] <= 18.0;
+            let same_line = (((pw.b[1] + pw.b[3]) * 0.5) - cy).abs() <= 8.0 * scale;
+            let close_x = w.b[0] >= pw.b[2] - 2.0 * scale && w.b[0] - pw.b[2] <= 18.0 * scale;
             same_line
                 && close_x
                 && pw
@@ -2720,11 +2827,11 @@ fn attach_nearby_pdf_units(
             && !words[idx + 1].is_vertical()
         {
             let nw = &words[idx + 1];
-            let same_line = (((nw.b[1] + nw.b[3]) * 0.5) - cy).abs() <= 8.0;
-            let close_x = nw.b[0] >= w.b[2] - 2.0 && nw.b[0] - w.b[2] <= 16.0;
+            let same_line = (((nw.b[1] + nw.b[3]) * 0.5) - cy).abs() <= 8.0 * scale;
+            let close_x = nw.b[0] >= w.b[2] - 2.0 * scale && nw.b[0] - w.b[2] <= 16.0 * scale;
             if same_line && close_x {
                 let pair = format!("{text} {}", nw.text.trim());
-                if let Some(unit) = match_explicit_pdf_unit(&pair, prev_is_num, &catalog) {
+                if let Some(unit) = match_explicit_pdf_unit(&pair, prev_is_num, catalog) {
                     let pcx = (w.b[0] + nw.b[2]) * 0.5;
                     unit_tokens.push((unit, pcx, cy));
                     matched_pair = true;
@@ -2733,7 +2840,7 @@ fn attach_nearby_pdf_units(
             }
         }
         if !matched_pair {
-            if let Some(unit) = match_explicit_pdf_unit(text, prev_is_num, &catalog) {
+            if let Some(unit) = match_explicit_pdf_unit(text, prev_is_num, catalog) {
                 unit_tokens.push((unit, cx, cy));
             }
         }
@@ -2767,9 +2874,9 @@ fn attach_nearby_pdf_units(
             let dx = ux - icx;
             let dy = uy - icy;
             let dist = (dx * dx + dy * dy).sqrt();
-            if dist <= 72.0 && dx.abs() <= 68.0 && dy.abs() <= 48.0 {
+            if dist <= 72.0 * scale && dx.abs() <= 68.0 * scale && dy.abs() <= 48.0 * scale {
                 // Slight preference for units placed directly to the right or below the tag bubble
-                let bias = if dx >= -10.0 && dy >= -10.0 {
+                let bias = if dx >= -10.0 * scale && dy >= -10.0 * scale {
                     0.85
                 } else {
                     1.0
@@ -2854,12 +2961,11 @@ fn parse_pdf_alarm_callout_token(
     if cleaned.is_empty() {
         return None;
     }
-    let (code_part, inline_val, used_trailing) =
-        if let Some((lhs, rhs)) = cleaned.split_once(['=', ':']) {
-            (lhs.trim(), parse_optional_setpoint_number(rhs), false)
-        } else {
-            (cleaned, None, false)
-        };
+    let (code_part, inline_val) = if let Some((lhs, rhs)) = cleaned.split_once(['=', ':']) {
+        (lhs.trim(), parse_optional_setpoint_number(rhs))
+    } else {
+        (cleaned, None)
+    };
     let parts: Vec<&str> = code_part
         .split(['/', '+'])
         .map(str::trim)
@@ -2900,12 +3006,7 @@ fn parse_pdf_alarm_callout_token(
         }
     }
     let consumed_trailing = parts.len() == 1 && inline_val.is_none() && trailing_num.is_some();
-    Some((
-        limits,
-        var_filter,
-        all_explicit,
-        used_trailing || consumed_trailing,
-    ))
+    Some((limits, var_filter, all_explicit, consumed_trailing))
 }
 
 fn parse_pdf_safety_callout_token(raw: &str) -> Option<pid_pipeline::SafetyFunction> {
@@ -2934,6 +3035,7 @@ fn attach_nearby_pdf_alarms_and_safety(
 ) {
     let pw = page_size[0];
     let ph = page_size[1];
+    let scale = (pw.max(ph) / 1000.0).clamp(1.0, 5.0);
     let mut alarm_callouts: Vec<NearbyAlarmCallout> = Vec::new();
     let mut safety_callouts: Vec<(pid_pipeline::SafetyFunction, f64, f64)> = Vec::new();
 
@@ -2955,7 +3057,9 @@ fn attach_nearby_pdf_alarms_and_safety(
 
         // Ignore drawing border grid markers and right-hand titleblock/general-notes legend area
         if pw > 300.0 && ph > 300.0 {
-            let near_border = cx <= 36.0 || cx >= pw - 36.0 || cy <= 36.0 || cy >= ph - 36.0;
+            let border = 36.0 * scale;
+            let near_border =
+                cx <= border || cx >= pw - border || cy <= border || cy >= ph - border;
             let in_titleblock = cx >= pw * 0.52 && cy >= ph * 0.74;
             let in_notes_column = pw >= 1000.0 && cx >= pw * 0.82 && cy < ph * 0.74;
             if near_border || in_titleblock || in_notes_column {
@@ -2973,8 +3077,8 @@ fn attach_nearby_pdf_alarms_and_safety(
             && !words[idx + 1].is_vertical()
         {
             let nw = &words[idx + 1];
-            let same_line = (((nw.b[1] + nw.b[3]) * 0.5) - cy).abs() <= 8.0;
-            let close_x = nw.b[0] >= w.b[2] - 2.0 && nw.b[0] - w.b[2] <= 18.0;
+            let same_line = (((nw.b[1] + nw.b[3]) * 0.5) - cy).abs() <= 8.0 * scale;
+            let close_x = nw.b[0] >= w.b[2] - 2.0 * scale && nw.b[0] - w.b[2] <= 18.0 * scale;
             if same_line && close_x {
                 parse_optional_setpoint_number(&nw.text)
             } else {
@@ -2991,10 +3095,10 @@ fn attach_nearby_pdf_alarms_and_safety(
                 skip_next = true;
             }
             let (max_dx, max_dy) = if is_explicit {
-                (76.0, 50.0)
+                (76.0 * scale, 50.0 * scale)
             } else {
                 // Single-letter H / L callouts only bind within tight edge distance of an instrument bubble
-                (34.0, 24.0)
+                (34.0 * scale, 24.0 * scale)
             };
             alarm_callouts.push(NearbyAlarmCallout {
                 limits,
@@ -3067,7 +3171,7 @@ fn attach_nearby_pdf_alarms_and_safety(
             };
             let edge_dx = (sx - src.bbox[2]).max(src.bbox[0] - sx).max(0.0);
             let edge_dy = (sy - src.bbox[3]).max(src.bbox[1] - sy).max(0.0);
-            if edge_dx <= 90.0 && edge_dy <= 60.0 {
+            if edge_dx <= 90.0 * scale && edge_dy <= 60.0 * scale {
                 let icx = (src.bbox[0] + src.bbox[2]) * 0.5;
                 let icy = (src.bbox[1] + src.bbox[3]) * 0.5;
                 let center_dist = ((sx - icx).powi(2) + (sy - icy).powi(2)).sqrt();
@@ -3093,10 +3197,17 @@ fn attach_nearby_pdf_alarms_and_safety(
 /// Propaga níveis de alarme (`LL`, `L`, `H`, `HH`) de tags dedicados de alarme/chave (`PAHH-1161-15`,
 /// `PAL-1161-15`, `PSHH-1161-15`, etc.) para o transmissor/indicador/controlador irmão da mesma malha
 /// (`PIT-1161-15`, `PI-1161-15`, `PIC-1161-15`), preservando `SEG-P01` (nunca altera `safety`).
-fn propagate_same_loop_alarms(project: &mut Project) {
+/// Quando `eligible_indices` é `Some`, só propaga para índices recém-adicionados/alterados (AUD-H06).
+fn propagate_same_loop_alarms(
+    project: &mut Project,
+    eligible_indices: Option<&HashSet<usize>>,
+) -> bool {
     let mut by_loop: HashMap<(Option<String>, char, String), pid_tags::AlarmLimits> =
         HashMap::new();
     for inst in &project.instruments {
+        if inst.decision == crate::domain::ReviewDecision::Rejected {
+            continue;
+        }
         let Some(ref al) = inst.alarms else {
             continue;
         };
@@ -3134,9 +3245,16 @@ fn propagate_same_loop_alarms(project: &mut Project) {
         }
     }
     if by_loop.is_empty() {
-        return;
+        return false;
     }
-    for inst in &mut project.instruments {
+    let mut mutated = false;
+    for (idx, inst) in project.instruments.iter_mut().enumerate() {
+        if inst.decision == crate::domain::ReviewDecision::Rejected {
+            continue;
+        }
+        if eligible_indices.is_some_and(|set| !set.contains(&idx)) {
+            continue;
+        }
         let (area, letters, suffix) = pid_pipeline::extract_isa_parts(&inst.tag);
         if suffix.is_empty() || letters.len() < 2 || letters.ends_with('V') {
             continue;
@@ -3153,40 +3271,77 @@ fn propagate_same_loop_alarms(project: &mut Project) {
             continue;
         };
         if let Some(loop_alarms) = by_loop.get(&(area, var_c, suffix)) {
-            merge_alarm_limits(&mut inst.alarms, Some(loop_alarms.clone()));
+            if merge_alarm_limits(&mut inst.alarms, Some(loop_alarms.clone())) {
+                mutated = true;
+            }
         }
     }
+    mutated
 }
 
 /// Mescla instrumentos recém-extraídos (ex.: via camada `pdf.js` ou OCR nativo em tiles) no
 /// `Project` ativo sem duplicar tags ou ocorrências espaciais já existentes.
-/// Retorna a quantidade de tags novos adicionados.
-pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> usize {
+/// Retorna `(added_tags, mutated)` para que `apply_augmented_project` invalide caches e salve
+/// mesmo quando apenas unidades/alarmes/segurança/coordenadas de tags existentes mudam (AUD-H02/H06).
+pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> (usize, bool) {
+    let mut mutated = false;
     if is_filename_like_project_name(&target.name)
         && !incoming.name.trim().is_empty()
         && !is_filename_like_project_name(&incoming.name)
     {
         target.name = incoming.name;
+        mutated = true;
     }
-    let mut index_by_tag: HashMap<String, usize> = target
+    let mut index_by_key: HashMap<String, usize> = target
         .instruments
         .iter()
         .enumerate()
-        .map(|(idx, inst)| (inst.tag.clone(), idx))
+        .map(|(idx, inst)| (pid_pipeline::normalize_tag_canonical(&inst.tag), idx))
         .collect();
     let mut added_tags = 0usize;
+    let mut touched_indices: HashSet<usize> = HashSet::new();
 
     for inst in incoming.instruments {
-        if let Some(&existing_idx) = index_by_tag.get(&inst.tag) {
+        let key = pid_pipeline::normalize_tag_canonical(&inst.tag);
+        if let Some(&existing_idx) = index_by_key.get(&key) {
             let existing = &mut target.instruments[existing_idx];
+            if existing.decision == crate::domain::ReviewDecision::Rejected {
+                continue;
+            }
             if existing.unit.is_empty() && !inst.unit.is_empty() {
                 existing.unit = inst.unit;
                 if existing.assignment_source.is_empty() {
-                    existing.assignment_source = inst.assignment_source;
+                    existing.assignment_source = inst.assignment_source.clone();
                 }
+                mutated = true;
+                touched_indices.insert(existing_idx);
             }
-            merge_alarm_limits(&mut existing.alarms, inst.alarms);
-            merge_pending_safety(&mut existing.safety, inst.safety);
+            if existing.description.is_empty() && !inst.description.is_empty() {
+                existing.description = inst.description;
+                mutated = true;
+                touched_indices.insert(existing_idx);
+            }
+            if existing.function.is_empty() && !inst.function.is_empty() {
+                existing.function = inst.function;
+                mutated = true;
+                touched_indices.insert(existing_idx);
+            }
+            if existing.x.is_none() && inst.x.is_some() {
+                existing.x = inst.x;
+                mutated = true;
+            }
+            if existing.y.is_none() && inst.y.is_some() {
+                existing.y = inst.y;
+                mutated = true;
+            }
+            if merge_alarm_limits(&mut existing.alarms, inst.alarms) {
+                mutated = true;
+                touched_indices.insert(existing_idx);
+            }
+            if merge_pending_safety(&mut existing.safety, inst.safety) {
+                mutated = true;
+                touched_indices.insert(existing_idx);
+            }
             for src in inst.pdf_sources {
                 let dup_loc = existing.pdf_sources.iter().any(|s| {
                     s.page == src.page
@@ -3197,16 +3352,22 @@ pub fn merge_extracted_into_project(target: &mut Project, incoming: Project) -> 
                 });
                 if !dup_loc {
                     existing.pdf_sources.push(src);
+                    mutated = true;
                 }
             }
         } else {
-            index_by_tag.insert(inst.tag.clone(), target.instruments.len());
+            let new_idx = target.instruments.len();
+            index_by_key.insert(key, new_idx);
             target.instruments.push(inst);
             added_tags += 1;
+            mutated = true;
+            touched_indices.insert(new_idx);
         }
     }
-    propagate_same_loop_alarms(target);
-    added_tags
+    if !touched_indices.is_empty() && propagate_same_loop_alarms(target, Some(&touched_indices)) {
+        mutated = true;
+    }
+    (added_tags, mutated)
 }
 
 /// Processa páginas já extraídas (texto + estatísticas vetoriais) e monta o `Project`.
@@ -3248,7 +3409,7 @@ fn extract_pages_from_doc(doc: &PdfDocument) -> Result<Vec<ExtractedPage>, Strin
         let spans = doc
             .extract_spans(idx)
             .map_err(|e| format!("PDF: span extraction failed on page {}: {e}", idx + 1))?;
-        let mut words = spans_to_words(&spans, height);
+        let mut words = spans_to_words(&spans, (mx0, my0), (raw_w, raw_h), rotation);
 
         // Extrai também anotações PDF (comentários `AutoCAD SHX Text` de PDFs gerados com PDFSHX=1).
         let annots = doc.get_annotations(idx).unwrap_or_default();
@@ -3303,6 +3464,16 @@ pub fn import_bytes_with_diagnostics(
     name: &str,
     bytes: Vec<u8>,
 ) -> Result<(Project, PdfDiagnostics), String> {
+    let default_catalog = crate::domain::Catalog::default();
+    import_bytes_with_diagnostics_and_catalog(name, bytes, &default_catalog)
+}
+
+/// Variante que aceita o catálogo ativo de unidades do usuário (AUD-M04) e evita leitura duplicada do PDF (AUD-M06).
+pub fn import_bytes_with_diagnostics_and_catalog(
+    name: &str,
+    bytes: Vec<u8>,
+    catalog: &crate::domain::Catalog,
+) -> Result<(Project, PdfDiagnostics), String> {
     let limit = max_pdf_bytes();
     if bytes.len() as u64 > limit {
         return Err(format!(
@@ -3317,7 +3488,12 @@ pub fn import_bytes_with_diagnostics(
     let doc = PdfDocument::from_bytes(bytes)
         .map_err(|e| format!("PDF parse failed / falha ao abrir PDF: {e}"))?;
     let pages = extract_pages_from_doc(&doc)?;
-    extract_project_from_pages_with_diagnostics(name, pages)
+    extract_project_from_pages_labeled_with_catalog(
+        name,
+        pages,
+        "pt; origin=top-left; y=down; pdf_oxide native",
+        catalog,
+    )
 }
 
 /// Importa um PDF diretamente a partir de bytes em memória usando `pdf_oxide` (Rust puro).
@@ -3890,8 +4066,9 @@ mod tests {
         )
         .unwrap();
 
-        let added = merge_extracted_into_project(&mut base, incoming);
+        let (added, mutated) = merge_extracted_into_project(&mut base, incoming);
         assert_eq!(added, 1);
+        assert!(mutated);
         assert_eq!(base.instruments.len(), 2);
         let pi = base
             .instruments

@@ -278,6 +278,121 @@ export function ToolsView({
                       </div>
                     </div>
                   </div>
+                  {(hc.non_whitelisted_units.length > 0 || hc.tagnames_over_recommended.length > 0) && (
+                    <div className="mt-3 space-y-1.5 text-[11px]">
+                      {hc.non_whitelisted_units.length > 0 && (
+                        <div className="hmi-subtle px-3 py-2">
+                          <span style={{ color: "var(--hmi-warning)" }} className="font-bold">
+                            {tr(lang, "Unidades fora da whitelist HMI:", "Units outside HMI whitelist:")}
+                          </span>{" "}
+                          <span className="font-mono-tech">{hc.non_whitelisted_units.join(", ")}</span>
+                        </div>
+                      )}
+                      {hc.tagnames_over_recommended.length > 0 && (
+                        <div className="hmi-subtle px-3 py-2">
+                          <span style={{ color: "var(--hmi-muted)" }} className="font-bold">
+                            {tr(lang, "Tags acima do recomendado (>12 chars):", "Tags above recommended (>12 chars):")}
+                          </span>{" "}
+                          <span className="font-mono-tech">
+                            {hc.tagnames_over_recommended.slice(0, 12).join(", ")}
+                            {hc.tagnames_over_recommended.length > 12
+                              ? ` (+${hc.tagnames_over_recommended.length - 12})`
+                              : ""}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+            {/* Topology Verification Summary */}
+            {(() => {
+              const tv = snapshot.topology_verification;
+              const cov = tv.extraction_coverage;
+              const covLabel =
+                cov.kind === "complete"
+                  ? tr(lang, `Completa (${cov.tiles_ok}/${cov.tiles_expected} blocos)`, `Complete (${cov.tiles_ok}/${cov.tiles_expected} tiles)`)
+                  : cov.kind === "partial"
+                    ? tr(lang, `Parcial (${cov.tiles_ok}/${cov.tiles_expected} blocos)`, `Partial (${cov.tiles_ok}/${cov.tiles_expected} tiles)`)
+                    : cov.kind === "offline_flat"
+                      ? tr(lang, "Heurística offline", "Offline heuristic")
+                      : tr(lang, "Desconhecida", "Unknown");
+              return (
+                <div className="hmi-panel p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold">
+                      {tr(lang, "Verificação de Topologia", "Topology Verification")}
+                    </h2>
+                    <span
+                      style={{
+                        color: tv.human_reviewed ? "var(--hmi-emerald)" : "var(--hmi-warning)",
+                      }}
+                      className="neu-badge font-mono-tech px-3 py-1 text-[11px] font-bold"
+                    >
+                      {tv.human_reviewed
+                        ? tr(lang, "REVISADA POR ENGENHEIRO", "HUMAN REVIEWED")
+                        : tr(lang, "PENDENTE DE CONFIRMAÇÃO", "CONFIRMATION PENDING")}
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                    <div className="hmi-subtle p-3">
+                      <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
+                        {tr(lang, "Origem", "Source")}
+                      </div>
+                      <div className="font-mono-tech mt-1 text-xs font-bold">{tv.source}</div>
+                    </div>
+                    <div className="hmi-subtle p-3">
+                      <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
+                        {tr(lang, "Cobertura", "Coverage")}
+                      </div>
+                      <div className="font-mono-tech mt-1 text-xs font-bold">{covLabel}</div>
+                    </div>
+                    <div className="hmi-subtle p-3">
+                      <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
+                        {tr(lang, "Conflitos", "Conflicts")}
+                      </div>
+                      <div
+                        style={{
+                          color: tv.conflict_count > 0 ? "var(--hmi-warning)" : "var(--hmi-emerald)",
+                        }}
+                        className="font-mono-tech mt-1 text-xs font-bold"
+                      >
+                        {tv.conflict_count}
+                      </div>
+                    </div>
+                    <div className="hmi-subtle p-3">
+                      <div style={{ color: "var(--hmi-muted)" }} className="text-[10px] font-bold uppercase">
+                        {tr(lang, "Revisor", "Reviewer")}
+                      </div>
+                      <div className="font-mono-tech mt-1 truncate text-xs font-bold">
+                        {tv.reviewed_by || "—"}
+                      </div>
+                    </div>
+                  </div>
+                  {tv.invalidated_reason && (
+                    <div
+                      style={{
+                        backgroundColor: "var(--hmi-warning-soft)",
+                        borderColor: "var(--hmi-warning)",
+                      }}
+                      className="mt-3 rounded-xl border px-3 py-2 text-[11px]"
+                    >
+                      <span className="font-bold">
+                        {tr(lang, "Motivo da invalidação:", "Invalidation reason:")}
+                      </span>{" "}
+                      {tv.invalidated_reason}
+                    </div>
+                  )}
+                  {tv.conflicts && tv.conflicts.length > 0 && (
+                    <div className="mt-3 space-y-1 text-[11px]">
+                      {tv.conflicts.slice(0, 8).map((cf, i) => (
+                        <div key={i} className="hmi-subtle px-3 py-1.5 font-mono-tech">
+                          {cf}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -442,6 +557,20 @@ export function ToolsView({
                   <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[10px]">
                     {sym.category} · {sym.license}
                   </div>
+                  {sym.source_label && (
+                    <div style={{ color: "var(--hmi-teal)" }} className="mt-0.5 text-[10px] font-medium">
+                      {sym.source_label}
+                    </div>
+                  )}
+                  {sym.attribution && (
+                    <div
+                      style={{ color: "var(--hmi-muted)" }}
+                      className="mt-1 line-clamp-2 text-[9.5px] leading-snug"
+                      title={sym.attribution}
+                    >
+                      {sym.attribution}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -463,6 +592,37 @@ export function ToolsView({
                 ))}
               </div>
             </div>
+
+            {snapshot.audit_log.length > 0 && (
+              <div className="hmi-panel p-5">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <FileSpreadsheet style={{ color: "var(--hmi-indigo)" }} className="h-4 w-4" />
+                  {tr(lang, "Histórico de Importações da Base Excel", "Excel Tag DB Import Audit Log")}
+                </h2>
+                <div className="mt-3 max-h-56 space-y-2 overflow-y-auto text-[11px]">
+                  {[...snapshot.audit_log].reverse().map((a, i) => (
+                    <div key={i} className="hmi-subtle flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <div className="min-w-0">
+                        <span className="font-mono-tech font-bold">{a.file_name}</span>
+                        <span style={{ color: "var(--hmi-muted)" }} className="mx-1.5">
+                          · {a.sheet_name} ({a.mode})
+                        </span>
+                        <span style={{ color: "var(--hmi-muted)" }} className="font-mono-tech text-[10px]">
+                          {a.timestamp}
+                        </span>
+                      </div>
+                      <div className="font-mono-tech flex items-center gap-2 text-[10.5px] font-semibold">
+                        <span style={{ color: "var(--hmi-emerald)" }}>+{a.inserted}</span>
+                        <span style={{ color: "var(--hmi-teal)" }}>~{a.updated}</span>
+                        {a.rejected > 0 && (
+                          <span style={{ color: "var(--hmi-warning)" }}>!{a.rejected}</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="hmi-panel p-5">
               <h2 className="flex items-center gap-2 text-sm font-bold">

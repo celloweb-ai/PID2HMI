@@ -1,4 +1,4 @@
-# Manual de Utilização — PID2HMI (`pid-desktop v0.15.6`)
+# Manual de Utilização — PID2HMI (`pid-desktop v0.15.7`)
 
 > Aviso: nenhuma exportação foi comissionada em planta real. Valide todo arquivo gerado no ambiente de destino antes de qualquer uso operacional. Este manual descreve o fluxo atual do projeto; nomes de botões e abas podem variar entre versões.
 
@@ -61,6 +61,7 @@ O app tem quatro passos principais — **1. Importar P&ID**, **2. Revisar tags**
 1. Arraste qualquer arquivo suportado (`.pdf`, `.dxf`, `.dwg`, imagem, `.xlsx`, `.csv`, `.json`) diretamente para a janela ou clique em **+ Abrir P&ID / Arquivo**.
 2. Para testar o fluxo completo sem arquivo próprio, clique em **+ Carregar Demo (P-101A)**.
 3. Em **Preferências**, ajuste se deseja manter ativa a atribuição automática, a heurística ISA-5.1 (`PIT→PI`, `TIT→TI`, `FIT→FI`, `LIT→LI`) e a aprovação automática de tags resolvidos.
+4. *(Opcional — Extração Assistida por VLM)* Quando o arquivo aberto for um PDF ou imagem raster, você pode configurar um endpoint **VLM** (HTTPS remoto ou Ollama local em `localhost` sem API key) ainda na **Etapa 1** para extrair topologia/tags e carregar o resultado na **Etapa 2 (Revisar tags)** antes da exportação, sempre mediante consentimento explícito exibindo o endpoint de destino e os dados transmitidos.
 
 **Prioridade na identificação de tags:** 1) Base de Tags Excel, 2) Registro HMI CSV, 3) heurística ISA-5.1. A legenda e a base do projeto sempre prevalecem sobre heurísticas genéricas.
 
@@ -89,7 +90,7 @@ O app tem quatro passos principais — **1. Importar P&ID**, **2. Revisar tags**
 | PNG Lossless RGB8 | `3072×1806` (escala uniforme `0.8`, ancorada no topo + 78 px de margem inferior) e `3840×2160` |
 | JPG Alta Qualidade RGB8 | `3072×1806` e `3840×2160` (Q=96) |
 
-A exportação roda fora da thread da interface com barra de progresso em tempo real e reporta colisões residuais, conflitos de entidade ou extração parcial (quando aplicável). Caso configure um endpoint **VLM** opcional, o aplicativo exige **consentimento explícito** exibindo o URL de destino e os dados transmitidos (recortes PNG e dicas de texto vetorial), aceitando apenas endpoints `https://` remotos ou `localhost`/`127.0.0.1` locais, com retry automático em backoff exponencial para erros transitórios (`429`/`5xx`). Ao abrir o fundo no AVEVA PI Vision, posicione os objetos *Value* / *Multistate* sobre as caixas vazias `#F2F4F6` usando o arquivo `*_overlay_map.json` como referência.
+A exportação roda fora da thread da interface com barra de progresso em tempo real e exporta fielmente o projeto revisado na Etapa 2, reportando colisões residuais, conflitos de entidade ou extração parcial (quando aplicável). O botão de exportação permanece bloqueado enquanto houver violações bloqueantes no QA Gate. Ao abrir o fundo no AVEVA PI Vision, posicione os objetos *Value* / *Multistate* sobre as caixas vazias `#F2F4F6` usando o arquivo `*_overlay_map.json` como referência.
 
 ## 6. Base de Tags Excel
 

@@ -1,4 +1,5 @@
 import { Database, Layers, Moon, RotateCcw, Save, Sun } from "lucide-react";
+import pkg from "../../package.json";
 import type { ActiveNav, AppSnapshot } from "../types";
 import { tr, type Lang } from "../i18n";
 
@@ -127,7 +128,7 @@ export function StepperHeader({
                 style={{ color: "var(--hmi-teal)" }}
                 className="neu-badge font-mono-tech px-2 py-0.5 text-[10px] font-bold"
               >
-                v0.15.6
+                v{pkg.version}
               </span>
             </div>
             <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-[11.5px] font-medium">

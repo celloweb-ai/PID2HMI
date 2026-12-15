@@ -15,7 +15,7 @@ Você pode abrir ou arrastar qualquer um destes arquivos diretamente na **Etapa 
 | [`modelo_sinotico_experion.json`](./modelo_sinotico_experion.json) | JSON (`HmiModel`) | **Etapa 1** (arrastar/abrir) ou `pid-cli experion -i` | Modelo semântico sintético de um sinótico **Honeywell Experion PKS 4K / AVEVA PI Vision** (`P-101A`) |
 | [`base_tags_modelo.json`](./base_tags_modelo.json) | JSON (`TagDatabase`) | **Etapa 1** (arrastar/abrir) | Snapshot JSON da **Base de Tags** com descrições, unidades e limites `LL/L/H/HH` |
 | [`base_tags_modelo.xlsx`](./base_tags_modelo.xlsx) | Excel (`.xlsx`) | **Etapa 1** ou **Base Excel → Importar Excel** | Planilha oficial de tags com abas `Lista de Tags` e `Instruções`, gerada por [`generate_excel_template.sh`](./generate_excel_template.sh) (`pid-cli template-xlsx`) |
-| [`pid_processo_modelo.dxf`](./pid_processo_modelo.dxf) | AutoCAD DXF (ASCII) | **Etapa 1** ou `pid-cli parse` / `pid-cli experion` | P&ID vetorial de processo (bomba `P-101A`, vaso `V-101`, válvulas e instrumentos ISA-5.1) |
+| [`pid_processo_modelo.dxf`](./pid_processo_modelo.dxf) | AutoCAD DXF (ASCII) | **Etapa 1** ou `pid-cli parse` / `pid-cli experion` | P&ID vetorial de processo (bomba `P-101A`, vaso `V-102`, válvulas e instrumentos ISA-5.1) |
 
 ---
 
@@ -85,4 +85,4 @@ Estrutura:
 - **Limite de geração de tela a partir da Base de Tags:** no máximo **200 tags por tela**; quando a base ativa excede 200 registros, o excedente é omitido com aviso explícito (`ATENÇÃO`) no log de eventos.
 
 ### 5. Desenho P&ID Vetorial — `pid_processo_modelo.dxf`
-- DXF ASCII padrão com camadas de tubulação (`PIPING`), equipamentos (`EQUIPMENT`), válvulas (`VALVES`) e instrumentação (`INSTRUMENTS`), contendo vaso `V-101`, bomba `P-101A`, válvulas `XV-101`, `FV-103`, `PSV-101` e instrumentos `PIT-101`, `TIT-102`, `FIC-103`, `LIT-101`, `PIT-102`.
+- DXF ASCII padrão com camadas de tubulação (`PIPING`), equipamentos (`EQUIPMENT`), válvulas (`VALVES`) e instrumentação (`INSTRUMENTS`), contendo vaso `V-102`, bomba `P-101A`, válvulas `XV-101`, `FV-103`, `PSV-101` e instrumentos `PIT-101`, `TIT-102`, `FIC-103`, `LIT-102`, `PIT-102`.

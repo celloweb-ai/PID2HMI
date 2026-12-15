@@ -7,34 +7,28 @@ Conversor de P&IDs (DXF, DWG, PDF vetorial/escaneado, imagens e planilhas Excel 
 O PID2HMI extrai tags e elementos de P&IDs em **DXF/DWG**, **PDF** (vetorial, anotações SHX ou OCR offline) e **imagens**, cruza com bases de tags Excel (`.xlsx`), registro HMI (`.csv`), catálogo de unidades (`.json`) e regras **Experion PKS / ASM Silver / ISA-101**, e gera saídas exclusivas compatíveis com **AVEVA PI Vision**:
 
 - **Honeywell Experion PKS 4K + AVEVA PI Vision Bundle (`.zip`)** via `pid_pipeline` (SVG 4K ≤ 2 MB 9 camadas, PNG lossless e JPG RGB8 em `3840×2160` e `3072×1806` via `resvg`/`tiny-skia`, + `*_overlay_map.json` com coordenadas exatas das caixas vazias `#F2F4F6` para inserção manual dos valores no PI Vision)
-- **Telas HMI Normalizadas (ASM Silver `#C0C0C0` / ISA-101)** via `pid-tags` com slots PV vazios para overlay no PI Vision
 - **Relatório de Conferência e Rastreabilidade** (CSV + resumo TXT via `pid-report` / `pid-cli`)
 
-## Workspace Cargo (13 crates + app desktop Tauri v2)
+## Workspace Cargo (8 crates + app desktop Tauri v2)
 
 ### Crates do workspace principal (`pid2hmi/Cargo.toml`)
 
 | Crate | Responsabilidade |
 |---|---|
-| `pid-dxf` | Leitura de DXF ASCII/binário e DWG (`acadrust`), resolução de `BLOCKS`/`INSERT`/`ATTRIB` |
-| `pid-pdf` | Entrada PDF vetorial e raster (backend opcional `pdfium`) |
+| `pid-dxf` | Leitura de DXF ASCII/binário e DWG (`acadrust`), resolução de `BLOCKS`/`INSERT`/`ATTRIB`/`LEADER`/`DIMENSION` |
 | `pid-ocr` | OCR de P&IDs escaneados e tags rotacionadas 90°/270° (feature opcional `oar-ocr`) |
-| `pid-geom` | Geometria 2D e índice espacial R\*-tree (`rstar`) |
-| `pid-isa` | Parser, scanner, normalização e registro HMI de tags ISA-5.1 |
-| `pid-symbols` | Dicionário ISA-5.1 YAML, catálogo de shapes HMI e legendas de projeto |
-| `pid-assoc` | Associação tag ↔ símbolo com pontuação de confiança |
-| `pid-graph` | Grafo de conectividade de linhas e nós (`petgraph`, `geo`) |
+| `pid-isa` | Parser, scanner, tabelas de letras e validação sintática de tags ISA-5.1 |
 | `pid-model` | Modelo intermediário de engenharia plataforma-agnóstico (`PidModel`) |
-| `pid-tags` | Base de tags Excel (`.xlsx`), regras Experion PKS / ASM Silver (`experion_asm_rules.json`) e gerador de telas normalizadas |
-| `pid_pipeline` | Pipeline 6 estágios P&ID → Experion PKS 4K SVG (≤ 2 MB) + PNG/JPG RGB8 (`3840×2160` & `3072×1806`) + ZIP PI Vision |
+| `pid-tags` | Base de tags Excel (`.xlsx`), validação `LL < L < H < HH` e regras Experion PKS / ASM Silver (`experion_asm_rules.json`) |
+| `pid_pipeline` | Pipeline 6 estágios P&ID → Experion PKS 4K SVG (≤ 2 MB) + PNG/JPG RGB8 (`3840×2160` & `3072×1806`) + ZIP PI Vision + QA Gate bloqueante |
 | `pid-report` | Relatório de conferência e matriz de rastreabilidade |
-| `pid-cli` | CLI principal (`parse`, `experion`, `report`) |
+| `pid-cli` | CLI principal (`parse`, `experion`, `report`, `template-xlsx`) |
 
 ### Aplicação Desktop (`pid2hmi/apps/pid-desktop`)
 
 | App | Stack | Versão |
 |---|---|---|
-| `apps/pid-desktop` | Tauri v2 + React 19 + TypeScript + Tailwind + `pdfjs-dist` + `Windows.Media.Ocr` / `oar-ocr` / Tesseract | `0.15.6` |
+| `apps/pid-desktop` | Tauri v2 + React 19 + TypeScript + Tailwind + `pdfjs-dist` + `Windows.Media.Ocr` / `oar-ocr` / Tesseract | `0.15.7` |
 
 Detalhes de cada módulo em [MODULES.md](MODULES.md). Modelos prontos para importação em [`../templates/`](../templates/README.md).
 

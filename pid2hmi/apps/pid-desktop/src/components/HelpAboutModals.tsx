@@ -1,4 +1,5 @@
 import { BookOpen, HelpCircle, ShieldCheck, X } from "lucide-react";
+import pkg from "../../package.json";
 import type { CreditDto } from "../types";
 import { tr, type Lang } from "../i18n";
 
@@ -18,8 +19,8 @@ export function HelpModal({ open, onClose, lang }: HelpModalProps) {
       title: tr(lang, "Importar P&ID ou Planilha", "Import P&ID or Spreadsheet"),
       body: tr(
         lang,
-        "Arraste ou selecione um arquivo PDF, DXF, DWG, imagem escaneada (PNG/JPG/TIFF) ou planilha de tags Excel (.xlsx). O motor Rust extrai e classifica automaticamente os tags ISA-5.1.",
-        "Drag or choose a PDF, DXF, DWG, scanned image (PNG/JPG/TIFF), or Excel tag sheet (.xlsx). The Rust engine automatically extracts and classifies ISA-5.1 tags."
+        "Arraste ou selecione um arquivo PDF, DXF, DWG, imagem escaneada (PNG/JPG/TIFF) ou planilha de tags Excel (.xlsx). O motor Rust extrai e classifica automaticamente os tags ISA-5.1; opcionalmente, execute a extração assistida por VLM ainda nesta etapa antes da revisão.",
+        "Drag or choose a PDF, DXF, DWG, scanned image (PNG/JPG/TIFF), or Excel tag sheet (.xlsx). The Rust engine automatically extracts and classifies ISA-5.1 tags; optionally run VLM-assisted extraction here before review."
       ),
     },
     {
@@ -60,6 +61,9 @@ export function HelpModal({ open, onClose, lang }: HelpModalProps) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={tr(lang, "Guia Rápido — PID2HMI", "Quick Guide — PID2HMI")}
         className="hmi-panel w-full max-w-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -149,6 +153,9 @@ export function AboutModal({ open, onClose, credits, lang }: AboutModalProps) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={tr(lang, "Sobre o PID2HMI", "About PID2HMI")}
         className="hmi-panel w-full max-w-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -185,7 +192,7 @@ export function AboutModal({ open, onClose, credits, lang }: AboutModalProps) {
                 className="h-12 w-12 shrink-0 rounded-xl shadow-md"
               />
               <div>
-                <div className="text-base font-extrabold tracking-tight">PID2HMI v0.15.6</div>
+                <div className="text-base font-extrabold tracking-tight">PID2HMI v{pkg.version}</div>
                 <div style={{ color: "var(--hmi-muted)" }} className="mt-0.5 text-xs">
                   {tr(
                     lang,

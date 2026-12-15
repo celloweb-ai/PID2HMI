@@ -549,7 +549,9 @@ fn imp_01_to_imp_09_excel_template_decimals_alarms_merge_preservation_and_replac
         "partial.xlsx",
         TagStatus::Inactive,
     );
-    let was_new = merge_db.merge_validated(sparse_update, false);
+    let was_new = merge_db
+        .merge_validated(sparse_update, false)
+        .expect("IMP-08: consistent alarm update must succeed");
     assert!(!was_new);
     let merged = merge_db.get("PI-500").unwrap();
     assert_eq!(

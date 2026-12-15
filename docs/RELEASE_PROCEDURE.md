@@ -31,7 +31,7 @@ npm --prefix pid2hmi/apps/pid-desktop run build
 
 ## 2. Checklist de Bump de Versão (`vX.Y.Z`)
 
-O monorepo adota **versionamento unificado** (`[workspace.package].version` em `pid2hmi/Cargo.toml`, herdado pelos 13 crates internos via `version.workspace = true` e alinhado ao aplicativo desktop `pid-desktop`). O workflow `.github/workflows/release-on-tag.yml` valida estritamente que a tag `vX.Y.Z` coincide com `pid2hmi/apps/pid-desktop/src-tauri/tauri.conf.json`. Para manter consistência em todo o repositório, atualize os **13 arquivos** abaixo:
+O monorepo adota **versionamento unificado** (`[workspace.package].version` em `pid2hmi/Cargo.toml`, herdado pelos 8 crates internos via `version.workspace = true` e alinhado ao aplicativo desktop `pid-desktop`). O workflow `.github/workflows/release-on-tag.yml` valida estritamente que a tag `vX.Y.Z` coincide com todos os **4 manifests** (`pid2hmi/Cargo.toml`, `package.json`, `src-tauri/Cargo.toml` e `tauri.conf.json`). `StepperHeader.tsx` e `HelpAboutModals.tsx` leem a versão automaticamente de `package.json`. Para manter consistência em todo o repositório, atualize os **11 arquivos** abaixo:
 
 1. `pid2hmi/Cargo.toml` (`[workspace.package].version` — herdado automaticamente por todos os `pid2hmi/crates/*/Cargo.toml`)
 2. `pid2hmi/Cargo.lock` (pacotes internos do workspace — validar com `cargo metadata --locked`)
@@ -40,12 +40,10 @@ O monorepo adota **versionamento unificado** (`[workspace.package].version` em `
 5. `pid2hmi/apps/pid-desktop/src-tauri/Cargo.lock` (pacote `pid-desktop` e crates internos — validar com `cargo metadata --locked`)
 6. `pid2hmi/apps/pid-desktop/package.json` (`"version"`)
 7. `pid2hmi/apps/pid-desktop/package-lock.json` (`"version"` raiz e `packages[""].version`)
-8. `pid2hmi/apps/pid-desktop/src/components/StepperHeader.tsx` (`RUST / vX.Y.Z`)
-9. `pid2hmi/apps/pid-desktop/src/components/HelpAboutModals.tsx` (`PID2HMI vX.Y.Z`)
-10. `README.md` (badge, aviso de status e tabela de componentes)
-11. `pid2hmi/README.md` (tabela de apps)
-12. `pid2hmi/MODULES.md` (seção `apps/pid-desktop`)
-13. `docs/MANUAL_DE_UTILIZACAO.md` (título `# Manual de Utilização — PID2HMI (pid-desktop vX.Y.Z)`)
+8. `README.md` (badge, aviso de status e tabela de componentes)
+9. `pid2hmi/README.md` (tabela de apps)
+10. `pid2hmi/MODULES.md` (seção `apps/pid-desktop`)
+11. `docs/MANUAL_DE_UTILIZACAO.md` (título `# Manual de Utilização — PID2HMI (pid-desktop vX.Y.Z)`)
 
 ### Documentação de QA
 - Preservar os resultados históricos de versões anteriores em `docs/qa/TEST_RESULTS.md` e acrescentar nova seção com os comandos executados, contagens reais de testes e escopo não executado (`PIV-01..06`, `M10`, `VIS-07`).
@@ -74,10 +72,10 @@ O monorepo adota **versionamento unificado** (`[workspace.package].version` em `
 
 Ao receber o push da tag `vX.Y.Z`, o workflow **Release on Tag (Tauri v2)** executa em `windows-latest`:
 
-1. Verifica `v<tauri.conf.json.version> == <tag>`.
-2. Executa `npm ci && npm run build`, `cargo fmt --check`, `cargo test --locked` e `cargo clippy --locked -D warnings` em Windows MSVC.
+1. Verifica `v<version> == <tag>` nos 4 manifests (`pid2hmi/Cargo.toml`, `package.json`, `src-tauri/Cargo.toml` e `tauri.conf.json`).
+2. Executa `npm ci && npm run build`, `cargo fmt --check`, `cargo test --locked` e `cargo clippy --locked -D warnings` em Windows MSVC tanto no workspace principal (`pid2hmi/`) quanto no desktop Tauri (`src-tauri/`).
 3. Compila instaladores Tauri v2 (`npx tauri build --bundles nsis,msi`).
-4. Empacota `PID2HMI_<version>_x64-portable.zip` (com `PID2HMI.exe`, `LICENSE.txt` e `README-PORTABLE.txt`) e gera `SHA256SUMS.txt` (LF Unix).
+4. Empacota `PID2HMI_<version>_x64-portable.zip` (com `PID2HMI.exe`, `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt` e `README-PORTABLE.txt`) e gera `SHA256SUMS.txt` (LF Unix).
 5. Valida todos os checksums via `sha256sum -c` e publica diretamente o **GitHub Release** com os 4 artefatos (`.exe`, `.msi`, `-portable.zip`, `SHA256SUMS.txt`) **sem depender da cota de Actions Artifacts**.
 
 > **Republicação manual de tag existente:** caso precise reconstruir uma tag já publicada, execute *Actions → Release on Tag (Tauri v2) → Run workflow* informando a tag (ex.: `v0.13.0`).
