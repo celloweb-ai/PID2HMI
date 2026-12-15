@@ -389,5 +389,42 @@ Legenda de status: `aprovado` · `reprovado` · `bloqueado` · `não executado` 
 - **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado` em ambiente automatizado, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
 - **Execução real de assinatura Authenticode com certificado corporativo:** depende da provisão dos segredos `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD` no repositório.
 
+---
+
+## 13. Remediação Integral da Auditoria Ultraprofunda `v0.15.8` — 69 Achados (`V157-C01..C05`, `V157-H01..H20`, `V157-M01..M28`, `V157-L01..L16`)
+
+- **Commit base auditado:** `1323e20` (`v0.15.7`, release oficial concluído no run `#49442774857` — `https://github.com/celloweb-ai/PID2HMI/releases/tag/v0.15.7`)
+- **Branch de execução:** `fix/audit-v0.15.8` (código verificado em `2b18e9f`)
+- **Escopo consolidado (69 achados verificados resolvidos em 5 ondas):**
+  - **Onda 1 — Core Rust (`pid2hmi/crates/`):** correção de panic UTF-8 em `PressureSetting::parse_explicit` (`V157-C01`), endurecimento `SEG-P01` na desserialização/reconciliação VLM e QA Gate (`V157-H01`), ampliação de `expected_tag_prefixes()` (`V157-H02`), guarda contra panics `f64::clamp(min > max)` (`V157-H03`), classificação de `ESV`/`PDV`/`PDCV` como válvulas (`V157-H04`), preservação de `OUT-RECYCLE`/`OUT-DRAIN1..3`/`DISCH-TEE` em `ProcessGraph::from_hmi_model` (`V157-H05`), propagação de `PID2HMI_MAX_CAD_MB` até `pid-dxf` (`V157-H08`), correção de duplo stripping `MTEXT` (`V157-M01`), preservação de status em `ImportMode::Merge` (`V157-M02`), unidades canônicas `barg`/`degC` no template Excel (`V157-M03`), reconciliação VLM/RuptureDisc/multi-PSV (`V157-M04..M06`), limpeza XML 1.0 e demais correções (`V157-L01..L06`, `V157-M26`).
+  - **Onda 2 — Backend Tauri v2 (`src-tauri/`):** rejeição UNC/dispositivo + exigência de `PID2HMI_PDFIUM_SHA256` em `pdfium_dir` customizado (`V157-C03`), preservação de `experion_model` e topologia confirmada em `confirm_pending_safety_suggestions_inner` (`V157-C04`), anti-race `source_revision` + `decision = Pending` no fluxo VLM (`V157-C05`), proteção contra perda silenciosa de `tags_db.json` (`V157-H06`), sincronização `ProcessGraph`/`HmiModel` (`V157-H07`), guarda UNC/tamanho + `PID2HMI_MAX_CAD_MB` (`V157-H08`), correção de `auto_assign_hmi_and_units` (`V157-H09`), isolamento de `undo_last_import` (`V157-H10`), correção `/Rotate 90`/`270` (`V157-H11`), `image::Limits` anti-OOM (`V157-H12`), `THIRD-PARTY-NOTICES.txt` canônico (incluindo `option-ext 0.2.0` MPL-2.0) embutido em NSIS/WiX (`V157-H20`) e correções médias/baixas (`V157-M07..M13`, `V157-L07..L09`).
+  - **Onda 3 — Frontend React/TypeScript (`apps/pid-desktop/src/`):** bloqueio de navegação e drag-and-drop durante `busy` (`V157-C05`), correção de `inspectNonce` em `ReviewStep` (`V157-H13`), lifecycle `pdfjs-dist`/OCR em `PreviewStep` (`V157-H14`), `aria-describedby` e limpeza em unmount no `GlobalTooltipLayer` (`V157-H15`), alinhamento de textos/debounce/overlay CSV/modais/i18n/acessibilidade (`V157-M14..M19`, `V157-L10..L13`).
+  - **Onda 4 — Assinatura Local Windows (`scripts/windows/*`, `tests/windows/LocalSigning.Tests.ps1`):** invocação direta de `node.exe` + `@tauri-apps/cli/tauri.js` (`V157-C02`), preservação de exit codes sob `$ErrorActionPreference = 'Stop'` (`V157-H16`), assinatura explícita via `signtool` para `-Bundles none` (`V157-H17`), filtragem por versão + `THIRD-PARTY-NOTICES.txt` no ZIP portátil (`V157-M20`), criação/validação antes da limpeza em `-Renew` (`V157-M21`), distinção `HashMismatch`/`InvalidSignature` e validação RFC 3161 (`V157-M22`), `StrictMode` seguro (`V157-M23`), allowlist estrita em `run-ps.mjs` (`V157-L14`) e suíte Pester expandida para 23 cenários (`V157-L15`).
+  - **Onda 5 — CI/CD, Templates, Documentação & Versão `0.15.8`:** assinatura Tauri `--config` antes do empacotamento NSIS/WiX em `release-on-tag.yml` (`V157-H18`), guarda público exigindo `Status == Valid` (`V157-H19`), endurecimento de `tauri-desktop.yml` e `ci.yml` (`V157-M28`, `V157-L16`), atualização de `templates/base_tags_modelo.xlsx` (`V157-M24`) e reconciliação integral dos templates `P-101A` (`V157-M25`), atualização de docs/licenças (`V157-H20`, `V157-M26..M27`, `V157-L16`) e bump sincronizado para `0.15.8`.
+- **Nota de preservação histórica:** As Seções 1–12 acima permanecem integralmente preservadas.
+
+### 13.1. Comandos e Gates Executados (`v0.15.8`)
+
+| # | Comando / Gate | Exit Code | Ambiente / Evidência | Resultado Real |
+| --- | --- | --- | --- | --- |
+| 1 | `cargo fmt --manifest-path pid2hmi/Cargo.toml --all -- --check` | `0` | Local + CI `#49452310774` (Linux & Windows MSVC) | Formatação conforme |
+| 2 | `cargo clippy --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | Local + CI `#49452310774` (Linux & Windows MSVC) | 0 warnings, 0 erros |
+| 3 | `cargo test --locked --manifest-path pid2hmi/Cargo.toml --workspace --all-targets` | `0` | CI `#49452310774` (Linux & Windows MSVC) | **162 passed, 0 failed, 1 ignored** (`external_xlsx_import_export_reimport_roundtrip`, +3 testes de regressão sobre `v0.15.7`) |
+| 4 | `cargo test --locked -p pid-ocr --features oar-ocr` (`ort-sys`) | `0` | CI `#49452310774` (`ubuntu-latest` & `windows-latest`) | Build e testes `pid-ocr` aprovados em Linux e Windows |
+| 5 | `cargo fmt --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --all -- --check` | `0` | Local + CI `#49452806005` (Linux & Windows MSVC) | Formatação conforme |
+| 6 | `cargo clippy --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings` | `0` | CI `#49452806005` (Linux & Windows MSVC) | 0 warnings, 0 erros |
+| 7 | `cargo test --locked --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml --workspace --all-targets` | `0` | CI `#49452806005` (Linux & Windows MSVC) | **78 passed, 0 failed, 1 ignored** (`pdf::tests::local_reference_pdf`) |
+| 8 | `npm --prefix pid2hmi/apps/pid-desktop run build` (`tsc -b && vite build`) | `0` | Local + CI `#49452806005` (Linux & Windows) | Build concluído (`pid2hmi-desktop@0.15.8`, 1653 módulos) |
+| 9 | `cargo deny --locked` + `cargo audit` + `npm audit --audit-level=high` | `0` | CI `#49452310774` & `#49452806005` | **0 vulnerabilidades**, 0 infrações de licença/bans |
+| 10 | Build instaladores Windows Tauri v2 (NSIS `.exe`, WiX `.msi`, `-portable.zip`, `SHA256SUMS.txt` LF) | `0` | CI `#49452806005` (`windows-latest`) | Artefatos `0.15.8` (com `THIRD-PARTY-NOTICES.txt` canônico) gerados e enviados |
+| 11 | `Invoke-Pester tests/windows/LocalSigning.Tests.ps1 -EnableExit` + validação 7-bit ASCII & AST | `0` | Local (Windows PowerShell 5.1, Pester 3.4.0) | **23 passed, 0 failed** (+5 novos cenários de segurança/regressão) |
+| 12 | Auditoria estática global de `.unwrap()` e `unsafe` em Rust de produção | `0` | Local (`pid2hmi/**/*.rs`) | **`.unwrap()` em produção = `0`** · **`unsafe` em produção = `0`** |
+
+### 13.2. Escopo Não Executado (`v0.15.8`)
+
+- **AVEVA PI Vision (`PIV-01`–`PIV-06`), P&ID real autorizado (`M10`) e inspeção visual humana em planta (`VIS-07`):** permanecem `não executado` em ambiente automatizado, conforme `docs/qa/TEST_PLAN.md` §5 e `docs/qa/KNOWN_LIMITATIONS.md`.
+- **Execução real de assinatura Authenticode com certificado corporativo:** depende da provisão dos segredos `WINDOWS_SIGN_CERT_BASE64` e `WINDOWS_SIGN_CERT_PASSWORD` no repositório.
+
+
 
 
