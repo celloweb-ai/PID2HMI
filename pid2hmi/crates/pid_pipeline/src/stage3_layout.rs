@@ -883,8 +883,8 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
             psv_idx += 1;
             px
         } else {
-            let x = (z_top_right.min_x() + 560.0 + (non_psv_idx as f64) * 200.0)
-                .min(X_OUT_START - 125.0);
+            let base_x = (z_top_right.min_x() + 560.0).max(recycle_tee_x + 120.0);
+            let x = (base_x + (non_psv_idx as f64) * 200.0).min(X_OUT_START - 125.0);
             non_psv_idx += 1;
             x
         };
@@ -901,7 +901,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         .filter(|f| f.lane_hint == LaneHint::Flare)
         .collect();
     flare_fe.sort_by_key(|f| f.order);
-    let mut flare_fe_x = z_top_right.min_x() + 180.0;
+    let mut flare_fe_x = (z_top_right.min_x() + 180.0).max(recycle_tee_x + 95.0);
     for f in &flare_fe {
         let fe_tag_w = (estimate_text_width(&f.tag, 18.0, true) + 12.0).max(56.0);
         flow_elements.push(PlacedFlowElement {
@@ -1399,7 +1399,9 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
         || model.connectors.iter().any(|c| {
             c.lane_hint == LaneHint::Recycle && c.direction == ConnectorDirection::Outbound
         });
-    let dr_start_x = if has_recycle_riser && disch_fe.is_empty() {
+    let has_non_psv_flare_riser = psv_xs.is_empty() && flare_first_x.is_some();
+    let has_right_vertical_riser = has_recycle_riser || has_non_psv_flare_riser;
+    let dr_start_x = if has_right_vertical_riser && disch_fe.is_empty() {
         (recycle_tee_x + 36.0).max(z_disch.min_x() + 28.0)
     } else {
         z_disch.min_x() + 28.0
@@ -1409,7 +1411,7 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
     for inst in &g_discharge_right {
         let mut x = if inst.controls_valve.is_some() && dr_row == 0 {
             dr_x.max(recycle_tee_x + 48.0)
-        } else if has_recycle_riser
+        } else if has_right_vertical_riser
             && dr_row == 0
             && dr_x < recycle_tee_x + 28.0
             && dr_x + DATA_BOX_W > recycle_tee_x - 24.0
@@ -1701,30 +1703,48 @@ pub fn compute_layout(model: &HmiModel) -> LayoutPlan {
 
         let header_start_x = if let Some(&first_psv) = psv_xs.first() {
             first_psv + 24.0
-        } else if let Some(fx) = flare_first_x {
-            // Draw vertical feed riser up to the first non-PSV flare device too
-            let riser = route_manhattan(&[(fx, Y_MAIN), (fx, Y_FLARE)]);
+        } else if flare_first_x.is_some() {
+            // Route vertical feed riser along the dedicated recycle_tee_x corridor (strictly
+            // upstream of all flare valves/FEs and clear of valve status chips and discharge cards).
+            let riser_x = recycle_tee_x;
+            let riser_y_start = if has_recycle_riser { Y_RECYCLE } else { Y_MAIN };
+            let riser_arrow_y = if has_recycle_riser {
+                (Y_RECYCLE + Y_FLARE) * 0.5
+            } else {
+                650.0
+            };
+            let riser = route_manhattan(&[(riser_x, riser_y_start), (riser_x, Y_FLARE)]);
             pipes.push(make_routed_pipe_above(
                 "pipe-flare-riser",
                 "",
                 PipeClass::AuxReliefLube,
                 LaneHint::Flare,
                 riser,
-                vec![(fx, 650.0, -90.0)],
+                vec![(riser_x, riser_arrow_y, -90.0)],
                 None,
             ));
-            fx
+            riser_x
         } else {
             z_top_right.min_x() + 120.0
         };
         let flare_out = route_manhattan(&[(header_start_x, Y_FLARE), (X_OUT_START, Y_FLARE)]);
+        let mut flare_arrows = Vec::new();
+        if header_start_x < 1940.0 {
+            flare_arrows.push((1980.0, Y_FLARE, 0.0));
+        }
+        if header_start_x < 2920.0 {
+            flare_arrows.push((2960.0, Y_FLARE, 0.0));
+        }
+        if flare_arrows.is_empty() {
+            flare_arrows.push(((header_start_x + X_OUT_START) * 0.5, Y_FLARE, 0.0));
+        }
         pipes.push(make_routed_pipe_above(
             "pipe-flare-out",
             &flare_ln,
             PipeClass::AuxReliefLube,
             LaneHint::Flare,
             flare_out,
-            vec![(1980.0, Y_FLARE, 0.0), (2960.0, Y_FLARE, 0.0)],
+            flare_arrows,
             Some((2950.0, Y_FLARE - 20.0)),
         ));
     }

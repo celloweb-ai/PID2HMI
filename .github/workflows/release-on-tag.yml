@@ -95,7 +95,10 @@ jobs:
           tool: cargo-deny,cargo-audit
 
       - name: Auditoria de supply chain (cargo-deny + cargo-audit + npm audit)
+        shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo deny --locked --config deny.toml --manifest-path pid2hmi/Cargo.toml check bans licenses sources
           cargo deny --locked --config deny.toml --manifest-path pid2hmi/apps/pid-desktop/src-tauri/Cargo.toml check bans licenses sources
           cargo audit --file pid2hmi/Cargo.lock
@@ -103,21 +106,30 @@ jobs:
           npm --prefix pid2hmi/apps/pid-desktop audit --audit-level=high
 
       - name: Build do frontend (React + Tailwind)
+        shell: pwsh
         working-directory: pid2hmi/apps/pid-desktop
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           npm ci
           npm run build
 
       - name: Formatação, testes e Clippy — Workspace Principal (Windows MSVC)
+        shell: pwsh
         working-directory: pid2hmi
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo fmt --all -- --check
           cargo test --locked --workspace --all-targets
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Formatação, testes e Clippy — Desktop Tauri (Windows MSVC)
+        shell: pwsh
         working-directory: pid2hmi/apps/pid-desktop/src-tauri
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo fmt --all -- --check
           cargo test --locked --workspace --all-targets
           cargo clippy --locked --workspace --all-targets -- -D warnings

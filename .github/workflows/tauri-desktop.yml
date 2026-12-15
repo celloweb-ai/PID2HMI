@@ -102,17 +102,21 @@ jobs:
         with:
           workspaces: pid2hmi/apps/pid-desktop/src-tauri
 
-      - name: Install and build frontend
+      - name: Install frontend dependencies
         working-directory: pid2hmi/apps/pid-desktop
-        run: |
-          npm ci
-          npm run build
+        run: npm ci
 
-      - name: Test & Clippy Rust backend on Windows MSVC
+      - name: Build React + Tailwind frontend
+        working-directory: pid2hmi/apps/pid-desktop
+        run: npm run build
+
+      - name: Run Rust unit tests on Windows MSVC
         working-directory: pid2hmi/apps/pid-desktop/src-tauri
-        run: |
-          cargo test --locked --workspace --all-targets
-          cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo test --locked --workspace --all-targets
+
+      - name: Run Clippy (-D warnings) on Windows MSVC
+        working-directory: pid2hmi/apps/pid-desktop/src-tauri
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Build Tauri v2 Windows installers (NSIS .exe + WiX .msi)
         working-directory: pid2hmi/apps/pid-desktop

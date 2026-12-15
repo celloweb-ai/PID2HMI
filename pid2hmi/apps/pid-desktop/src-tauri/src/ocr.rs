@@ -546,7 +546,7 @@ pub fn ocr_pdf_tiles_with_catalog(
             || tile.rect_pt[3] <= tile.rect_pt[1]
         {
             return Err(format!(
-                "Dimensões ou retângulo inválidos no tile OCR da página {}.",
+                "Dimensões ou retângulo inválidos ou não finitos no tile OCR da página {}.",
                 tile.page
             ));
         }
