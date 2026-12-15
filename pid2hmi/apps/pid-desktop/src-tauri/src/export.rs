@@ -523,7 +523,7 @@ fn equipment_subtype_for_graph(kind: pid_pipeline::EquipmentKind) -> pid_pipelin
             pid_pipeline::NodeSubtype::HorizontalVessel
         }
         pid_pipeline::EquipmentKind::VerticalVessel => pid_pipeline::NodeSubtype::VerticalVessel,
-        pid_pipeline::EquipmentKind::GenericBox => pid_pipeline::NodeSubtype::GenericEquipment,
+        pid_pipeline::EquipmentKind::Generic => pid_pipeline::NodeSubtype::GenericEquipment,
     }
 }
 
